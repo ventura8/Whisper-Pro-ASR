@@ -415,6 +415,7 @@ The service is highly tunable via environment variables in `docker-compose.yml`.
 | `VERIFY_RUNTIME` | `true` | Prove the NPU can execute before reporting it. It builds a Whisper pipeline happily and then fails every request, so this runs one warmup inference at startup and falls ASR back to the CPU when it fails. Set `false` only to skip that check -- an `ASR_DEVICE=NPU` host then serves 500s while the banner names a device nothing ran on. |
 | `MODEL_IDLE_TIMEOUT` | `300` | Seconds to keep models loaded after last task (0 = immediate offload). |
 | `INTEL_ASR_CHUNK_DURATION` | `300` | Chunk duration in seconds for Intel Whisper transcription. |
+| `INTEL_WORD_TIMESTAMPS` | `false` | `INTEL-WHISPER` only. Builds the OpenVINO pipeline with word-level timestamps, so `word_timestamps=true` (and `subtitle_highlight_words`) return a `words` list per segment, as the other engines do. Off by default: the word-timing pipeline runs a decomposed decoder cross-attention on every request, including ones that ask for no words. Requires `alignment_heads` in the model's `generation_config.json` (the default `OpenVINO/whisper-large-v3-fp16-ov` export has them); without them, or if the device cannot build that pipeline, it is logged at ERROR and the engine starts without word timings. |
 | `AGGRESSIVE_OFFLOAD` | `false` | Immediately unload models when idle (overridden by `MODEL_IDLE_TIMEOUT`). |
 | **Subtitle Promo** | | |
 | `SUBTITLE_PROMO_ENABLED` | `true` | Prepend a promo card "Made with Whisper Pro ASR" to SRT/VTT. |
@@ -539,7 +540,7 @@ The service supports multiple ASR backend engines to run inference. You can conf
     `ASR_DEVICE=CPU` always resolves `AUTO` to `FASTER-WHISPER`, even when
     Intel hardware is visible to the container.
 - **`FASTER-WHISPER`**: Uses the CTranslate2 engine, and is what `AUTO` resolves to everywhere. Extremely fast with a low memory footprint on NVIDIA CUDA and CPU. CTranslate2 has no ROCm or OpenVINO backend, so on AMD or Intel hosts it decodes on the CPU -- the startup banner says so rather than naming a device it cannot address.
-- **`INTEL-WHISPER`**: Uses the OpenVINO-based Intel Whisper engine (`IntelWhisperEngine`) on Intel Integrated/Arc GPUs, and is **the only engine that accelerates ASR on Intel** -- set `ASR_ENGINE=INTEL-WHISPER` to use it, as `AUTO` will not select it for you. Intel NPU is a vocal-isolation target, not an ASR target; without an Intel GPU, ASR falls back to CPU.
+- **`INTEL-WHISPER`**: Uses the OpenVINO-based Intel Whisper engine (`IntelWhisperEngine`) on Intel Integrated/Arc GPUs, and is **the only engine that accelerates ASR on Intel** -- set `ASR_ENGINE=INTEL-WHISPER` to use it, as `AUTO` will not select it for you. Intel NPU is a vocal-isolation target, not an ASR target; without an Intel GPU, ASR falls back to CPU. Word-level timestamps are opt-in on this engine (`INTEL_WORD_TIMESTAMPS=true`); without it, `word_timestamps=true` returns segment timings only and logs a warning once.
 - **`OPENAI-WHISPER`**: Uses the reference OpenAI Whisper Python backend.
 - **`WHISPERX`**: Uses the WhisperX backend, supporting batch inference.
 - **`PARAKEET`** / **`CANARY`** (opt-in): NVIDIA NeMo models -- Parakeet-TDT-0.6B-v3 and Canary-1B-v2 -- run through [onnx-asr](https://github.com/istupakov/onnx-asr) on the ONNX Runtime build every image already ships. Both cover **25 European languages** (bg, cs, da, de, el, en, es, et, fi, fr, hr, hu, it, lt, lv, mt, nl, pl, pt, ro, ru, sk, sl, sv, uk); the optional `NEMO_MODEL=nemo-parakeet-tdt-0.6b-v2` covers English only, and routing follows the selected model's set. Neither has a language-identification head, so each engine carries a **Whisper companion** (`ASR_MODEL`, on Faster-Whisper) that:
@@ -615,6 +616,7 @@ services:
       - NEMO_COMPANION_DEVICE=AUTO
       - NEMO_GPU_MEM_LIMIT_MB=0
       - INTEL_ASR_CHUNK_DURATION=300
+      - INTEL_WORD_TIMESTAMPS=false
       # --- [INFERENCE PARAMETERS] ---
       # Generation Search Breadth (Higher = more accurate, lower = faster)
       - ASR_BEAM_SIZE=5

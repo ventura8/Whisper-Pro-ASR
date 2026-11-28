@@ -185,6 +185,8 @@ The `vad_filter` parameter (default: `true`) enables Voice Activity Detection to
 
 Enable `word_timestamps=true` in API calls to get word-level timing information in JSON output. This is useful for precise subtitle alignment and karaoke-style displays.
 
+On `INTEL-WHISPER`, word timings also need `INTEL_WORD_TIMESTAMPS=true` on the server. OpenVINO GenAI computes them from the decoder's cross-attention over the model's alignment heads (the openai-whisper DTW method), which it can only read from a pipeline built for it, so the setting rebuilds the pipeline at load. That pipeline's decoder runs a decomposed cross-attention for every request, so leave it off unless a client needs words; the DTW pass itself runs only for requests that ask (`word_timestamps=true`), and is skipped for language detection. OpenVINO GenAI reports no per-word probability, so Intel words carry `probability: 1.0`.
+
 ## SSD Protection (RAM-disk)
 
 For high-volume transcription, it is highly recommended to use a `tmpfs` mount to protect your SSD from write wear.

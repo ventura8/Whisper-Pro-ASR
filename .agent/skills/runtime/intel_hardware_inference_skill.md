@@ -33,6 +33,7 @@ Enforce robust OpenVINO execution on long media streams by testing VAD-guided au
 - **VAD Split Identification**: Uses global Voice Activity Detection (VAD) via `find_split_points()` to split chunks precisely in speech gaps instead of hard time boundaries.
 - **Language Lock**: Auto-detects the source language on the first chunk and forces it on subsequent chunks to prevent language drift.
 - **Silent Masking**: Quiet chunks are skipped, while chunks containing speech are padded/masked to preserve timing alignment.
+- **Word Timestamps (opt-in)**: `INTEL_WORD_TIMESTAMPS=true` (`modules/core/config_intel.py`) builds the `WhisperPipeline` with the `word_timestamps` constructor property via `intel_words.build_pipeline()`. OpenVINO GenAI rejects per-request `word_timestamps` on a pipeline built without it, and needs `alignment_heads` in `generation_config.json`. The property decomposes the decoder's cross-attention for every request, so it stays off by default. `intel_words.apply_word_timestamps()` sets the generation config's `word_timestamps` only when the request asked and the pipeline can (warning once otherwise), and `detect_language()` always clears it. `result.words` is one flat list per `generate()` call: `drop_redecoded_tails()` removes the words of a segment a 30-second window abandoned and the next window re-decoded (detected as a start going backwards), and `attach_words()` puts each word in the segment it overlaps most. A device that cannot build the word pipeline falls back to a plain one, logged at ERROR.
 
 ---
 
@@ -56,6 +57,14 @@ python3 -m pytest tests/inference/engines/test_intel_engine.py
 - Verify that sections of chunks with no speech are successfully masked (zeroed out) in the numpy arrays before being sent to the inference engine.
 - Verify that entirely silent chunks bypass the Whisper inference session entirely.
 
-### 4. Verify Language Lock
+### 4. Verify Word Timestamps
+
+```bash
+python3 -m pytest tests/inference/engines/test_intel_words.py
+```
+
+- The mocked suite pins the shaping. Real word timings need an Intel GPU host with `INTEL_WORD_TIMESTAMPS=true`: send `word_timestamps=true&output=json` and check every segment has `words` whose times fall inside it, with no repeated words around the 30-second marks.
+
+### 5. Verify Language Lock
 
 - Verify that `lock_language=True` successfully propagates the detected language code of the first chunk to the remaining transcription iterations.

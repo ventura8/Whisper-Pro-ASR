@@ -1,0 +1,365 @@
+"""Word-level timestamps on INTEL-WHISPER (OpenVINO GenAI).
+
+OpenVINO GenAI only returns word timings from a pipeline built with the ``word_timestamps``
+property, returns them as one flat list beside the segments, and repeats the words of a
+segment it abandoned at a 30-second window edge. These tests pin how intel_words turns that
+into the ``words`` list every other engine already puts on its segments.
+"""
+
+import importlib
+import json
+import logging
+import sys
+from types import SimpleNamespace
+from unittest import mock
+
+import numpy as np
+import pytest
+
+from modules.core import config_intel
+from modules.inference.engines import intel_words
+from modules.inference.engines.intel_words import IntelWord
+from modules.inference.runtime import model_segment_processing
+
+
+def _seg(start, end, text="x"):
+    """A segment as _parse_response builds it."""
+    return SimpleNamespace(start=start, end=end, text=text)
+
+
+def _ov_word(start, end, word):
+    """A WhisperWordTiming as the binding exposes it."""
+    return SimpleNamespace(start_ts=start, end_ts=end, word=word, token_ids=[1])
+
+
+def _only(segments):
+    """The single SegmentWrapper a one-segment chunk produces."""
+    produced = list(segments)
+    assert len(produced) == 1
+    return produced[0]
+
+
+def _word(start, end, word=" w"):
+    """A word as intel_words produces it."""
+    return IntelWord(start=start, end=end, word=word)
+
+
+@pytest.fixture(name="model_dir")
+def fixture_model_dir(tmp_path):
+    """A model directory whose generation_config.json the test writes."""
+
+    def write(payload):
+        """Write ``payload`` as the model's generation_config.json and return the directory."""
+        (tmp_path / "generation_config.json").write_text(json.dumps(payload), encoding="utf-8")
+        return str(tmp_path)
+
+    return write
+
+
+@pytest.fixture(autouse=True)
+def reset_warning(monkeypatch):
+    """Let each test see the once-only warning afresh."""
+    monkeypatch.setattr(intel_words, "_WARNED_UNAVAILABLE", [])
+
+
+class TestConfigFlag:
+    """Intel word timings: config flag."""
+
+    def test_off_by_default(self, monkeypatch):
+        """Off by default."""
+        monkeypatch.delenv("INTEL_WORD_TIMESTAMPS", raising=False)
+        assert importlib.reload(config_intel).INTEL_WORD_TIMESTAMPS is False
+
+    @pytest.mark.parametrize("raw", ["true", "1", "yes", " TRUE "])
+    def test_truthy_values_turn_it_on(self, monkeypatch, raw):
+        """Truthy values turn it on."""
+        monkeypatch.setenv("INTEL_WORD_TIMESTAMPS", raw)
+        try:
+            assert importlib.reload(config_intel).INTEL_WORD_TIMESTAMPS is True
+        finally:
+            monkeypatch.delenv("INTEL_WORD_TIMESTAMPS")
+            importlib.reload(config_intel)
+
+
+class TestAlignmentHeads:
+    """Intel word timings: alignment heads."""
+
+    def test_present(self, model_dir):
+        """The OpenVINO Hub large-v3 export ships its heads."""
+        assert intel_words.has_alignment_heads(model_dir({"alignment_heads": [[7, 0], [10, 17]]}))
+
+    def test_empty_list_is_absent(self, model_dir):
+        """Empty list is absent."""
+        assert not intel_words.has_alignment_heads(model_dir({"alignment_heads": []}))
+
+    def test_missing_key(self, model_dir):
+        """Missing key."""
+        assert not intel_words.has_alignment_heads(model_dir({"eos_token_id": 50257}))
+
+    def test_not_an_object(self, model_dir):
+        """Not an object."""
+        assert not intel_words.has_alignment_heads(model_dir([1, 2]))
+
+    def test_missing_file(self, tmp_path):
+        """Missing file."""
+        assert not intel_words.has_alignment_heads(str(tmp_path))
+
+    def test_unreadable_json(self, tmp_path):
+        """Unreadable json."""
+        (tmp_path / "generation_config.json").write_text("{not json", encoding="utf-8")
+        assert not intel_words.has_alignment_heads(str(tmp_path))
+
+
+class TestPipelineProperties:
+    """Intel word timings: pipeline properties."""
+
+    def test_off_asks_for_nothing(self, monkeypatch, model_dir):
+        """Off asks for nothing."""
+        monkeypatch.setattr(config_intel, "INTEL_WORD_TIMESTAMPS", False)
+        assert not intel_words.pipeline_properties(model_dir({"alignment_heads": [[1, 2]]}))
+
+    def test_on_with_heads(self, monkeypatch, model_dir):
+        """On with heads."""
+        monkeypatch.setattr(config_intel, "INTEL_WORD_TIMESTAMPS", True)
+        assert intel_words.pipeline_properties(model_dir({"alignment_heads": [[1, 2]]})) == {"word_timestamps": True}
+
+    def test_on_without_heads_says_why(self, monkeypatch, model_dir, caplog):
+        """On without heads says why."""
+        monkeypatch.setattr(config_intel, "INTEL_WORD_TIMESTAMPS", True)
+        with caplog.at_level(logging.ERROR):
+            assert not intel_words.pipeline_properties(model_dir({}))
+        assert "alignment_heads" in caplog.text
+
+
+class TestBuildPipeline:
+    """Intel word timings: build pipeline."""
+
+    def test_off_builds_exactly_as_before(self, monkeypatch):
+        """Off builds exactly as before."""
+        monkeypatch.setattr(config_intel, "INTEL_WORD_TIMESTAMPS", False)
+        ov_genai = mock.MagicMock()
+        intel_words.build_pipeline(ov_genai, "/m", "GPU")
+        ov_genai.WhisperPipeline.assert_called_once_with("/m", "GPU")
+
+    def test_on_passes_the_constructor_property(self, monkeypatch, model_dir):
+        """On passes the constructor property."""
+        monkeypatch.setattr(config_intel, "INTEL_WORD_TIMESTAMPS", True)
+        path = model_dir({"alignment_heads": [[1, 2]]})
+        ov_genai = mock.MagicMock()
+        pipeline = intel_words.build_pipeline(ov_genai, path, "GPU")
+        ov_genai.WhisperPipeline.assert_called_once_with(path, "GPU", word_timestamps=True)
+        assert pipeline is ov_genai.WhisperPipeline.return_value
+
+    def test_a_device_that_cannot_build_it_still_gets_an_engine(self, monkeypatch, model_dir, caplog):
+        """A device that cannot build it still gets an engine."""
+        monkeypatch.setattr(config_intel, "INTEL_WORD_TIMESTAMPS", True)
+        path = model_dir({"alignment_heads": [[1, 2]]})
+        ov_genai = mock.MagicMock()
+        plain = mock.MagicMock()
+        ov_genai.WhisperPipeline.side_effect = [RuntimeError("decomposition failed"), plain]
+        with caplog.at_level(logging.ERROR):
+            assert intel_words.build_pipeline(ov_genai, path, "NPU") is plain
+        assert ov_genai.WhisperPipeline.call_args_list == [
+            mock.call(path, "NPU", word_timestamps=True),
+            mock.call(path, "NPU"),
+        ]
+        assert "word-timestamp pipeline" in caplog.text
+
+    def test_a_plain_build_failure_still_raises(self, monkeypatch, model_dir):
+        """The engine's corrupted-model recovery must still see the original error."""
+        monkeypatch.setattr(config_intel, "INTEL_WORD_TIMESTAMPS", True)
+        path = model_dir({"alignment_heads": [[1, 2]]})
+        ov_genai = mock.MagicMock()
+        ov_genai.WhisperPipeline.side_effect = RuntimeError("Invalid model format")
+        with pytest.raises(RuntimeError, match="Invalid model format"):
+            intel_words.build_pipeline(ov_genai, path, "GPU")
+
+
+class TestApplyWordTimestamps:
+    """Intel word timings: apply word timestamps."""
+
+    def test_requested_on_a_capable_pipeline(self):
+        """Requested on a capable pipeline."""
+        cfg = SimpleNamespace(word_timestamps=True)
+        intel_words.apply_word_timestamps(cfg, True)
+        assert cfg.word_timestamps is True
+
+    def test_not_requested_skips_the_dtw_pass(self):
+        """Not requested skips the dtw pass."""
+        cfg = SimpleNamespace(word_timestamps=True)
+        intel_words.apply_word_timestamps(cfg, False)
+        assert cfg.word_timestamps is False
+
+    def test_none_counts_as_not_requested(self):
+        """None counts as not requested."""
+        cfg = SimpleNamespace(word_timestamps=True)
+        intel_words.apply_word_timestamps(cfg, None)
+        assert cfg.word_timestamps is False
+
+    def test_requested_on_an_incapable_pipeline_warns_once(self, caplog):
+        """Requested on an incapable pipeline warns once."""
+        with caplog.at_level(logging.WARNING):
+            for _ in range(3):
+                cfg = SimpleNamespace(word_timestamps=False)
+                intel_words.apply_word_timestamps(cfg, True)
+                assert cfg.word_timestamps is False
+        assert caplog.text.count("INTEL_WORD_TIMESTAMPS=true") == 1
+
+    def test_a_config_without_the_field_is_not_capable(self):
+        """A config without the field is not capable."""
+        cfg = SimpleNamespace()
+        intel_words.apply_word_timestamps(cfg, True)
+        assert cfg.word_timestamps is False
+
+    def test_a_mock_attribute_is_not_mistaken_for_true(self):
+        """A mock attribute is not mistaken for true."""
+        cfg = mock.MagicMock()
+        intel_words.apply_word_timestamps(cfg, True)
+        assert cfg.word_timestamps is False
+
+
+class TestWordsFromResult:
+    """Intel word timings: words from result."""
+
+    def test_no_words(self):
+        """A result without a word list, or a mock, yields no words."""
+        assert not intel_words.words_from_result(SimpleNamespace(words=None))
+        assert not intel_words.words_from_result(SimpleNamespace())
+        assert not intel_words.words_from_result(mock.MagicMock())
+
+    def test_converts_the_binding_shape(self):
+        """start_ts/end_ts/word become start/end/word."""
+        result = SimpleNamespace(words=[_ov_word(0.5, 0.9, " Hello"), _ov_word(1.0, 1.4, " there.")])
+        assert intel_words.words_from_result(result) == [_word(0.5, 0.9, " Hello"), _word(1.0, 1.4, " there.")]
+
+
+class TestDropRedecodedTails:
+    """Intel word timings: drop redecoded tails."""
+
+    def test_ordered_words_are_untouched(self):
+        """Ordered words are untouched."""
+        words = [_word(0.0, 0.3), _word(0.3, 0.6), _word(0.6, 0.6), _word(0.6, 0.9)]
+        assert intel_words.drop_redecoded_tails(words) == words
+
+    def test_the_abandoned_tail_gives_way_to_the_redecode(self):
+        """The abandoned tail gives way to the redecode."""
+        kept = _word(26.0, 26.4, " kept")
+        tail = [_word(27.2, 27.6, " tail"), _word(28.0, 28.5, " end")]
+        redecoded = [_word(27.3, 27.7, " tail"), _word(28.1, 28.6, " end"), _word(29.0, 29.4, " more")]
+        assert intel_words.drop_redecoded_tails([kept, *tail, *redecoded]) == [kept, *redecoded]
+
+    def test_a_word_just_before_the_redecode_point_survives(self):
+        """A word just before the redecode point survives."""
+        before = _word(26.9, 27.0, " before")
+        tail = _word(27.6, 28.0, " tail")
+        redecoded = _word(27.4, 27.8, " tail")
+        assert intel_words.drop_redecoded_tails([before, tail, redecoded]) == [before, redecoded]
+
+
+class TestAttachWords:
+    """Intel word timings: attach words."""
+
+    def test_each_word_goes_where_it_overlaps_most(self):
+        """Each word goes where it overlaps most."""
+        segments = [_seg(0.0, 2.0), _seg(2.0, 4.0)]
+        a, b, c = _word(0.1, 0.5), _word(1.8, 2.4), _word(2.5, 3.0)
+        assert intel_words.attach_words(segments, [a, b, c]) == [[a], [b, c]]
+
+    def test_a_word_in_a_gap_goes_to_the_nearest_segment(self):
+        """A word in a gap goes to the nearest segment."""
+        segments = [_seg(0.0, 1.0), _seg(5.0, 6.0)]
+        near_first, near_second = _word(1.2, 1.4), _word(4.6, 4.9)
+        assert intel_words.attach_words(segments, [near_first, near_second]) == [[near_first], [near_second]]
+
+    def test_an_unclosed_segment_is_open_ended(self):
+        """An unclosed segment is open ended."""
+        segments = [_seg(0.0, 1.0), _seg(1.0, -1.0)]
+        late = _word(8.0, 8.5)
+        assert intel_words.attach_words(segments, [late]) == [[], [late]]
+
+    def test_no_segments_means_no_buckets(self):
+        """No segments means no buckets."""
+        assert intel_words.attach_words([], [_word(0.0, 1.0)]) == []
+
+
+class TestOnTimeline:
+    """Intel word timings: on timeline."""
+
+    def test_segments_and_words_move_by_the_chunk_offset(self):
+        """Segments and words move by the chunk offset."""
+        segments = [_seg(0.0, 2.0, " Hi there.")]
+        words = [_word(0.1, 0.4, " Hi"), _word(0.5, 0.9, " there.")]
+        out = _only(intel_words.on_timeline(segments, words, 300.0))
+        assert (out.start, out.end, out.text) == (300.0, 302.0, " Hi there.")
+        assert [(w.start, w.end, w.word) for w in out.words] == [(300.1, 300.4, " Hi"), (300.5, 300.9, " there.")]
+
+    def test_a_segment_without_words_carries_none(self):
+        """A segment without words carries none."""
+        out = _only(intel_words.on_timeline([_seg(1.0, 2.0)], [], 10.0))
+        assert out.words is None
+        assert "words" not in model_segment_processing._build_segment_dict(out)
+
+    def test_the_api_shape_comes_out_of_segment_processing(self):
+        """The api shape comes out of segment processing."""
+        out = _only(intel_words.on_timeline([_seg(0.0, 1.0, " Hi")], [_word(0.2, 0.6, " Hi")], 5.0))
+        seg = model_segment_processing._build_segment_dict(out)
+        assert seg["words"] == [{"start": 5.2, "end": 5.6, "word": " Hi", "probability": 1.0}]
+
+
+class TestIntelEngineWiring:
+    """The engine end to end, with OpenVINO GenAI mocked."""
+
+    @pytest.fixture(name="engine_module")
+    def fixture_engine_module(self, monkeypatch):
+        """intel_engine reloaded against a mocked openvino_genai."""
+        genai = mock.MagicMock()
+        monkeypatch.setitem(sys.modules, "openvino_genai", genai)
+        module = importlib.reload(importlib.import_module("modules.inference.engines.intel_engine"))
+        return module, genai
+
+    def test_the_pipeline_is_built_for_words_when_enabled(self, monkeypatch, model_dir, engine_module):
+        """The pipeline is built for words when enabled."""
+        module, genai = engine_module
+        monkeypatch.setattr(config_intel, "INTEL_WORD_TIMESTAMPS", True)
+        path = model_dir({"alignment_heads": [[1, 2]]})
+        module.IntelWhisperEngine(path, device="GPU")
+        genai.WhisperPipeline.assert_called_once_with(path, "GPU", word_timestamps=True)
+
+    def test_transcribe_returns_words_on_the_file_timeline(self, monkeypatch, engine_module):
+        """Transcribe returns words on the file timeline."""
+        module = engine_module[0]
+        monkeypatch.setattr(module.config, "INTEL_ASR_CHUNK_DURATION", 300)
+        engine = module.IntelWhisperEngine("/m", device="GPU")
+        gen_config = SimpleNamespace(word_timestamps=True, lang_to_id={"<|en|>": 1}, task_to_id={"transcribe": 1})
+        engine.pipeline = mock.MagicMock()
+        engine.pipeline.get_generation_config.return_value = gen_config
+        engine.pipeline.generate.return_value = SimpleNamespace(
+            chunks=[SimpleNamespace(start_ts=0.0, end_ts=1.0, text=" Hi there.")],
+            words=[_ov_word(0.1, 0.4, " Hi"), _ov_word(0.5, 0.9, " there.")],
+            language="<|en|>",
+        )
+        with mock.patch("modules.inference.pipeline.vad.get_speech_timestamps", return_value=[]):
+            segments, _ = engine.transcribe(np.zeros(16000, dtype=np.float32), language="en", word_timestamps=True)
+            (seg,) = list(segments)
+        assert gen_config.word_timestamps is True
+        assert [(w.start, w.end, w.word) for w in seg.words] == [(0.1, 0.4, " Hi"), (0.5, 0.9, " there.")]
+        assert (seg.start, seg.end, seg.text) == (0.0, 1.0, " Hi there.")
+
+    def test_a_plain_request_on_a_word_pipeline_skips_the_dtw_pass(self, engine_module):
+        """A plain request on a word pipeline skips the dtw pass."""
+        module = engine_module[0]
+        engine = module.IntelWhisperEngine("/m", device="GPU")
+        gen_config = SimpleNamespace(word_timestamps=True, lang_to_id={}, task_to_id={})
+        engine.pipeline.get_generation_config.return_value = gen_config
+        engine.prepare_gen_config("en", "transcribe")
+        assert gen_config.word_timestamps is False
+
+    def test_language_detection_never_runs_the_dtw_pass(self, engine_module):
+        """Language detection never runs the dtw pass."""
+        module = engine_module[0]
+        engine = module.IntelWhisperEngine("/m", device="GPU")
+        gen_config = SimpleNamespace(word_timestamps=True)
+        engine.pipeline.get_generation_config.return_value = gen_config
+        engine.pipeline.generate.return_value = SimpleNamespace(language="fr")
+        assert engine.detect_language(np.zeros(16000, dtype=np.float32))[0] == "fr"
+        assert gen_config.word_timestamps is False
