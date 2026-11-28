@@ -1,0 +1,157 @@
+"""What INTEL_WORD_TIMESTAMPS costs on real hardware, measured on a real file.
+
+Not a pass/fail suite. It asserts only that each request succeeded, and records, for one
+media file the operator names:
+
+* a plain request (no word timestamps), the way Bazarr transcribes;
+* a word request (``word_timestamps=true``), when the server returns words at all;
+* the service's own inference time and RTF for each, and sanity counts for the words.
+
+``INTEL_WORD_TIMESTAMPS`` is a server setting, so run this twice against the same build:
+once with the setting off and once with it on, restarting the service in between. The run
+finds out which side it is on by asking for words on a short probe clip. Each run writes
+``intel-words-<on|off>-<time>.json`` and ``.md`` to ``ASR_BENCH_OUT``; the second run also
+finds the first and writes ``intel-words-compare-<time>.md``, the table for the PR.
+
+Environment:
+
+* ``ASR_BENCH_MEDIA`` (required): the file to transcribe, any container ffmpeg reads.
+* ``ASR_BENCH_LANGUAGE`` (default ``en``): fixed, so language detection is not timed.
+* ``ASR_BENCH_AUDIO_TRACK`` (default ``0``): which audio stream, ffmpeg's ``0:a:N``.
+* ``ASR_BENCH_MAX_SEC`` (default ``0``, the whole file): cap the audio for a shorter run.
+* ``ASR_BENCH_REPEATS`` (default ``1``): requests per mode; the report takes the median.
+* ``ASR_BENCH_TIMEOUT`` (default ``14400``): seconds one request may take.
+* ``ASR_BENCH_OUT`` (default ``reports/intel_words``).
+
+The audio is extracted once to 16 kHz mono FLAC and cached in ``ASR_BENCH_OUT``, so the
+second run uploads the identical bytes. Vocal separation is turned off per request, so only
+decoding is timed. Gated behind RUN_ASR_BENCHMARK=1 and RUN_REAL_ASR=1. Run it without
+pytest-xdist: the requests must not overlap.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import subprocess
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from tests.real_audio import matrix_support, service_client
+from tests.real_audio import word_bench_metrics as wbm
+
+MEDIA = os.environ.get("ASR_BENCH_MEDIA", "")
+LANGUAGE = os.environ.get("ASR_BENCH_LANGUAGE", "en")
+AUDIO_TRACK = int(os.environ.get("ASR_BENCH_AUDIO_TRACK", "0"))
+MAX_SEC = int(os.environ.get("ASR_BENCH_MAX_SEC", "0"))
+REPEATS = int(os.environ.get("ASR_BENCH_REPEATS", "1"))
+TIMEOUT_SEC = float(os.environ.get("ASR_BENCH_TIMEOUT", "14400"))
+OUT_DIR = Path(os.environ.get("ASR_BENCH_OUT", "reports/intel_words"))
+
+#: Long enough to load and compile the model and to contain speech; short enough to be cheap.
+PROBE_SEC = 90
+
+pytestmark = [
+    *matrix_support.REAL_ASR_MARKS,
+    pytest.mark.benchmark,
+    pytest.mark.skipif(os.environ.get("RUN_ASR_BENCHMARK") != "1", reason="Benchmark; set RUN_ASR_BENCHMARK=1 to run."),
+    pytest.mark.skipif(not MEDIA, reason="Set ASR_BENCH_MEDIA to the file to transcribe."),
+]
+
+_RECORDS: list[dict] = []
+
+
+def _extract(media: Path, out: Path, seconds: int) -> Path:
+    """16 kHz mono FLAC of one audio stream, reused when it is already there."""
+    if out.exists():
+        return out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    limit = ["-t", str(seconds)] if seconds > 0 else []
+    command = ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(media), "-map", f"0:a:{AUDIO_TRACK}", "-ac", "1", "-ar", "16000"]
+    subprocess.run([*command, *limit, "-c:a", "flac", str(out)], check=True)
+    return out
+
+
+def _audio_key() -> str:
+    """Identifies the audio, so a run is only ever compared with one of the same audio."""
+    raw = f"{Path(MEDIA).name}|{AUDIO_TRACK}|{MAX_SEC}|{LANGUAGE}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+
+@pytest.fixture(name="bench_audio", scope="module")
+def fixture_bench_audio(service_ready) -> Path:
+    """The audio every measured request uploads."""
+    return _extract(Path(MEDIA), OUT_DIR / "audio" / f"{_audio_key()}.flac", MAX_SEC)
+
+
+@pytest.fixture(name="words_enabled", scope="module")
+def fixture_words_enabled(service_ready) -> bool:
+    """Warm the model up and find out which side of INTEL_WORD_TIMESTAMPS this server is on."""
+    probe = _extract(Path(MEDIA), OUT_DIR / "audio" / f"{_audio_key()}-probe.flac", PROBE_SEC)
+    payload, _wall = _transcribe(probe, words=True)
+    return wbm.has_words(payload)
+
+
+@pytest.fixture(name="report", scope="module", autouse=True)
+def fixture_report(words_enabled):
+    """Write this run's report, and the comparison when the other side's run is on disk."""
+    yield
+    side = "on" if words_enabled else "off"
+    stamp = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
+    meta = {
+        "media": Path(MEDIA).name,
+        "audio_key": _audio_key(),
+        "words_enabled": words_enabled,
+        "language": LANGUAGE,
+        "captured": stamp,
+        "engine": _engine(),
+    }
+    report = wbm.run_report(meta, _RECORDS)
+    wbm.write_json(OUT_DIR / f"intel-words-{side}-{stamp}.json", report)
+    print(f"\n[intel-words] setting {side}: {report['summary']}")
+    other = wbm.find_counterpart(OUT_DIR, report)
+    if other is None:
+        print("[intel-words] no run with the setting the other way yet; flip it, restart, run again.")
+        return
+    off, on = (other, report) if words_enabled else (report, other)
+    table = wbm.comparison_markdown(wbm.compare(off, on))
+    (OUT_DIR / f"intel-words-compare-{stamp}.md").write_text(table, encoding="utf-8")
+    print(f"[intel-words] comparison:\n{table}")
+
+
+def _engine() -> str | None:
+    try:
+        return service_client.status().get("asr_engine")
+    except (AssertionError, ValueError, service_client._httpx().HTTPError):
+        return None
+
+
+def _transcribe(path: Path, *, words: bool) -> tuple[dict, float]:
+    """One timed /asr request, JSON out, vocal separation off, language fixed."""
+    data = {"language": LANGUAGE, "word_timestamps": str(words).lower(), "clean_audio": "false"}
+    started = time.monotonic()
+    response = service_client.post_audio(path, "/asr?output=json", data=data, timeout=TIMEOUT_SEC)
+    wall = time.monotonic() - started
+    assert response.status_code == 200, f"{response.status_code}: {response.text[:500]}"
+    return response.json(), wall
+
+
+@pytest.mark.parametrize("rep", range(REPEATS))
+def test_plain_request(rep, bench_audio, words_enabled):
+    """A request that does not ask for words, on whichever pipeline the server built."""
+    payload, wall = _transcribe(bench_audio, words=False)
+    assert not wbm.has_words(payload), "a plain request should never carry word timings"
+    _RECORDS.append(wbm.request_record(wbm.PLAIN, rep, payload, wall))
+
+
+@pytest.mark.parametrize("rep", range(REPEATS))
+def test_word_request(rep, bench_audio, words_enabled):
+    """A request that asks for words. Only measured where the server can give them."""
+    if not words_enabled:
+        pytest.skip("this server returns no word timings (INTEL_WORD_TIMESTAMPS off)")
+    payload, wall = _transcribe(bench_audio, words=True)
+    assert wbm.has_words(payload)
+    _RECORDS.append(wbm.request_record(wbm.WORDS, rep, payload, wall))

@@ -64,6 +64,7 @@ python3 -m pytest tests/inference/engines/test_intel_words.py
 ```
 
 - The mocked suite pins the shaping. Real word timings need an Intel GPU host with `INTEL_WORD_TIMESTAMPS=true`: send `word_timestamps=true&output=json` and check every segment has `words` whose times fall inside it, with no repeated words around the 30-second marks.
+- Cost and sanity on real media: `tests/real_audio/test_intel_word_benchmark.py` (gated by `RUN_REAL_ASR=1`, `RUN_ASR_BENCHMARK=1` and `ASR_BENCH_MEDIA`). Run it once with the setting off and once on, against the same build; the second run writes the comparison. Its arithmetic is pinned by `tests/unit/test_word_bench_metrics.py`. Never run it under pytest-xdist.
 
 ### 5. Verify Language Lock
 
