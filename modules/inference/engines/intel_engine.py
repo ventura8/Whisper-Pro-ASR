@@ -15,6 +15,7 @@ from typing import Any, List, Optional, Tuple
 import numpy as np
 
 from modules.core import config, model_integrity, model_provisioning, utils
+from modules.inference.engines import intel_timing
 from modules.inference.pipeline import vad
 
 logger = logging.getLogger(__name__)
@@ -257,9 +258,9 @@ class IntelWhisperEngine:
 
         audio_data = self._prepare_transcription_audio(audio_data)
         total_duration = len(audio_data) / 16000.0
-        speech_ts = self._get_speech_ts_safe(audio_data, **kwargs)
+        unpadded, speech_ts = self._get_speech_ts_safe(audio_data, **kwargs)
         speech_ts_for_split = [] if speech_ts is _VAD_FAILURE_SENTINEL else speech_ts
-        audio_data = self._apply_vad_filter_if_requested(audio_data, speech_ts, **kwargs)
+        audio_data = self._apply_vad_filter_if_requested(audio_data, speech_ts_for_split, **kwargs)
         empty_result = self._empty_result_if_no_vad_speech(kwargs, speech_ts, language)
         if empty_result is not None:
             return empty_result
@@ -277,7 +278,7 @@ class IntelWhisperEngine:
             language=language,
             **kwargs,
         )
-        return generator, info
+        return intel_timing.corrected(generator, unpadded, vad_filter=kwargs.get("vad_filter", False), padded=speech_ts_for_split), info
 
     def _empty_result_if_no_vad_speech(self, kwargs, speech_ts, language):
         if not _should_return_empty_vad_result(kwargs, speech_ts):
@@ -290,18 +291,15 @@ class IntelWhisperEngine:
             audio_data = vad.decode_audio(audio_data)
         return IntelWhisperEngine.sanitize_audio(self, audio_data)
 
-    def _get_speech_ts_safe(self, audio_data, **kwargs) -> list:
+    def _get_speech_ts_safe(self, audio_data, **kwargs) -> tuple:
+        """``(unpadded, padded)`` speech regions (see intel_timing), or ``(None, sentinel)`` on failure."""
         try:
             threshold, min_silence, pad = _vad_tuning(kwargs)
-            return vad.get_speech_timestamps(
-                audio_data,
-                threshold=threshold,
-                min_silence_duration_ms=min_silence,
-                speech_pad_ms=pad,
-            )
+            detect = vad.get_speech_timestamps
+            return intel_timing.speech_regions(detect, audio_data, threshold=threshold, min_silence_ms=min_silence, pad_ms=pad)
         except (RuntimeError, ValueError) as e:
             logger.warning("[Intel] VAD detection failed: %s", e)
-            return _VAD_FAILURE_SENTINEL
+            return None, _VAD_FAILURE_SENTINEL
 
     def _apply_vad_filter_if_requested(self, audio_data, speech_ts, **kwargs):
         if kwargs.get("vad_filter", False) and speech_ts:
@@ -367,15 +365,7 @@ class IntelWhisperEngine:
 
         Returns a new masked audio array, leaving the original audio_data unchanged.
         """
-        # Work on a copy to avoid mutating the caller's buffer
-        masked_audio = np.copy(audio_data)
-        mask = np.zeros_like(audio_data, dtype=bool)
-        for ts in speech_ts:
-            start_idx = int(ts["start"] * 16000)
-            end_idx = int(ts["end"] * 16000)
-            mask[start_idx:end_idx] = True
-        masked_audio[~mask] = 0.0
-        return masked_audio
+        return intel_timing.mask_audio(audio_data, speech_ts)
 
     def apply_vad(self, audio_data: np.ndarray, **kwargs: Any) -> np.ndarray:
         """Apply Voice Activity Detection to suppress silence."""

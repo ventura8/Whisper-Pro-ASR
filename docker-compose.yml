@@ -154,6 +154,8 @@ services:
       - HYBRID_ENGINES=${HYBRID_ENGINES:-false}
       # Intel Whisper long-media stability tuning (only used by INTEL-WHISPER)
       - INTEL_ASR_CHUNK_DURATION=300
+      # Correct INTEL-WHISPER segment times after decoding (transcripts unchanged; false = raw decoder times)
+      - INTEL_SEGMENT_TIMING=${INTEL_SEGMENT_TIMING:-true}
 
       # --- [SUBTITLE PROMO CARD] ---
       # Enable a promo subtitle card "Made with Whisper Pro ASR" for the first 3 seconds of SRT/VTT.

@@ -237,6 +237,7 @@ for testing was an integrated `gfx1036`, which upstream rocBLAS does not support
 | **DIARIZATION_HF_TOKEN** | *(empty)* | Hugging Face token for speaker diarization (PyAnnote models) |
 | **MODEL_IDLE_TIMEOUT** | `300` | Seconds to keep models loaded after last task (0 = immediate offload) |
 | **INTEL_ASR_CHUNK_DURATION** | `300` | Chunk duration in seconds for Intel Whisper transcription |
+| **INTEL_SEGMENT_TIMING** | `true` | Correct `INTEL-WHISPER` segment times after decoding (starts in VAD-silenced audio, whole-second grid segments on word requests); transcripts are unchanged |
 | **INITIAL_PROMPT** | *(multilingual)* | Default context prompt for guiding transcription |
 | **AGGRESSIVE_OFFLOAD** | `false` | Immediately unload models when idle (overridden by `MODEL_IDLE_TIMEOUT`) |
 | **UVR_CHUNK_DURATION** | `600` | Chunk duration in seconds for UVR separation (0 to disable) |
