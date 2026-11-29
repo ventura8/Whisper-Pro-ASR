@@ -8,14 +8,19 @@ media file the operator names:
 * the service's own inference time and RTF for each, and sanity counts for the words.
 
 ``INTEL_WORD_TIMESTAMPS`` is a server setting, so run this twice against the same build:
-once with the setting off and once with it on, restarting the service in between. The run
-finds out which side it is on by asking for words on a short probe clip. Each run writes
+once with the setting off and once with it on, restarting the service in between. The
+operator states which side the server is on (``ASR_BENCH_SETTING``), because the server does
+not report it and a probe clip without speech returns no words either way; the probe only
+warms the model up, and fails the run when words come back from a server said to be off.
+Each run writes
 ``intel-words-<on|off>-<time>.json`` and ``.md`` to ``ASR_BENCH_OUT``; the second run also
 finds the first and writes ``intel-words-compare-<time>.md``, the table for the PR.
 
 Environment:
 
 * ``ASR_BENCH_MEDIA`` (required): the file to transcribe, any container ffmpeg reads.
+* ``ASR_BENCH_SETTING`` (required): ``on`` or ``off``, how ``INTEL_WORD_TIMESTAMPS`` is set
+  on the server under test.
 * ``ASR_BENCH_LANGUAGE`` (default ``en``): fixed, so language detection is not timed.
 * ``ASR_BENCH_AUDIO_TRACK`` (default ``0``): which audio stream, ffmpeg's ``0:a:N``.
 * ``ASR_BENCH_MAX_SEC`` (default ``0``, the whole file): cap the audio for a shorter run.
@@ -27,7 +32,9 @@ Environment:
   attachment can be replayed offline. A feature film's response is a few megabytes.
 
 The audio is extracted once to 16 kHz mono FLAC and cached in ``ASR_BENCH_OUT``, so the
-second run uploads the identical bytes. Vocal separation is turned off per request, so only
+second run uploads the identical bytes. The cache key covers the file's resolved path, size
+and modification time, so a different file of the same name, or a replaced one, is
+extracted afresh. Vocal separation is turned off per request, so only
 decoding is timed. Gated behind RUN_ASR_BENCHMARK=1 and RUN_REAL_ASR=1. Run it without
 pytest-xdist: the requests must not overlap.
 """
@@ -54,6 +61,7 @@ REPEATS = int(os.environ.get("ASR_BENCH_REPEATS", "1"))
 TIMEOUT_SEC = float(os.environ.get("ASR_BENCH_TIMEOUT", "14400"))
 OUT_DIR = Path(os.environ.get("ASR_BENCH_OUT", "reports/intel_words"))
 SAVE_RESPONSE = os.environ.get("ASR_BENCH_SAVE_RESPONSE") == "1"
+SETTING = os.environ.get("ASR_BENCH_SETTING", "").strip().lower()
 
 #: Long enough to load and compile the model and to contain speech; short enough to be cheap.
 PROBE_SEC = 90
@@ -63,25 +71,44 @@ pytestmark = [
     pytest.mark.benchmark,
     pytest.mark.skipif(os.environ.get("RUN_ASR_BENCHMARK") != "1", reason="Benchmark; set RUN_ASR_BENCHMARK=1 to run."),
     pytest.mark.skipif(not MEDIA, reason="Set ASR_BENCH_MEDIA to the file to transcribe."),
+    pytest.mark.skipif(
+        SETTING not in ("on", "off"),
+        reason="Set ASR_BENCH_SETTING to on or off, as INTEL_WORD_TIMESTAMPS is set on the server.",
+    ),
 ]
 
 _RECORDS: list[dict] = []
 
 
 def _extract(media: Path, out: Path, seconds: int) -> Path:
-    """16 kHz mono FLAC of one audio stream, reused when it is already there."""
+    """16 kHz mono FLAC of one audio stream, reused when it is already there.
+
+    ffmpeg writes to a temporary file that only becomes ``out`` once it has finished, so an
+    interrupted or failed extraction never leaves a partial file for the next run to reuse.
+    """
     if out.exists():
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
+    partial = out.with_name(f"{out.stem}.partial{out.suffix}")
     limit = ["-t", str(seconds)] if seconds > 0 else []
     command = ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(media), "-map", f"0:a:{AUDIO_TRACK}", "-ac", "1", "-ar", "16000"]
-    subprocess.run([*command, *limit, "-c:a", "flac", str(out)], check=True)
+    try:
+        subprocess.run([*command, *limit, "-c:a", "flac", str(partial)], check=True)
+        os.replace(partial, out)
+    finally:
+        partial.unlink(missing_ok=True)
     return out
 
 
 def _audio_key() -> str:
-    """Identifies the audio, so a run is only ever compared with one of the same audio."""
-    raw = f"{Path(MEDIA).name}|{AUDIO_TRACK}|{MAX_SEC}|{LANGUAGE}"
+    """Identifies the audio, so a run is only ever compared with one of the same audio.
+
+    The resolved path, size and modification time tell apart two files that share a name, and
+    a file replaced in place; they stay the same while the file does.
+    """
+    source = Path(MEDIA).resolve()
+    stat = source.stat()
+    raw = f"{source}|{stat.st_size}|{stat.st_mtime_ns}|{AUDIO_TRACK}|{MAX_SEC}|{LANGUAGE}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
 
 
@@ -93,10 +120,18 @@ def fixture_bench_audio(service_ready) -> Path:
 
 @pytest.fixture(name="words_enabled", scope="module")
 def fixture_words_enabled(service_ready) -> bool:
-    """Warm the model up and find out which side of INTEL_WORD_TIMESTAMPS this server is on."""
+    """Warm the model up; the side of INTEL_WORD_TIMESTAMPS is what the operator says it is.
+
+    The probe's words cannot decide it: a probe clip without speech returns no words with the
+    setting on, which would label the run off and skip every word request. Words do prove the
+    setting is on, so a server said to be off that returns them fails the run. A server said to
+    be on that is not fails in test_word_request, which asserts the full file returns words.
+    """
     probe = _extract(Path(MEDIA), OUT_DIR / "audio" / f"{_audio_key()}-probe.flac", PROBE_SEC)
     payload, _wall = _transcribe(probe, words=True)
-    return wbm.has_words(payload)
+    if SETTING == "off" and wbm.has_words(payload):
+        pytest.fail("ASR_BENCH_SETTING=off, but the server returned word timings: INTEL_WORD_TIMESTAMPS is on.")
+    return SETTING == "on"
 
 
 @pytest.fixture(name="report", scope="module", autouse=True)

@@ -41,7 +41,9 @@ WORD_TIMESTAMPS = "word_timestamps"
 #: How far before a new window's first word an earlier window's leftover word may start and
 #: still be the same speech. Whisper's timestamp grid is 0.02 s and the DTW path is on the
 #: same grid, so a re-decoded word lands within a few steps of its first attempt; 0.2 s is
-#: ten steps, wide enough for that and far narrower than a spoken word.
+#: ten steps, wide enough for that and far narrower than a spoken word. Only a word that
+#: spells the same as the incoming one counts: a different word that close is the speech
+#: just before the re-decode, which the next window does not repeat.
 REDECODE_TOLERANCE_SEC = 0.2
 
 _WARNED_UNAVAILABLE: list[bool] = []
@@ -167,19 +169,39 @@ def drop_redecoded_tails(words: list[IntelWord]) -> list[IntelWord]:
     word's is therefore the next window re-decoding speech the previous window already
     produced words for. The earlier attempt's words from that point on are dropped and the
     re-decoded ones kept, because the re-decoded text is what the segments contain.
+
+    Every earlier word starting at or after the incoming word is dropped. A word starting
+    just before it, within REDECODE_TOLERANCE_SEC, is dropped only when it spells the same as
+    the incoming word (the same word, re-decoded a few grid steps later). Dropping every word
+    in that window, whatever it said, also took the word spoken just before the re-decode,
+    which nothing restores afterwards.
     """
     kept: list[IntelWord] = []
     for word in words:
-        _pop_superseded(kept, word.start)
+        _pop_superseded(kept, word)
         kept.append(word)
     return kept
 
 
-def _pop_superseded(kept: list[IntelWord], start: float) -> None:
-    if not kept or kept[-1].start <= start:
+def _pop_superseded(kept: list[IntelWord], incoming: IntelWord) -> None:
+    if not _goes_backwards(kept, incoming):
         return
-    while kept and kept[-1].start >= start - REDECODE_TOLERANCE_SEC:
+    while kept and kept[-1].start >= incoming.start:
         kept.pop()
+    if _repeats_just_before(kept, incoming):
+        kept.pop()
+
+
+def _goes_backwards(kept: list[IntelWord], incoming: IntelWord) -> bool:
+    """Whether the incoming word starts before the last kept one: a new window re-decoding."""
+    return bool(kept) and kept[-1].start > incoming.start
+
+
+def _repeats_just_before(kept: list[IntelWord], incoming: IntelWord) -> bool:
+    """Whether the last kept word is the incoming word's first attempt, a few steps earlier."""
+    if not kept or kept[-1].start < incoming.start - REDECODE_TOLERANCE_SEC:
+        return False
+    return _letters(kept[-1].word) == _letters(incoming.word)
 
 
 #: How much of a word's letters must line up with one segment's text for the word to belong

@@ -191,11 +191,11 @@ To measure what the setting costs on your own hardware, run `tests/real_audio/te
 
 ```bash
 RUN_REAL_ASR=1 RUN_ASR_BENCHMARK=1 WHISPER_BASE_URL=http://<host>:9000 \
-ASR_BENCH_MEDIA=/path/to/movie.mkv ASR_BENCH_LANGUAGE=en \
+ASR_BENCH_MEDIA=/path/to/movie.mkv ASR_BENCH_LANGUAGE=en ASR_BENCH_SETTING=on \
 python3 -m pytest -s tests/real_audio/test_intel_word_benchmark.py
 ```
 
-Each run finds out which side it is on, times a plain request and (when words are available) a word request on the same audio, and writes a report to `reports/intel_words`. The second run also writes `intel-words-compare-<time>.md` with the plain-request slowdown, the extra cost of asking for words, how much the transcript changed, and sanity counts for the words. `ASR_BENCH_MAX_SEC` caps the audio for a shorter run and `ASR_BENCH_REPEATS` takes the median of several requests. `ASR_BENCH_SAVE_RESPONSE=1` also saves each word request's full JSON response next to the report, so word attachment can be replayed offline.
+`ASR_BENCH_SETTING` (`on` or `off`, required) states how `INTEL_WORD_TIMESTAMPS` is set on the server, since the server does not report it; a run said to be `off` fails if words come back. Each run times a plain request and (when words are available) a word request on the same audio, and writes a report to `reports/intel_words`. The second run also writes `intel-words-compare-<time>.md` with the plain-request slowdown, the extra cost of asking for words, how much the transcript changed, and sanity counts for the words. `ASR_BENCH_MAX_SEC` caps the audio for a shorter run and `ASR_BENCH_REPEATS` takes the median of several requests. `ASR_BENCH_SAVE_RESPONSE=1` also saves each word request's full JSON response next to the report, so word attachment can be replayed offline.
 
 ## SSD Protection (RAM-disk)
 
