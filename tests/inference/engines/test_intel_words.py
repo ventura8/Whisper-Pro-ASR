@@ -256,25 +256,35 @@ class TestDropRedecodedTails:
         assert intel_words.drop_redecoded_tails([before, tail, redecoded]) == [before, redecoded]
 
 
+def _spoken(text, start, step=0.3):
+    """Words for ``text``, one every ``step`` seconds from ``start``."""
+    return [_word(start + i * step, start + (i + 1) * step, f" {w}") for i, w in enumerate(text.split())]
+
+
+def _texts(buckets):
+    """Each bucket's words as one string, to compare with segment text."""
+    return [" ".join(w.word.strip() for w in bucket) for bucket in buckets]
+
+
 class TestAttachWords:
-    """Intel word timings: attach words."""
+    """Words with no letters, the only ones placed by time."""
 
     def test_each_word_goes_where_it_overlaps_most(self):
         """Each word goes where it overlaps most."""
-        segments = [_seg(0.0, 2.0), _seg(2.0, 4.0)]
-        a, b, c = _word(0.1, 0.5), _word(1.8, 2.4), _word(2.5, 3.0)
+        segments = [_seg(0.0, 2.0, " ..."), _seg(2.0, 4.0, " ...")]
+        a, b, c = _word(0.1, 0.5, " -"), _word(1.8, 2.4, " -"), _word(2.5, 3.0, " -")
         assert intel_words.attach_words(segments, [a, b, c]) == [[a], [b, c]]
 
     def test_a_word_in_a_gap_goes_to_the_nearest_segment(self):
         """A word in a gap goes to the nearest segment."""
-        segments = [_seg(0.0, 1.0), _seg(5.0, 6.0)]
-        near_first, near_second = _word(1.2, 1.4), _word(4.6, 4.9)
+        segments = [_seg(0.0, 1.0, " ..."), _seg(5.0, 6.0, " ...")]
+        near_first, near_second = _word(1.2, 1.4, " -"), _word(4.6, 4.9, " -")
         assert intel_words.attach_words(segments, [near_first, near_second]) == [[near_first], [near_second]]
 
     def test_an_unclosed_segment_is_open_ended(self):
         """An unclosed segment is open ended."""
-        segments = [_seg(0.0, 1.0), _seg(1.0, -1.0)]
-        late = _word(8.0, 8.5)
+        segments = [_seg(0.0, 1.0, " ..."), _seg(1.0, -1.0, " ...")]
+        late = _word(8.0, 8.5, " %")
         assert intel_words.attach_words(segments, [late]) == [[], [late]]
 
     def test_no_segments_means_no_buckets(self):
@@ -310,11 +320,19 @@ class TestAttachWordsByText:
         words = [_word(0.1, 0.3, " hey"), _word(0.3, 0.9, " LIGHTNING"), _word(1.1, 1.3, " you"), _word(1.3, 1.6, " ready")]
         assert [len(b) for b in intel_words.attach_words(segments, words)] == [2, 2]
 
-    def test_a_word_straddling_a_boundary_stays_with_where_it_starts(self):
-        """A segment that ends mid-word keeps the word, and the next segment's budget is reduced by the overflow."""
+    def test_a_word_token_spanning_two_segments_goes_where_most_of_it_is(self):
+        """Cars 2053 s: OpenVINO returned "begins......you" as one token across two segments."""
+        segments = [_seg(0.0, 2.3, " the road begins..."), _seg(3.0, 5.7, " ...you finish down there")]
+        words = [*_spoken("the road", 0.0), _word(0.6, 1.2, " begins......you"), *_spoken("finish down there", 3.1)]
+        first, second = intel_words.attach_words(segments, words)
+        # "begins" is six of its nine letters, so the token stays with the first segment.
+        assert _texts([first, second]) == ["the road begins......you", "finish down there"]
+
+    def test_a_word_split_by_a_segment_boundary_goes_to_the_larger_part(self):
+        """Two letters in one segment and three in the next: the next one has most of it."""
         segments = [_seg(0.0, 1.0, " so"), _seg(1.0, 2.0, "uth now")]
         words = [_word(0.2, 1.2, " south"), _word(1.3, 1.6, " now")]
-        assert intel_words.attach_words(segments, words) == [[words[0]], [words[1]]]
+        assert intel_words.attach_words(segments, words) == [[], words]
 
     def test_a_segment_with_no_letters_gets_no_words(self):
         """A segment of punctuation alone has nothing to fill."""
@@ -322,13 +340,106 @@ class TestAttachWordsByText:
         words = [_word(0.1, 0.5, " Hi"), _word(1.6, 1.9, " there")]
         assert [len(b) for b in intel_words.attach_words(segments, words)] == [1, 0, 1]
 
-    def test_different_text_falls_back_to_time(self, caplog):
-        """When words and segments do not spell the same thing, overlap decides."""
-        segments = [_seg(0.0, 1.0, " Hello"), _seg(1.0, 2.0, " world")]
-        words = [_word(0.1, 0.5, " Hullo"), _word(1.1, 1.5, " world")]
+    def test_an_extra_duplicate_word_is_dropped_and_its_neighbours_stay_put(self):
+        """A word the segments do not repeat lines up with nothing; the rest still match."""
+        segments = [_seg(0.0, 1.0, " You"), _seg(14.0, 16.0, " Waiting to race")]
+        words = [_word(0.0, 0.4, " You"), _word(0.6, 1.0, " Waiting"), *_spoken("Waiting to race", 14.0)]
+        first, second = intel_words.attach_words(segments, words)
+        assert _texts([first, second]) == ["You", "Waiting to race"]
+        # The longest run of matching letters is "Waiting to race", so the copy kept is the one
+        # spoken with it, at 14 s, not the stray one beside "You".
+        assert second[0].start == 14.0
+
+    def test_a_missing_word_leaves_only_its_own_segment_short(self):
+        """Cars 634 s: no timings for "Dinoco blue"; every other segment still gets exactly its words."""
+        segments = [
+            _seg(0.0, 2.0, " Piston cup? It's mine dude."),
+            _seg(2.0, 4.0, " How do I look in Dinoco blue?"),
+            _seg(4.0, 6.0, " In your dreams, Thunder."),
+        ]
+        spoken = ["Piston cup? It's mine dude.", "How do I look in", "In your dreams, Thunder."]
+        words = [*_spoken(spoken[0], 0.0), *_spoken(spoken[1], 2.0), *_spoken(spoken[2], 4.0)]
+        assert _texts(intel_words.attach_words(segments, words)) == spoken
+
+    def test_a_hallucinated_loop_in_the_words_is_dropped(self):
+        """Cars 5169 s: "on me doll Shaboom and" five times over, in no segment's text."""
+        segments = [_seg(0.0, 2.0, " I remember when Stanley asked."), _seg(12.0, 14.0, " May I have this cruise?")]
+        loop = _spoken("on me doll Shaboom and " * 5, 3.0, step=0.1)
+        words = [*_spoken("I remember when Stanley asked.", 0.0), *loop, *_spoken("I have this cruise?", 12.2)]
+        first, second = intel_words.attach_words(segments, words)
+        assert _texts([first, second]) == ["I remember when Stanley asked.", "I have this cruise?"]
+
+    def test_a_word_sharing_only_a_letter_with_the_text_is_dropped(self):
+        """Fewer than half its letters line up with any segment: not that segment's word."""
+        segments = [_seg(0.0, 2.0, " May I have this cruise?")]
+        words = [_word(0.0, 0.5, " Shaboom"), *_spoken("I have this cruise?", 0.5)]
+        assert _texts(intel_words.attach_words(segments, words)) == ["I have this cruise?"]
+
+    def test_a_chunk_where_only_one_segment_differs_keeps_every_other_segment_exact(self):
+        """The old all-or-nothing check sent this whole chunk to overlap, shifting every boundary word."""
+        texts = ["You didn't have a crew chief out there", "Cory, there's a lot more to racing", "What's the entertainment in that?"]
+        segments = [
+            _seg(0.0, 2.0, f" {texts[0]}"),
+            _seg(2.5, 5.0, " Hold on, look at this."),
+            _seg(5.0, 7.0, f" {texts[1]}"),
+            _seg(7.0, 9.0, f" {texts[2]}"),
+        ]
+        # DTW puts each segment's first word 0.4 s early, inside the segment before it.
+        words = [*_spoken(texts[0], 0.0), *_spoken("Hold on, look", 2.1), *_spoken(texts[1], 4.6), *_spoken(texts[2], 6.6)]
+        buckets = intel_words.attach_words(segments, words)
+        assert _texts(buckets) == [texts[0], "Hold on, look", texts[1], texts[2]]
+
+    def test_dropped_words_are_logged_at_debug(self, caplog):
+        """A word in no segment's text is dropped with a debug line, never silently."""
         with caplog.at_level(logging.DEBUG):
-            assert [len(b) for b in intel_words.attach_words(segments, words)] == [1, 1]
-        assert "attaching words by time" in caplog.text
+            intel_words.attach_words([_seg(0.0, 1.0, " Hello")], [_word(0.1, 0.5, " Hello"), _word(0.6, 0.9, " zzz")])
+        assert "Dropped 1 word(s)" in caplog.text
+
+
+class TestDropFarSegments:
+    """A segment whose words are mostly somewhere else entirely gets none."""
+
+    def test_a_far_off_segments_words_go_and_a_near_ones_stay(self):
+        """Cars 4064 s: "Yes!" at 4064 in the subtitle, its word DTW-placed 27 s later."""
+        segments = [_seg(0.0, 2.9, " Yes!"), _seg(3.0, 5.0, " Of course, Mater.")]
+        # The second segment's first word starts 0.6 s early: outside, but well within 2 s.
+        buckets = [[_word(29.4, 29.9, " Yes!")], [_word(2.4, 3.2, " Of"), *_spoken("course, Mater.", 3.2)]]
+        intel_words.drop_far_segments(segments, buckets)
+        assert buckets[0] == []
+        assert _texts([buckets[1]]) == ["Of course, Mater."]
+
+    def test_one_far_word_among_many_keeps_the_segment(self):
+        """Only when most of a segment's words are far out does it lose them."""
+        segments = [_seg(10.0, 13.0, " what may turn out to be")]
+        buckets = [[_word(-3.0, -2.5, " ."), *_spoken("what may turn out to be", 10.0)]]
+        intel_words.drop_far_segments(segments, buckets)
+        assert len(buckets[0]) == 7
+
+    def test_half_far_is_enough(self):
+        """Exactly half far out counts as mostly."""
+        segments = [_seg(0.0, 1.0, " a b")]
+        buckets = [[_word(0.1, 0.4, " a"), _word(4.0, 4.3, " b")]]
+        intel_words.drop_far_segments(segments, buckets)
+        assert buckets == [[]]
+
+    def test_the_limit_itself_is_not_far(self):
+        """FAR_OUTSIDE_SEC out is still near; past it is far."""
+        segments = [_seg(10.0, 11.0, " a"), _seg(20.0, 21.0, " b")]
+        limit = intel_words.FAR_OUTSIDE_SEC
+        buckets = [[_word(10.0 - limit, 10.5, " a")], [_word(20.5, 21.0 + limit + 0.01, " b")]]
+        intel_words.drop_far_segments(segments, buckets)
+        assert [len(b) for b in buckets] == [1, 0]
+
+    def test_an_unclosed_segment_is_open_ended(self):
+        """OpenVINO's end -1.0 means open, so a late word is not far out."""
+        buckets = [[_word(30.0, 30.5, " a")]]
+        intel_words.drop_far_segments([_seg(0.0, -1.0, " a")], buckets)
+        assert len(buckets[0]) == 1
+
+    def test_on_timeline_returns_a_far_off_segment_like_a_plain_one(self):
+        """The segment keeps its text and times; its words are None, as on a plain request."""
+        produced = list(intel_words.on_timeline([_seg(0.0, 0.5, " you")], [_word(28.0, 28.5, " you")], 100.0))
+        assert [(s.start, s.end, s.text, s.words) for s in produced] == [(100.0, 100.5, " you", None)]
 
 
 class TestWhisperWordRules:

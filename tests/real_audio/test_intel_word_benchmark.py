@@ -22,6 +22,9 @@ Environment:
 * ``ASR_BENCH_REPEATS`` (default ``1``): requests per mode; the report takes the median.
 * ``ASR_BENCH_TIMEOUT`` (default ``14400``): seconds one request may take.
 * ``ASR_BENCH_OUT`` (default ``reports/intel_words``).
+* ``ASR_BENCH_SAVE_RESPONSE`` (default unset): ``1`` also writes each word request's full JSON
+  response to ``intel-words-response-<time>-rep<N>.json`` in ``ASR_BENCH_OUT``, so word
+  attachment can be replayed offline. A feature film's response is a few megabytes.
 
 The audio is extracted once to 16 kHz mono FLAC and cached in ``ASR_BENCH_OUT``, so the
 second run uploads the identical bytes. Vocal separation is turned off per request, so only
@@ -50,6 +53,7 @@ MAX_SEC = int(os.environ.get("ASR_BENCH_MAX_SEC", "0"))
 REPEATS = int(os.environ.get("ASR_BENCH_REPEATS", "1"))
 TIMEOUT_SEC = float(os.environ.get("ASR_BENCH_TIMEOUT", "14400"))
 OUT_DIR = Path(os.environ.get("ASR_BENCH_OUT", "reports/intel_words"))
+SAVE_RESPONSE = os.environ.get("ASR_BENCH_SAVE_RESPONSE") == "1"
 
 #: Long enough to load and compile the model and to contain speech; short enough to be cheap.
 PROBE_SEC = 90
@@ -154,4 +158,6 @@ def test_word_request(rep, bench_audio, words_enabled):
         pytest.skip("this server returns no word timings (INTEL_WORD_TIMESTAMPS off)")
     payload, wall = _transcribe(bench_audio, words=True)
     assert wbm.has_words(payload)
+    if SAVE_RESPONSE:
+        wbm.write_json(OUT_DIR / f"intel-words-response-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-rep{rep}.json", payload)
     _RECORDS.append(wbm.request_record(wbm.WORDS, rep, payload, wall))

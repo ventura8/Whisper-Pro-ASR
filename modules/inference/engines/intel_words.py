@@ -20,11 +20,13 @@ Two things about the result shape this module exists to absorb:
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import math
 import os
 import statistics
+from collections import Counter
 from dataclasses import dataclass, replace
 from typing import Any, Iterator, Optional
 
@@ -180,23 +182,46 @@ def _pop_superseded(kept: list[IntelWord], start: float) -> None:
         kept.pop()
 
 
-def attach_words(segments: list[Any], words: list[IntelWord]) -> list[list[IntelWord]]:
-    """Each segment's words, matched by text, or by time when the text does not line up.
+#: How much of a word's letters must line up with one segment's text for the word to belong
+#: there. The same half that settles which segment a word spanning two belongs to also keeps
+#: out a word that only shares a letter or two with the text: on Cars (2006), a hallucinated
+#: "on me doll Shaboom" loop that is in no segment's text otherwise left "Shaboom" in the next
+#: segment on one shared letter.
+LETTER_MATCH_SHARE = 0.5
 
-    The words and the segments come from the same decoded tokens, so in order they spell the
-    same text, and filling each segment with words until its own text is used up puts every
-    word exactly where the decoder did. Timing alone could not: segment boundaries come from
-    timestamp tokens and word times from DTW, and on a real film (Cars, Arc A380) a third of
-    segments lost a boundary word to their neighbour when words went to the segment they
-    overlapped most. Overlap stays as the fallback for a result whose words and segments do
-    not spell the same text.
+
+def attach_words(segments: list[Any], words: list[IntelWord]) -> list[list[IntelWord]]:
+    """Each segment's words, matched by text; overlap only for a word with no letters.
+
+    The words and the segments come from the same decoded tokens, so their letters line up
+    in order, and aligning the two letter sequences puts every word where the decoder did.
+    Timing alone could not: segment boundaries come from timestamp tokens and word times from
+    DTW, and on a real film (Cars, Arc A380) a third of segments lost a boundary word to their
+    neighbour when words went to the segment they overlapped most.
+
+    The alignment is per word, not all or nothing. Where the two sides differ (a segment whose
+    text has words OpenVINO gave no timings for, or a hallucinated loop in the words that no
+    segment contains), only the words there are affected: each word goes to the segment most
+    of its letters land in, and a word too little of which lines up with any text is dropped.
+    Deciding for a whole generate() call at once sent a 300-second chunk to overlap over one
+    missing word, which on Cars was 184 of the 194 segments still mismatched.
     """
     if not segments:
         return []
-    if _spells_the_same(segments, words):
-        return _attach_by_text(segments, words)
-    logger.debug("[Intel] Words and segments differ in text; attaching words by time.")
-    return _attach_by_overlap(segments, words)
+    targets = [_target_segment(segments, w, v) for w, v in zip(words, _letter_votes(segments, words))]
+    dropped = targets.count(None)
+    if dropped:
+        logger.debug("[Intel] Dropped %d word(s) whose text is in no segment.", dropped)
+    return _fill(len(segments), words, targets)
+
+
+def _fill(count: int, words: list[IntelWord], targets: list[Optional[int]]) -> list[list[IntelWord]]:
+    """Put each word in its target segment's bucket, leaving out the words with none."""
+    buckets: list[list[IntelWord]] = [[] for _ in range(count)]
+    for word, target in zip(words, targets):
+        if target is not None:
+            buckets[target].append(word)
+    return buckets
 
 
 def _letters(text: str) -> str:
@@ -204,42 +229,48 @@ def _letters(text: str) -> str:
     return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
-def _spells_the_same(segments: list[Any], words: list[IntelWord]) -> bool:
-    return "".join(_letters(seg.text) for seg in segments) == "".join(_letters(w.word) for w in words)
+def _letter_votes(segments: list[Any], words: list[IntelWord]) -> list[Counter[int]]:
+    """For each word, how many of its letters line up with each segment's text."""
+    word_letters = [_letters(w.word) for w in words]
+    segment_letters = [_letters(seg.text) for seg in segments]
+    matcher = difflib.SequenceMatcher(None, "".join(word_letters), "".join(segment_letters), autojunk=False)
+    return _count_votes(matcher.get_matching_blocks(), _owners(word_letters), _owners(segment_letters), len(words))
 
 
-def _attach_by_text(segments: list[Any], words: list[IntelWord]) -> list[list[IntelWord]]:
-    budgets = [len(_letters(seg.text)) for seg in segments]
-    buckets: list[list[IntelWord]] = [[] for _ in segments]
-    index, used = 0, 0
-    for word in words:
-        index, used = _next_open_segment(budgets, index, used)
-        buckets[index].append(word)
-        used += len(_letters(word.word))
-    return buckets
+def _owners(pieces: list[str]) -> list[int]:
+    """For each letter of the pieces joined together, the index of the piece it came from."""
+    return [index for index, piece in enumerate(pieces) for _ in piece]
 
 
-def _next_open_segment(budgets: list[int], index: int, used: int) -> tuple[int, int]:
-    """Move past segments whose text is used up, carrying over a word that straddled one."""
-    while index < len(budgets) - 1 and used >= budgets[index]:
-        used -= budgets[index]
-        index += 1
-    return index, used
+def _count_votes(blocks: list[Any], word_of: list[int], segment_of: list[int], count: int) -> list[Counter[int]]:
+    votes: list[Counter[int]] = [Counter() for _ in range(count)]
+    for block in blocks:
+        for k in range(block.size):
+            votes[word_of[block.a + k]][segment_of[block.b + k]] += 1
+    return votes
 
 
-def _attach_by_overlap(segments: list[Any], words: list[IntelWord]) -> list[list[IntelWord]]:
-    """Every word to the segment it overlaps most; a word in a gap, to the nearest one.
+def _target_segment(segments: list[Any], word: IntelWord, votes: Counter[int]) -> Optional[int]:
+    """The segment most of the word's letters land in, or None when too few line up anywhere.
+
+    A word with no letters at all (a lone "-" or "...") has no text to match, so it goes to
+    the segment it overlaps most instead. On a tie, the earlier segment wins.
+    """
+    letters = len(_letters(word.word))
+    if not letters:
+        return _best_segment(segments, word)
+    if not votes:
+        return None
+    segment, count = max(votes.items(), key=lambda item: (item[1], -item[0]))
+    return segment if count >= letters * LETTER_MATCH_SHARE else None
+
+
+def _best_segment(segments: list[Any], word: IntelWord) -> int:
+    """The segment the word overlaps most; for a word in a gap, the nearest one.
 
     A word that overlaps nothing has a negative overlap with every segment, the least
     negative being the nearest one, so it still lands beside its neighbours.
     """
-    buckets: list[list[IntelWord]] = [[] for _ in segments]
-    for word in words:
-        buckets[_best_segment(segments, word)].append(word)
-    return buckets
-
-
-def _best_segment(segments: list[Any], word: IntelWord) -> int:
     return max(range(len(segments)), key=lambda i: _overlap(segments[i], word))
 
 
@@ -332,10 +363,45 @@ def _keep_within_segment(segment: Any, words: list[IntelWord], durations: _Durat
         last.end = max(last.start + durations.median, end)
 
 
+# --- segments whose words are somewhere else entirely -------------------------------------
+
+#: How far outside its segment a word may sit before it no longer says when that segment was
+#: spoken. Checked on Cars (2006) on an Arc A380 against the film's human-made subtitle: of
+#: the words more than 2 s outside their segment, 95 of 112 were in segments whose text the
+#: subtitle does not contain, Whisper hallucinations such as a lone "you" every 30 s of
+#: silence, whose words DTW lays over unrelated speech nearby. Between 0.5 and 2 s most were
+#: real speech, often in a 2.00 s segment cut at a window edge whose own times were the wrong
+#: ones, so those words are kept.
+FAR_OUTSIDE_SEC = 2.0
+
+
+def drop_far_segments(segments: list[Any], buckets: list[list[IntelWord]]) -> None:
+    """Take the words off a segment when most of them sit more than FAR_OUTSIDE_SEC outside it.
+
+    Runs after the word rules, on the times a client would get. The segment keeps its text
+    and times and is returned like a segment of a plain request. A segment with only a word
+    or two far out keeps all of its words.
+    """
+    for index, (segment, words) in enumerate(zip(segments, buckets)):
+        if _mostly_far(segment, words):
+            buckets[index] = []
+
+
+def _mostly_far(segment: Any, words: list[IntelWord]) -> bool:
+    far = sum(1 for w in words if _outside_by(segment, w) > FAR_OUTSIDE_SEC)
+    return bool(words) and far * 2 >= len(words)
+
+
+def _outside_by(segment: Any, word: IntelWord) -> float:
+    """How far the word reaches outside the segment, before its start or after its end."""
+    return max(segment.start - word.start, word.end - _segment_end(segment))
+
+
 def on_timeline(segments: list[Any], words: list[IntelWord], offset: float) -> Iterator[SegmentWrapper]:
     """The chunk's segments moved onto the file's timeline, each carrying its words."""
     buckets = attach_words(segments, words)
     apply_whisper_word_rules(segments, buckets)
+    drop_far_segments(segments, buckets)
     for segment, seg_words in zip(segments, buckets):
         yield SegmentWrapper(
             start=segment.start + offset,
