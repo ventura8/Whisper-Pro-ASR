@@ -115,7 +115,7 @@ local-path optimisation must then list their media roots explicitly.
 | `output` | string | `srt` | `srt`, `vtt`, `txt`, `tsv`, or `json`. `response_format` is accepted as an alias (OpenAI-compatible clients send this name); its `text` and `verbose_json` values map to `txt` and `json` respectively. |
 | `initial_prompt` | string | config | Context prompt to guide transcription. `prompt` is accepted as an alias (the field name OpenAI SDKs send); `initial_prompt` takes precedence if both are provided. |
 | `vad_filter` | bool | `true` | Enable Voice Activity Detection filtering |
-| `word_timestamps` | bool | `false` | Include word-level timestamps |
+| `word_timestamps` | bool | `false` | Include word-level timestamps. On `INTEL-WHISPER` this needs `INTEL_WORD_TIMESTAMPS=true` on the server; without it the response carries segment timings only. |
 | `subtitle_highlight_words` | bool | `false` | Highlight active word in SRT/VTT (enables `word_timestamps` automatically) |
 | `diarize` | bool | `false` | Enable speaker diarization (WhisperX) |
 | `min_speakers` | int | - | Minimum expected speakers (diarization) |

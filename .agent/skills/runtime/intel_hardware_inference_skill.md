@@ -33,6 +33,7 @@ Enforce robust OpenVINO execution on long media streams by testing VAD-guided au
 - **VAD Split Identification**: Uses global Voice Activity Detection (VAD) via `find_split_points()` to split chunks precisely in speech gaps instead of hard time boundaries.
 - **Language Lock**: Auto-detects the source language on the first chunk and forces it on subsequent chunks to prevent language drift.
 - **Silent Masking**: Quiet chunks are skipped, while chunks containing speech are padded/masked to preserve timing alignment.
+- **Word Timestamps (opt-in)**: `INTEL_WORD_TIMESTAMPS=true` (`modules/core/config_intel.py`) builds the `WhisperPipeline` with the `word_timestamps` constructor property via `intel_words.build_pipeline()`. OpenVINO GenAI rejects per-request `word_timestamps` on a pipeline built without it, and needs `alignment_heads` in `generation_config.json`. The property decomposes the decoder's cross-attention for every request, so it stays off by default. `intel_words.apply_word_timestamps()` sets the generation config's `word_timestamps` only when the request asked and the pipeline can (warning once otherwise), and `detect_language()` always clears it. `result.words` is one flat list per `generate()` call: `drop_redecoded_tails()` removes the words of a segment a 30-second window abandoned and the next window re-decoded (detected as a start going backwards; every earlier word starting at or after the re-decoded word goes, and one starting up to 0.2 s before it only if it spells the same word), `attach_words()` aligns the letters of the word list with the letters of the segment text (`difflib`, letters and digits, case folded) and gives each word to the segment most of its letters land in; a word with fewer than half its letters matched anywhere (`LETTER_MATCH_SHARE`) is dropped, and only a word with no letters at all is placed by overlap. The decision is per word, never per `generate()` call: deciding per call sent a whole 300 s chunk to overlap over one missing word. `apply_whisper_word_rules()` then adds the faster-whisper adjustments OpenVINO GenAI leaves out (first word after a pause held to twice the median word, segment boundary preferred over a first or last word that overshoots it by more than 0.5 s), and `drop_far_segments()` takes the words off a segment when most of them sit more than `FAR_OUTSIDE_SEC` (2 s) outside it -- checked against Cars' human subtitle, those are nearly all hallucinated segments. Segment times are never changed. Known limits that attachment cannot fix: segment text with words OpenVINO gave no timings for, one word token spanning two segments (`begins......you`), and a segment whose text repeats the one before it. A device that cannot build the word pipeline falls back to a plain one, logged at ERROR.
 
 ---
 
@@ -56,6 +57,15 @@ python3 -m pytest tests/inference/engines/test_intel_engine.py
 - Verify that sections of chunks with no speech are successfully masked (zeroed out) in the numpy arrays before being sent to the inference engine.
 - Verify that entirely silent chunks bypass the Whisper inference session entirely.
 
-### 4. Verify Language Lock
+### 4. Verify Word Timestamps
+
+```bash
+python3 -m pytest tests/inference/engines/test_intel_words.py
+```
+
+- The mocked suite pins the shaping. Real word timings need an Intel GPU host with `INTEL_WORD_TIMESTAMPS=true`: send `word_timestamps=true&output=json` and check that each segment's `words`, where it has them, run in order (no word starting before the one before it) with no repeated words around the 30-second marks, and sit inside their segment. Expected exceptions, not failures: a segment with no `words` (its words were mostly more than 2 s outside it and `drop_far_segments()` removed them, or OpenVINO returned no timings for it), a segment a word short (text OpenVINO gave no timings for, or one word token spanning two segments), and a word up to 2 s outside a segment cut at a 30-second window edge. The benchmark's `text_mismatch`, `outside_segment` and `backwards` checks are the measured form of this.
+- Cost and sanity on real media: `tests/real_audio/test_intel_word_benchmark.py` (gated by `RUN_REAL_ASR=1`, `RUN_ASR_BENCHMARK=1`, `ASR_BENCH_MEDIA` and `ASR_BENCH_SETTING=on|off`, which states the server's setting because `/status` does not report it). Run it once with the setting off and once on, against the same build; the second run writes the comparison. Its arithmetic is pinned by `tests/unit/test_word_bench_metrics.py`. Never run it under pytest-xdist. Set `ASR_BENCH_SAVE_RESPONSE=1` to also keep each word request's full response (`intel-words-response-<time>-rep<N>.json`) for an offline replay of word attachment; the report keeps only the first ten mismatched segments.
+
+### 5. Verify Language Lock
 
 - Verify that `lock_language=True` successfully propagates the detected language code of the first chunk to the remaining transcription iterations.

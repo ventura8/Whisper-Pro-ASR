@@ -15,6 +15,7 @@ from typing import Any, List, Optional, Tuple
 import numpy as np
 
 from modules.core import config, model_integrity, model_provisioning, utils
+from modules.inference.engines import intel_words
 from modules.inference.pipeline import vad
 
 logger = logging.getLogger(__name__)
@@ -106,7 +107,7 @@ def _closest_midpoint(candidates: List[float], target_end: float) -> float:
 
 def _init_intel_pipeline(model_path: str, device: str):
     ov_genai = importlib.import_module("openvino_genai")
-    return ov_genai.WhisperPipeline(model_path, device)
+    return intel_words.build_pipeline(ov_genai, model_path, device)
 
 
 def _vad_tuning(kwargs: dict) -> tuple[float, int, int]:
@@ -356,8 +357,7 @@ class IntelWhisperEngine:
             if lock_language:
                 self._lock_first_chunk_language(res_info.language, gen_config, info)
 
-            for seg in res_segments:
-                yield Namespace(text=seg.text, start=seg.start + chunk_start, end=seg.end + chunk_start)
+            yield from intel_words.on_timeline(res_segments, intel_words.words_from_result(result), chunk_start)
         except (RuntimeError, ValueError) as e:
             logger.exception("[Intel] Chunk transcription failed: %s", e)
             raise
@@ -403,6 +403,7 @@ class IntelWhisperEngine:
         self._resolve_generation_task(gen_config, task)
         self._resolve_generation_language(gen_config, language)
         self._apply_generation_quality_params(gen_config, **kwargs)
+        intel_words.apply_word_timestamps(gen_config, kwargs.get("word_timestamps", False))
         self._apply_initial_prompt(gen_config, kwargs.get("initial_prompt", config.INITIAL_PROMPT))
         return gen_config
 
@@ -547,6 +548,7 @@ class IntelWhisperEngine:
         gen_config = self.pipeline.get_generation_config()
         gen_config.max_new_tokens = 1  # Only get the language token
         gen_config.return_timestamps = False
+        intel_words.apply_word_timestamps(gen_config, False)
 
         try:
             result = self.pipeline.generate(audio_data, gen_config)
