@@ -282,6 +282,128 @@ class TestAttachWords:
         assert intel_words.attach_words([], [_word(0.0, 1.0)]) == []
 
 
+class TestAttachWordsByText:
+    """Words go where the decoder put them, by text, whatever DTW says about time."""
+
+    def test_a_boundary_word_stays_in_its_own_segment(self):
+        """The Cars probe: DTW put "South." across the boundary, mostly in the next segment."""
+        segments = [_seg(85.5, 87.24, " I was born in the South."), _seg(87.24, 88.76, " Sometimes I had to.")]
+        words = [
+            _word(85.38, 86.06, " I"),
+            _word(86.06, 86.38, " was"),
+            _word(86.38, 86.68, " born"),
+            _word(86.68, 86.96, " in"),
+            _word(86.96, 87.10, " the"),
+            _word(87.10, 87.44, " South."),
+            _word(87.44, 88.04, " Sometimes"),
+            _word(88.04, 88.42, " I"),
+            _word(88.42, 88.70, " had"),
+            _word(88.70, 88.78, " to."),
+        ]
+        first, second = intel_words.attach_words(segments, words)
+        assert [w.word for w in first] == [" I", " was", " born", " in", " the", " South."]
+        assert [w.word for w in second] == [" Sometimes", " I", " had", " to."]
+
+    def test_punctuation_and_case_do_not_matter(self):
+        """Only letters and digits are compared."""
+        segments = [_seg(0.0, 1.0, " Hey, Lightning!"), _seg(1.0, 2.0, "You ready?")]
+        words = [_word(0.1, 0.3, " hey"), _word(0.3, 0.9, " LIGHTNING"), _word(1.1, 1.3, " you"), _word(1.3, 1.6, " ready")]
+        assert [len(b) for b in intel_words.attach_words(segments, words)] == [2, 2]
+
+    def test_a_word_straddling_a_boundary_stays_with_where_it_starts(self):
+        """A segment that ends mid-word keeps the word, and the next segment's budget is reduced by the overflow."""
+        segments = [_seg(0.0, 1.0, " so"), _seg(1.0, 2.0, "uth now")]
+        words = [_word(0.2, 1.2, " south"), _word(1.3, 1.6, " now")]
+        assert intel_words.attach_words(segments, words) == [[words[0]], [words[1]]]
+
+    def test_a_segment_with_no_letters_gets_no_words(self):
+        """A segment of punctuation alone has nothing to fill."""
+        segments = [_seg(0.0, 1.0, " Hi"), _seg(1.0, 1.5, " ..."), _seg(1.5, 2.0, " there")]
+        words = [_word(0.1, 0.5, " Hi"), _word(1.6, 1.9, " there")]
+        assert [len(b) for b in intel_words.attach_words(segments, words)] == [1, 0, 1]
+
+    def test_different_text_falls_back_to_time(self, caplog):
+        """When words and segments do not spell the same thing, overlap decides."""
+        segments = [_seg(0.0, 1.0, " Hello"), _seg(1.0, 2.0, " world")]
+        words = [_word(0.1, 0.5, " Hullo"), _word(1.1, 1.5, " world")]
+        with caplog.at_level(logging.DEBUG):
+            assert [len(b) for b in intel_words.attach_words(segments, words)] == [1, 1]
+        assert "attaching words by time" in caplog.text
+
+
+class TestWhisperWordRules:
+    """faster-whisper's adjustments after DTW, which OpenVINO GenAI leaves out."""
+
+    def test_a_first_word_stretched_over_a_pause_is_cut_back(self):
+        """The Cars probe: "Okay," started at the 30 s segment start and ran 8.5 s to the speech."""
+        segments = [_seg(0.0, 0.62, " you"), _seg(30.0, 40.1, " Okay, here we go.")]
+        buckets = [
+            [_word(0.0, 0.2, " you")],
+            [_word(30.0, 38.54, " Okay,"), _word(38.76, 39.58, " here"), _word(39.58, 39.76, " we"), _word(39.76, 39.94, " go.")],
+        ]
+        intel_words.apply_whisper_word_rules(segments, buckets)
+        okay, here = buckets[1][0], buckets[1][1]
+        # Median word 0.2 s, so 0.4 s at most. "here" was stretched too, so the two split
+        # at here.end - 0.4, and "Okay," keeps 0.4 s before that. Parakeet: 38.40 to 39.12.
+        assert okay.end == here.start == pytest.approx(39.18)
+        assert okay.start == pytest.approx(38.78)
+
+    def test_a_stretched_second_word_shares_the_cut(self):
+        """When the second word is also too long, the two split at the boundary faster-whisper picks."""
+        segments = [_seg(0.0, 0.3, " a"), _seg(5.0, 9.0, " b c d")]
+        buckets = [
+            [_word(0.0, 0.2, " a")],
+            [_word(5.0, 5.2, " b"), _word(5.2, 8.0, " c"), _word(8.0, 8.2, " d")],
+        ]
+        intel_words.apply_whisper_word_rules(segments, buckets)
+        first, second = buckets[1][0], buckets[1][1]
+        assert first.end == second.start == pytest.approx(8.0 - 0.4)
+        assert first.start == pytest.approx(8.0 - 0.8)
+
+    def test_words_without_a_pause_are_left_alone(self):
+        """Speech straight after speech is not a pause, however long the word."""
+        segments = [_seg(0.0, 1.0, " a"), _seg(1.0, 2.0, " b")]
+        buckets = [[_word(0.0, 0.9, " a")], [_word(0.9, 1.9, " b")]]
+        intel_words.apply_whisper_word_rules(segments, buckets)
+        assert (buckets[1][0].start, buckets[1][0].end) == (0.9, 1.9)
+
+    def test_the_segment_wins_over_a_first_word_that_starts_well_before_it(self):
+        """More than half a second early, the first word moves to the segment start or one median word before its end."""
+        segments = [_seg(10.0, 12.0, " a b")]
+        buckets = [[_word(9.0, 10.5, " a"), _word(10.5, 11.0, " b")]]
+        intel_words.apply_whisper_word_rules(segments, buckets)
+        # Median capped at 0.7 s: the pause rule leaves 10.5 - 1.4 = 9.1, then min(10.5 - 0.7, 10.0).
+        assert buckets[0][0].start == pytest.approx(9.8)
+
+    def test_the_segment_wins_over_a_last_word_that_ends_well_after_it(self):
+        """More than half a second late, the last word ends at the segment end or one median word after its start."""
+        segments = [_seg(0.0, 2.0, " a b")]
+        buckets = [[_word(0.0, 0.5, " a"), _word(1.5, 3.0, " b")]]
+        intel_words.apply_whisper_word_rules(segments, buckets)
+        # max(1.5 + 0.7, 2.0)
+        assert buckets[0][1].end == pytest.approx(2.2)
+
+    def test_an_unclosed_segment_never_cuts_its_last_word(self):
+        """OpenVINO's end -1.0 means open, not "ends before it started"."""
+        segments = [_seg(0.0, -1.0, " a")]
+        buckets = [[_word(0.0, 3.0, " a")]]
+        intel_words.apply_whisper_word_rules(segments, buckets)
+        assert buckets[0][0].end == 3.0
+
+    def test_no_words_or_only_instant_words(self):
+        """Nothing to measure, nothing changed."""
+        buckets = [[_word(1.0, 1.0, " a")], []]
+        intel_words.apply_whisper_word_rules([_seg(0.0, 2.0, " a"), _seg(2.0, 3.0, "")], buckets)
+        assert (buckets[0][0].start, buckets[0][0].end) == (1.0, 1.0)
+
+    def test_segment_times_are_never_changed(self):
+        """A word request returns the same segments as a plain one."""
+        segments = [_seg(0.0, 0.3, " a"), _seg(30.0, 40.0, " b c")]
+        buckets = [[_word(0.0, 0.2, " a")], [_word(30.0, 38.0, " b"), _word(38.0, 38.2, " c")]]
+        intel_words.apply_whisper_word_rules(segments, buckets)
+        assert [(s.start, s.end) for s in segments] == [(0.0, 0.3), (30.0, 40.0)]
+
+
 class TestOnTimeline:
     """Intel word timings: on timeline."""
 

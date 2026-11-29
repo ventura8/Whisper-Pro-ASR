@@ -105,6 +105,21 @@ def _rtf(inference: float, duration: float) -> Optional[float]:
     return round(inference / duration, 4) if duration > 0 else None
 
 
+#: How many mismatched segments a word record keeps, enough to see a pattern.
+MISMATCH_EXAMPLES = 10
+
+
+def mismatch_examples(payload: dict) -> list[dict]:
+    """The first few segments whose words do not spell their text, for a person to read."""
+    mismatched = [seg for seg in _timed_segments(payload) if not _text_matches(seg)]
+    return [_example(seg) for seg in mismatched[:MISMATCH_EXAMPLES]]
+
+
+def _example(seg: dict) -> dict:
+    words = [{"word": w.get("word"), "start": w["start"], "end": w["end"]} for w in seg["words"]]
+    return {"start": seg["start"], "end": seg["end"], "text": seg.get("text"), "words": words}
+
+
 def request_record(mode: str, rep: int, payload: dict, wall: float) -> dict[str, Any]:
     """One measured request: the service's own timings, and the transcript for comparison."""
     duration, inference = _duration(payload), _inference(payload)
@@ -120,6 +135,7 @@ def request_record(mode: str, rep: int, payload: dict, wall: float) -> dict[str,
     }
     if mode == WORDS:
         record["checks"] = word_checks(payload)
+        record["mismatch_examples"] = mismatch_examples(payload)
     return record
 
 

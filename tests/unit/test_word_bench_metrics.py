@@ -48,6 +48,17 @@ class TestWordChecks:
         assert checks["backwards"] == 1
         assert checks["text_mismatch"] == 1
 
+    def test_mismatch_examples_are_kept_for_reading(self):
+        """A word record carries the mismatched segments themselves, not only a count."""
+        segments = [
+            *GOOD,
+            {"start": 2.0, "end": 3.0, "text": " South.", "words": [_w(2.1, 2.4, " Sometimes")]},
+        ]
+        record = wbm.request_record(wbm.WORDS, 0, _payload(segments), 1.0)
+        assert record["mismatch_examples"] == [
+            {"start": 2.0, "end": 3.0, "text": " South.", "words": [{"word": " Sometimes", "start": 2.1, "end": 2.4}]}
+        ]
+
     def test_has_words(self):
         """Any word at all counts; none, or no segments, does not."""
         assert wbm.has_words(_payload(GOOD))
