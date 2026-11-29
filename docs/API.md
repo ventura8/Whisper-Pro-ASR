@@ -114,7 +114,7 @@ local-path optimisation must then list their media roots explicitly.
 | `language` | string | auto | Source language (`en`, `es`, etc.) |
 | `output` | string | `srt` | `srt`, `vtt`, `txt`, `tsv`, or `json`. `response_format` is accepted as an alias (OpenAI-compatible clients send this name); its `text` and `verbose_json` values map to `txt` and `json` respectively. |
 | `initial_prompt` | string | config | Context prompt to guide transcription. `prompt` is accepted as an alias (the field name OpenAI SDKs send); `initial_prompt` takes precedence if both are provided. |
-| `vad_filter` | bool | `true` | Enable Voice Activity Detection filtering. On `INTEL-WHISPER` it also enables the segment-time correction (`INTEL_SEGMENT_TIMING`), which needs the VAD regions. |
+| `vad_filter` | bool | `true` | Enable Voice Activity Detection filtering. On `INTEL-WHISPER`, segment times are corrected only when this is on, `INTEL_SEGMENT_TIMING` is on (the default), and VAD succeeded; otherwise they are the decoder's own. |
 | `word_timestamps` | bool | `false` | Include word-level timestamps |
 | `subtitle_highlight_words` | bool | `false` | Highlight active word in SRT/VTT (enables `word_timestamps` automatically) |
 | `diarize` | bool | `false` | Enable speaker diarization (WhisperX) |

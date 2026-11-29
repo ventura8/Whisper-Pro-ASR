@@ -32,7 +32,9 @@ def _transcribe(engine, setting=True, vad_filter=True, detect=None):
         mock.patch("modules.core.config_intel_timing.INTEL_SEGMENT_TIMING", setting),
         mock.patch("modules.inference.pipeline.vad.get_speech_timestamps", detector),
     ):
-        segments, _ = engine.transcribe(np.ones(16000 * 4, dtype=np.float32), language="en", vad_filter=vad_filter)
+        # The pad is pinned: _vad_tuning would otherwise take it from VAD_SPEECH_PAD_MS.
+        audio = np.ones(16000 * 4, dtype=np.float32)
+        segments, _ = engine.transcribe(audio, language="en", vad_filter=vad_filter, speech_pad_ms=500)
         return list(segments), detector
 
 
@@ -82,5 +84,5 @@ def _transcribe_path(engine, path):
         mock.patch("modules.core.config_intel_timing.INTEL_SEGMENT_TIMING", True),
         mock.patch("modules.inference.pipeline.vad.get_speech_timestamps", mock.Mock(return_value=list(SPEECH))),
     ):
-        segments, _ = engine.transcribe(path, language="en", vad_filter=True)
+        segments, _ = engine.transcribe(path, language="en", vad_filter=True, speech_pad_ms=500)
         return list(segments)

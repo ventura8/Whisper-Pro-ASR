@@ -17,10 +17,13 @@ added hallucinations. So the audio is left exactly as it was and only the times 
   after a pause at -0.04 s, from -0.26 s. Ends are left alone: they run
   early, not late, so the same move on ends made them worse.
 * A segment on a whole-second grid takes its edges from its words when it has them. Whisper
-  large-v3 decoding greedily falls into a rhythm of whole-second timestamps (runs of exactly
-  2.00 s segments) that drifts up to 2 s from the speech, while the words stay right. Not an
-  OpenVINO GenAI cut: its segment times are the decoder's own timestamp tokens. Without
-  words there is nothing inside such a run to correct from.
+  large-v3 decoding greedily falls into a rhythm of whole-second timestamps (runs of segments
+  a whole number of seconds long, see ``is_grid``) that drifts up to 2 s from the speech,
+  while the words stay right. Not an OpenVINO GenAI cut: its segment times are the decoder's
+  own timestamp tokens. Without words there is nothing inside such a run to correct from.
+  IntelWhisperEngine yields plain ``Namespace(text, start, end)`` segments with no words, so
+  on its own this rule is inert; it acts once the engine attaches word timings to its
+  segments (word-level timestamps for INTEL-WHISPER), and is tested here with synthetic words.
 
 VAD runs once, unpadded, and the pad is applied here with faster-whisper's own rule (a gap
 shorter than twice the pad is split at its midpoint). On a full film the result is identical
@@ -222,9 +225,12 @@ def _extended_end(segment: Any, next_start: float) -> Any:
     """A held grid segment ends at its last word, never before it did nor past the next start."""
     words = segment.words
     end = min(max(float(segment.end), float(words[-1].end)), max(next_start, float(segment.end)))
-    if end == segment.end:
+    clipped = _last_word_to(words, end)
+    if end == segment.end and clipped is words:
         return segment
-    return _replace(segment, end=round(end, 3), words=_last_word_to(words, end))
+    # Clip even when the end itself did not move: a last word running past an end held at
+    # the next segment's start would otherwise overlap that segment.
+    return _replace(segment, end=round(end, 3), words=clipped)
 
 
 def _first_word_from(words: Optional[List[Any]], start: float) -> Optional[List[Any]]:
@@ -235,10 +241,16 @@ def _first_word_from(words: Optional[List[Any]], start: float) -> Optional[List[
 
 
 def _last_word_to(words: List[Any], end: float) -> List[Any]:
-    """The words with the last one ending no later than ``end`` (never before its own start)."""
-    if words[-1].end <= end:
+    """The words with the last one, if it crosses ``end``, ending there.
+
+    A last word that starts at or after ``end`` lies wholly outside the segment, which is a
+    word-attachment fault, not a timing one: clipping it would only squash it to nothing at
+    its own start, still outside. It is left as it is.
+    """
+    last = words[-1]
+    if last.end <= end or last.start >= end:
         return words
-    return [*words[:-1], _replace(words[-1], end=round(max(end, words[-1].start), 3))]
+    return [*words[:-1], _replace(last, end=round(end, 3))]
 
 
 def _replace(obj: Any, **changes: Any) -> Any:

@@ -51,7 +51,8 @@ class TestPadRegions:
 class TestSpeechRegions:
     def test_with_the_setting_on_the_detector_runs_unpadded_and_the_pad_is_applied_here(self):
         detect = mock.Mock(return_value=[{"start": 2.0, "end": 4.0}])
-        unpadded, padded = intel_timing.speech_regions(detect, np.zeros(16000 * 8), threshold=0.5, min_silence_ms=500, pad_ms=500)
+        with mock.patch.object(intel_timing.config_intel_timing, "INTEL_SEGMENT_TIMING", True):
+            unpadded, padded = intel_timing.speech_regions(detect, np.zeros(16000 * 8), threshold=0.5, min_silence_ms=500, pad_ms=500)
         detect.assert_called_once_with(mock.ANY, threshold=0.5, min_silence_duration_ms=500, speech_pad_ms=0)
         assert unpadded == [{"start": 2.0, "end": 4.0}]
         assert padded == [{"start": 1.5, "end": 4.5}]
@@ -165,6 +166,25 @@ class TestGridSegmentsWithWords:
         assert first_out.end == 12.4
         assert first_out.words[-1] == _Word(11.0, 12.4, " more")
         assert second_out.start == 12.4
+
+    def test_a_last_word_past_an_end_held_at_the_next_start_is_clipped(self):
+        """The end cannot move (the next segment starts at it), but its last word must not cross it."""
+        speech = [{"start": 10.0, "end": 14.0}]
+        first, _ = _grid_run()
+        first_out, after = _corrected([first, _seg(12.0, 13.5, "after")], speech)
+        assert first_out.end == 12.0
+        assert first_out.words[-1] == _Word(11.0, 12.0, " more")
+        assert first.words[-1] == _Word(11.0, 12.6, " more")
+        assert after.start == 12.0
+
+    def test_a_last_word_wholly_past_the_end_is_left_alone(self):
+        """Clipping a word that starts after the end would only squash it to nothing, still outside."""
+        speech = [{"start": 10.0, "end": 14.0}]
+        stray = _Word(12.3, 12.6, " stray")
+        first = _seg(10.0, 12.0, "one stray", [_Word(10.3, 11.0, " one"), stray])
+        first_out, _ = _corrected([first, _seg(12.0, 13.5, "after")], speech)
+        assert first_out.end == 12.0
+        assert first_out.words[-1] is stray
 
     def test_an_end_is_never_shortened(self):
         speech = [{"start": 10.0, "end": 14.0}]
