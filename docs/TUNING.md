@@ -53,6 +53,7 @@ Then rebuild: `docker compose up -d --build`
 ## Long Movies (4h+)
 
 - **Intel ASR Chunking & Streaming**: For Intel Whisper runtime workloads, set `INTEL_ASR_CHUNK_DURATION` (default `300` seconds) to chunk audio processing. This keeps long jobs bounded and preserves continuous progress metrics. `INTEL-WHISPER` accelerates ASR on Intel GPUs; Intel NPUs are for vocal isolation, so ASR falls back to CPU when no Intel GPU is available.
+- **Intel segment timing**: see [Intel segment timing](#intel-segment-timing) below.
 - **UVR Preprocessing Chunking**: Set `UVR_CHUNK_DURATION` (default `600` seconds / 10 minutes) to segment vocal separation. This caps peak RAM utilization and enables periodic chunk-level progress updates on the dashboard.
 - **Bazarr timeout**: Set to `36000` (10 hours) for high reliability.
 - **RAM**: 32GB recommended for language detection on extremely large libraries.
@@ -208,3 +209,13 @@ remounts tmpfs, so permissions from the image layer are not retained.
 - **Default (2GB)**: Sufficient for 95% of use cases (including ≤4h movies).
 - **Large (4GB+)**: Recommended if you frequently process 4h+ movies or 4K videos with large upload sizes.
 - **Dynamic Fallback**: If the free space in the RAM-disk drops below `WHISPER_TEMP_MIN_FREE_MB` (default `2048` MB), or if the estimated audio size exceeds the tmpfs capacity factoring in a 1.5× headroom multiplier, the service automatically falls back to persistent storage (`PERSISTENT_TEMP_DIR` / SSD) to prevent ENOSPC crashes.
+
+## Intel segment timing
+
+`INTEL-WHISPER` silences the audio outside VAD speech before decoding (padded by `VAD_SPEECH_PAD_MS`, default 500 ms), and Whisper puts many segment starts inside that silence. On a full film (Cars, 2006, scored against a Parakeet run and the human subtitle), 187 of 426 starts after a pause were more than 0.3 s early, some by many seconds. `INTEL_SEGMENT_TIMING=true` (the default) corrects the times after decoding:
+
+- **Starts in silence.** A segment start where the detector heard no speech (the silenced audio, or the pad either side of speech) moves to the detector's own unpadded speech start less 300 ms. Silero reports a start about 0.25 to 0.3 s after speech audibly begins. Measured live on an Arc A380, the median start error after a pause on that film went from -0.26 s to -0.04 s, and the share within 0.2 s from 43% to 70%. The 300 ms lead was chosen by replaying leads of 0 to 400 ms offline; that replay used a separate VAD pass whose speech edges differ slightly from the server's, and gave 58% for the same lead. A move that would leave a segment shorter than 0.1 s is not made, so a hallucinated line lying wholly in silence keeps its times. On a word request a start never passes its first word, and the first word is clamped to the new start.
+- **Whole-second grid segments (word requests).** Decoding greedily, Whisper large-v3 often falls into a rhythm of whole-second timestamps: runs of segments a whole number of seconds long (at least 1 s, within 5 ms) that drift up to 2 s from the speech while the words stay right. This is the decoder's own timestamp tokens, not an OpenVINO GenAI cut, and it happens with VAD on or off and with any repetition penalty. When the segments carry word timings, such a segment takes its start from its first word (never before the previous segment ends) and its end from its last word (never shorter, never past the next segment's start). A request without word timings has nothing inside such a run to correct from, so only its starts in silence are corrected. `INTEL-WHISPER` itself returns no word timings yet, so until it does this rule does not act.
+- **Ends are left alone.** They run early rather than late (about -0.3 s before a pause), so moving them by the same rule made them worse.
+
+The model hears exactly the same audio either way: VAD runs once unpadded and the engine applies the pad with Silero's own rule, which gives identical regions. Transcripts are therefore unchanged; only times move. Fading the mask edges, attenuating instead of zeroing, and a 200 ms pad were each measured and rejected: each changed 17 to 24% of the transcript, and lost speech or added hallucinations, for a smaller timing gain. Set `INTEL_SEGMENT_TIMING=false` to get the decoder's raw times.

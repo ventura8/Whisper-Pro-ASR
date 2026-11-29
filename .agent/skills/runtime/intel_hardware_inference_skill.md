@@ -32,7 +32,8 @@ Enforce robust OpenVINO execution on long media streams by testing VAD-guided au
 - **Chunked Slicing**: Splits files longer than `INTEL_ASR_CHUNK_DURATION` (default 300 seconds) dynamically to prevent engine hangs.
 - **VAD Split Identification**: Uses global Voice Activity Detection (VAD) via `find_split_points()` to split chunks precisely in speech gaps instead of hard time boundaries.
 - **Language Lock**: Auto-detects the source language on the first chunk and forces it on subsequent chunks to prevent language drift.
-- **Silent Masking**: Quiet chunks are skipped, while chunks containing speech are padded/masked to preserve timing alignment.
+- **Silent Masking**: Quiet chunks are skipped, while chunks containing speech are padded/masked to preserve timing alignment. VAD runs once unpadded (`intel_timing.speech_regions`) and the pad is applied by `intel_timing.pad_regions` with faster-whisper's own rule, which gives regions identical to a padded VAD call (checked on a full film: 743 regions, bit-identical mask). With `INTEL_SEGMENT_TIMING=false` the engine makes the single padded call instead.
+- **Segment Timing (`INTEL_SEGMENT_TIMING`, default on)**: `intel_timing.correct_segments()` wraps the segment stream returned by `transcribe()`, only when the mask applied (`vad_filter` on and VAD succeeded). A start in non-speech (zeroed audio or a pad) moves to the next unpadded speech start less `START_LEAD_SEC` (0.3 s), unless the segment would be left shorter than 0.1 s; with words it never passes its first word's end less 0.05 s, and the first word is clamped. A whole-second-grid segment with words (`is_grid`) takes its start from its first word (never before the previous segment's end) and its end from its last word (never shorter, capped at the next corrected start); only such a segment is held back one step. Ends are otherwise untouched (they run early). Text is never changed, and closing the stream closes the decoder's. Mask shape changes (fade, attenuate, 200 ms pad) were measured and rejected; the evidence is in docs/TUNING.md. Gap-fill slices go through `transcribe()` and are corrected on their own timeline before `gap_filling` offsets them.
 
 ---
 
@@ -55,6 +56,7 @@ python3 -m pytest tests/inference/engines/test_intel_engine.py
 
 - Verify that sections of chunks with no speech are successfully masked (zeroed out) in the numpy arrays before being sent to the inference engine.
 - Verify that entirely silent chunks bypass the Whisper inference session entirely.
+- Verify segment timing on real media: after a pause, starts should sit within a few tenths of a second of the speech (compare against a `PARAKEET` run or a human subtitle), and with `INTEL_SEGMENT_TIMING=false` the same request returns the identical transcript with the decoder's raw times. `tests/inference/engines/test_intel_timing.py` and `test_intel_engine_timing.py` pin the rules; real timing needs an Intel GPU host.
 
 ### 4. Verify Language Lock
 

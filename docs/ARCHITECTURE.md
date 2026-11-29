@@ -302,6 +302,7 @@ graph TD
 │   │   ├── engine_registry.py # AUTO default engine + device ordering, NeMo engine tables
 │   │   ├── nemo_catalog.py  # Pinned NeMo ONNX models (Parakeet/Canary) and their files
 │   │   ├── config_nemo.py   # NEMO_* settings
+│   │   ├── config_intel_timing.py # INTEL_SEGMENT_TIMING
 │   │   ├── logging_setup.py # Task-specific logging
 │   │   ├── process_exec.py  # Subprocess execution helpers
 │   │   ├── subtitles.py     # Subtitle formatting (SRT/VTT wrapping, promo card)
@@ -345,6 +346,7 @@ graph TD
 │   │       ├── faster_whisper_engine.py
 │   │       ├── openai_whisper_engine.py
 │   │       ├── intel_engine.py
+│   │       ├── intel_timing.py      # INTEL speech mask + segment times corrected after decoding
 │   │       ├── whisperx_engine.py
 │   │       ├── whisperx_worker.py         # Isolated child-process entrypoint (spawn)
 │   │       ├── whisperx_worker_client.py  # Parent-side client that owns the worker
