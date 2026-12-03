@@ -198,10 +198,14 @@ def test_an_intel_unit_on_a_hybrid_host_takes_the_slice(monkeypatch, slices):
 def test_a_clip_engine_keeps_the_clip_resume(monkeypatch, slices):
     """FASTER-WHISPER decodes clips: its whole-file resume is unchanged and takes no slice."""
     monkeypatch.setattr(resumable_decode.config, "ASR_ENGINE", engine_registry.ENGINE_FASTER_WHISPER)
-    monkeypatch.setattr(resumable_decode.vad, "get_speech_timestamps_from_path", mock.Mock(return_value=[{"start": 3.0, "end": 5.0}]))
+    scan = mock.Mock(return_value=[{"start": 3.0, "end": 5.0}])
+    monkeypatch.setattr(resumable_decode.vad, "get_speech_timestamps_from_path", scan)
     model = _ClipBlindModel([_segment(0.0, 2.0, "a")], [])
     resumable_decode.decode(model, "/f.wav", dict(CALL), None, consume=_consume([True]))
     assert model.calls[1][1]["clip_timestamps"] == [3.0, 5.0]
+    scan.assert_called_once()
+    assert scan.call_args.args[0] == "/f.wav", "the file itself is scanned, not a slice"
+    assert scan.call_args.kwargs["start_offset"] == 2.0
     assert not slices
 
 
@@ -250,6 +254,28 @@ class TestTheRealIntelEngine:
         runs = self._runs(audio)
         chunks = [SimpleNamespace(start_ts=start, end_ts=end, text=texts.get(round(end - start, 3), " ?")) for start, end in runs]
         return SimpleNamespace(chunks=chunks, language="en")
+
+    def test_a_failing_vad_on_the_first_pass_decodes_without_a_mask(self, engine, monkeypatch):
+        """The VAD's failure value must not reach the mask (it raised TypeError there)."""
+        monkeypatch.setattr("modules.inference.pipeline.vad.get_speech_timestamps", mock.Mock(side_effect=RuntimeError("vad down")))
+        mask = mock.Mock(wraps=engine._apply_vad_mask)
+        monkeypatch.setattr(engine, "_apply_vad_mask", mask)
+        results, _ = resumable_decode.decode(engine, "/f.wav", {"language": "en", "vad_filter": True}, None, consume=_consume([]))
+        assert [seg["text"] for seg in results] == ["one", "two", "three"]
+        mask.assert_not_called()
+
+    def test_a_vad_failing_only_on_the_resumed_slice_still_finishes(self, engine, monkeypatch, slices):
+        speech = [{"start": start, "end": end} for start, end, _ in self.SPEECH]
+        detector = mock.Mock(side_effect=[speech, RuntimeError("vad down")])
+        monkeypatch.setattr("modules.inference.pipeline.vad.get_speech_timestamps", detector)
+        mask = mock.Mock(wraps=engine._apply_vad_mask)
+        monkeypatch.setattr(engine, "_apply_vad_mask", mask)
+        call = {"language": "en", "vad_filter": True}
+        results, _ = resumable_decode.decode(engine, "/f.wav", call, None, consume=_consume([False, True]))
+        assert [seg["text"] for seg in results] == ["one", "two", "three"]
+        assert [s["start"] for s in slices] == [5.5]
+        assert mask.call_count == 1, "masked on the first pass only"
+        assert detector.call_count == 2
 
     def test_a_paused_decode_returns_each_line_once_in_order(self, engine, slices):
         call = {"language": "en", "vad_filter": True}

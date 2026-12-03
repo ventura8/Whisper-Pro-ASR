@@ -14,7 +14,7 @@ from typing import Any, List, Optional, Tuple
 
 import numpy as np
 
-from modules.core import config, engine_registry, model_integrity, model_provisioning, utils
+from modules.core import config, model_integrity, model_provisioning, utils
 from modules.inference.pipeline import vad
 
 logger = logging.getLogger(__name__)
@@ -132,8 +132,8 @@ class IntelWhisperEngine:
     ASR Engine using OpenVINO GenAI for Intel hardware acceleration.
     """
 
-    #: Which engine this is, for a caller holding only the model (resume_tail).
-    engine_type = engine_registry.ENGINE_INTEL_WHISPER
+    #: engine_registry.ENGINE_INTEL_WHISPER (pinned by a test), for callers holding only the model.
+    engine_type = "INTEL-WHISPER"
 
     def __init__(self, model_path: str, device: str = "NPU"):
         self.device = device
@@ -262,7 +262,7 @@ class IntelWhisperEngine:
         total_duration = len(audio_data) / 16000.0
         speech_ts = self._get_speech_ts_safe(audio_data, **kwargs)
         speech_ts_for_split = [] if speech_ts is _VAD_FAILURE_SENTINEL else speech_ts
-        audio_data = self._apply_vad_filter_if_requested(audio_data, speech_ts, **kwargs)
+        audio_data = self._apply_vad_filter_if_requested(audio_data, speech_ts_for_split, **kwargs)
         empty_result = self._empty_result_if_no_vad_speech(kwargs, speech_ts, language)
         if empty_result is not None:
             return empty_result
