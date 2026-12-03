@@ -167,7 +167,9 @@ Whisper Pro implements a **Zero-Wait Detection** system that allows high-priorit
 >   call. Gap-fill slices are consumed whole; their check runs between gaps.
 > - Clips are handed only to engines that decode them (`engine_registry.CLIP_TIMESTAMP_ENGINES`:
 >   FASTER-WHISPER, PARAKEET, CANARY). A whole-file decode on any other engine resumes on a
->   slice of the file instead (`resume_tail`): the audio from the end of the last kept segment
+>   slice of the file instead (`resume_tail`). The engine is the one serving the unit, read
+>   from the model's `engine_type`, not `ASR_ENGINE`: with `HYBRID_ENGINES` an Intel unit runs
+>   INTEL-WHISPER whatever `ASR_ENGINE` says. The slice is the audio from the end of the last kept segment
 >   to the end of the file, decoded with the original call -- the request's own `vad_filter`,
 >   and the language the first call already settled on -- with every segment and word time
 >   moved back onto the file's timeline before it is consumed. The slice is removed once its

@@ -184,6 +184,17 @@ class TestTheResumeOnAClipBlindEngine:
         assert len(slices) == 1
 
 
+def test_an_intel_unit_on_a_hybrid_host_takes_the_slice(monkeypatch, slices):
+    """HYBRID_ENGINES with ASR_ENGINE=FASTER-WHISPER: the Intel unit's model is INTEL-WHISPER."""
+    monkeypatch.setattr(resumable_decode.config, "ASR_ENGINE", engine_registry.ENGINE_FASTER_WHISPER)
+    model = _ClipBlindModel([_segment(0.0, 2.0, "a")], [_segment(0.0, 1.0, "b")])
+    model.engine_type = engine_registry.ENGINE_INTEL_WHISPER
+    results, _ = resumable_decode.decode(model, "/f.wav", dict(CALL), None, consume=_consume([True]))
+    assert "clip_timestamps" not in model.calls[1][1]
+    assert [s["start"] for s in slices] == [2.0]
+    assert [(seg["start"], seg["text"]) for seg in results] == [(0.0, "a"), (2.0, "b")]
+
+
 def test_a_clip_engine_keeps_the_clip_resume(monkeypatch, slices):
     """FASTER-WHISPER decodes clips: its whole-file resume is unchanged and takes no slice."""
     monkeypatch.setattr(resumable_decode.config, "ASR_ENGINE", engine_registry.ENGINE_FASTER_WHISPER)

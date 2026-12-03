@@ -35,10 +35,21 @@ logger = logging.getLogger(__name__)
 END_TOLERANCE_SEC = 0.1
 
 
-def applies(clips: list | None) -> bool:
+def applies(clips: list | None, model) -> bool:
     """Whether a resume of this call must go through a slice: a whole-file call (no clips)
     on an engine that would not honour the clips the ordinary resume sends."""
-    return clips is None and not engine_registry.engine_takes_clips(config.ASR_ENGINE)
+    return clips is None and not engine_registry.engine_takes_clips(model_engine(model))
+
+
+def model_engine(model) -> str:
+    """The engine ``model`` actually is, not the one configured.
+
+    With HYBRID_ENGINES each unit runs the engine native to its silicon, so a host whose
+    ASR_ENGINE is FASTER-WHISPER still runs INTEL-WHISPER on its Intel GPU and NPU units --
+    and a resume there must take the slice. Every engine, and the isolated proxy in front of
+    one, carries ``engine_type``; ASR_ENGINE is the answer only for a model that does not.
+    """
+    return getattr(model, "engine_type", None) or config.ASR_ENGINE
 
 
 def remaining(last_end: float, duration: float) -> list:

@@ -21,8 +21,28 @@ from modules.inference.runtime import resume_tail
     ],
 )
 def test_only_a_whole_file_call_on_an_engine_without_clips_resumes_on_a_slice(monkeypatch, engine, clips, expected):
+    """A model that does not say what it is falls back to the configured engine."""
     monkeypatch.setattr(resume_tail.config, "ASR_ENGINE", engine)
-    assert resume_tail.applies(clips) is expected
+    assert resume_tail.applies(clips, SimpleNamespace()) is expected
+
+
+@pytest.mark.parametrize(
+    ("configured", "serving", "expected"),
+    [
+        (engine_registry.ENGINE_FASTER_WHISPER, engine_registry.ENGINE_INTEL_WHISPER, True),
+        (engine_registry.ENGINE_INTEL_WHISPER, engine_registry.ENGINE_FASTER_WHISPER, False),
+    ],
+)
+def test_the_engine_serving_the_unit_decides_not_the_configured_one(monkeypatch, configured, serving, expected):
+    """HYBRID_ENGINES: an Intel unit runs INTEL-WHISPER whatever ASR_ENGINE says."""
+    monkeypatch.setattr(resume_tail.config, "ASR_ENGINE", configured)
+    assert resume_tail.applies(None, SimpleNamespace(engine_type=serving)) is expected
+
+
+def test_an_isolated_proxy_is_known_by_the_engine_it_fronts(monkeypatch):
+    monkeypatch.setattr(resume_tail.config, "ASR_ENGINE", engine_registry.ENGINE_FASTER_WHISPER)
+    proxy = mock.Mock(spec=["engine_type", "transcribe"], engine_type=engine_registry.ENGINE_INTEL_WHISPER)
+    assert resume_tail.model_engine(proxy) == engine_registry.ENGINE_INTEL_WHISPER
 
 
 class TestRemaining:

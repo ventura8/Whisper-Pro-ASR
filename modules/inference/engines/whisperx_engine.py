@@ -10,7 +10,7 @@ import logging
 from collections.abc import Iterator
 from typing import Any, Optional
 
-from modules.core import config
+from modules.core import config, engine_registry
 from modules.inference.engines import whisperx_worker_client as worker
 from modules.inference.engines.base import BaseASREngine, InferenceInfo, SegmentWrapper, build_inference_info, iter_segment_wrappers
 
@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 
 class WhisperXEngine(BaseASREngine):
     """WhisperX engine supporting batch inference, backed by an isolated worker process."""
+
+    #: Which engine this is, for a caller holding only the model (resume_tail).
+    engine_type = engine_registry.ENGINE_WHISPERX
 
     def __init__(self, model_id: str, device: str, compute_type: str = "int8") -> None:
         self.model_id = model_id

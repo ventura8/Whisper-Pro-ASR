@@ -14,7 +14,7 @@ from typing import Any, List, Optional, Tuple
 
 import numpy as np
 
-from modules.core import config, model_integrity, model_provisioning, utils
+from modules.core import config, engine_registry, model_integrity, model_provisioning, utils
 from modules.inference.pipeline import vad
 
 logger = logging.getLogger(__name__)
@@ -131,6 +131,9 @@ class IntelWhisperEngine:
     """
     ASR Engine using OpenVINO GenAI for Intel hardware acceleration.
     """
+
+    #: Which engine this is, for a caller holding only the model (resume_tail).
+    engine_type = engine_registry.ENGINE_INTEL_WHISPER
 
     def __init__(self, model_path: str, device: str = "NPU"):
         self.device = device

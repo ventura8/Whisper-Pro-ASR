@@ -90,7 +90,7 @@ def decode(model, processed_path: str, call: dict, clips: list | None, *, consum
     results: list = []
     info = None
     remaining = None
-    tail = resume_tail.applies(clips)
+    tail = resume_tail.applies(clips, model)
     while True:
         with _transcribed(model, processed_path, call, remaining, info=info, tail=tail) as (segments, call_info):
             info = info or call_info
