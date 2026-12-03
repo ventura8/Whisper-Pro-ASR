@@ -17,15 +17,21 @@ one is, it closes the stream, waits in the ordinary preemption flow, and then is
 call for what is left -- the remaining clips from the end of the last consumed segment, or,
 for a whole-file decode, the speech the VAD finds after that point. Segments already in hand
 are kept; nothing is decoded twice.
+
+Clips are only for engines that decode them (engine_registry.CLIP_TIMESTAMP_ENGINES). A
+whole-file decode on any other engine resumes on a slice of the file from the same point,
+with its original call (resume_tail): handed clips, INTEL-WHISPER and OPENAI-WHISPER decoded
+the whole file again from 0 s without VAD, and WHISPERX failed.
 """
 
 from __future__ import annotations
 
+import contextlib
 import logging
 
 from modules.core import config
 from modules.inference.pipeline import vad
-from modules.inference.runtime import model_segment_processing, speech_clips
+from modules.inference.runtime import model_segment_processing, resume_tail, speech_clips
 from modules.inference.runtime.concurrency import _determine_preemption_needed, _get_current_task_info
 
 logger = logging.getLogger(__name__)
@@ -84,15 +90,29 @@ def decode(model, processed_path: str, call: dict, clips: list | None, *, consum
     results: list = []
     info = None
     remaining = None
+    tail = resume_tail.applies(clips)
     while True:
-        segments, call_info = model.transcribe(processed_path, **_options(call, remaining))
-        info = info or call_info
-        part, paused = _consume(segments, info, consume, progress_window)
+        with _transcribed(model, processed_path, call, remaining, info=info, tail=tail) as (segments, call_info):
+            info = info or call_info
+            part, paused = _consume(segments, info, consume, progress_window)
         results.extend(part)
         spans = _decoded_so_far(clips, remaining)
-        remaining = _pause(segments, consume, spans=spans, results=results, info=info, call=call, path=processed_path) if paused else []
+        context = {"spans": spans, "results": results, "info": info, "call": call, "path": processed_path, "tail": tail}
+        remaining = _pause(segments, consume, **context) if paused else []
         if not remaining:
             return results, info
+
+
+@contextlib.contextmanager
+def _transcribed(model, processed_path: str, call: dict, remaining: list | None, *, info, tail: bool):
+    """``(segments, info)`` for the next pass: the call itself, the call narrowed to the
+    remaining clips, or -- on an engine that ignores clips -- the call on a slice of the file
+    from where the last pass stopped, removed again once the stream is consumed or abandoned."""
+    if remaining is None or not tail:
+        yield model.transcribe(processed_path, **_options(call, remaining))
+        return
+    with resume_tail.decoding(model, processed_path, resume_tail.resumed_call(call, info), start=remaining[0]["start"]) as opened:
+        yield opened
 
 
 def _consume(segments, info, consume: dict, progress_window) -> tuple:
@@ -106,7 +126,7 @@ def _consume(segments, info, consume: dict, progress_window) -> tuple:
     )
 
 
-def _pause(segments, consume: dict, *, spans: list | None, results: list, info, call: dict, path: str) -> list:
+def _pause(segments, consume: dict, *, spans: list | None, results: list, info, call: dict, path: str, tail: bool) -> list:
     """Release the worker, wait out the pause, and say what is left to decode.
 
     Empty when the pause came after the last clip's last segment: what is past it is audio
@@ -115,9 +135,9 @@ def _pause(segments, consume: dict, *, spans: list | None, results: list, info, 
     _close(segments)
     logger.info("[ASR] Paused after %d segment(s); the worker is released for the priority task", len(results))
     consume["preemption_check"]()
-    remaining = _remaining(spans, results, info, path, vad_filter=bool(call.get("vad_filter")))
+    remaining = _left(spans, results, info, path, call=call, tail=tail)
     if remaining:
-        logger.info("[ASR] Resuming: %d clip(s) left to decode", len(remaining))
+        logger.info("[ASR] Resuming: %d %s left to decode", len(remaining), "slice" if tail else "clip(s)")
     else:
         logger.info("[ASR] Resuming with nothing left to decode")
     return remaining
@@ -143,6 +163,23 @@ def _options(call: dict, remaining: list | None) -> dict:
     return {**call, **speech_clips.decode_options(remaining)}
 
 
+def _left(spans: list | None, results: list, info, processed_path: str, *, call: dict, tail: bool) -> list:
+    """What the next pass decodes. With ``tail`` (an engine that ignores clips) it is one span
+    from the last consumed segment's end to the end of the file, decoded as a slice with the
+    call's own VAD setting, so nothing is scanned here; otherwise the remaining clips."""
+    if tail:
+        return resume_tail.remaining(_last_end(results), _duration(info))
+    return _remaining(spans, results, info, processed_path, vad_filter=bool(call.get("vad_filter")))
+
+
+def _last_end(results: list) -> float:
+    return max((float(seg["end"]) for seg in results), default=0.0)
+
+
+def _duration(info) -> float:
+    return float(getattr(info, "duration", 0.0) or 0.0)
+
+
 def _remaining(clips: list | None, results: list, info, processed_path: str, *, vad_filter: bool) -> list:
     """What is still undecoded after ``results``: clips past the last consumed segment.
 
@@ -153,8 +190,8 @@ def _remaining(clips: list | None, results: list, info, processed_path: str, *, 
     is left, and the caller returns then: an empty seek list must never reach the decoder,
     which reads it as the whole file.
     """
-    last_end = max((float(seg["end"]) for seg in results), default=0.0)
-    duration = float(getattr(info, "duration", 0.0) or 0.0)
+    last_end = _last_end(results)
+    duration = _duration(info)
     if clips is not None:
         spans = clips
     elif vad_filter:
