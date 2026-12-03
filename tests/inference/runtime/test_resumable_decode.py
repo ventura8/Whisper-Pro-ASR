@@ -61,6 +61,13 @@ def _consume(pause_pending, preemption_check):
 
 
 @pytest.fixture(autouse=True)
+def _clip_engine(monkeypatch):
+    """These tests pin the clip resume, which is FASTER-WHISPER's; the slice resume for the
+    other engines is in test_resumable_decode_tail.py."""
+    monkeypatch.setattr(resumable_decode.config, "ASR_ENGINE", "FASTER-WHISPER")
+
+
+@pytest.fixture(autouse=True)
 def _quiet_scheduler(monkeypatch):
     monkeypatch.setattr(resumable_decode.model_segment_processing, "_update_live_srt_metadata", lambda *a, **k: None)
     monkeypatch.setattr(resumable_decode.model_segment_processing, "_update_segment_progress", lambda *a, **k: None)
