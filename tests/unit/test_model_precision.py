@@ -156,3 +156,10 @@ def test_a_failed_read_is_retried(tmp_path):
         with mock.patch("builtins.open", side_effect=OSError("denied")):
             assert model_precision.whisper_compute_type() == "unverified"
         assert model_precision.whisper_compute_type() == "int8"
+
+
+@pytest.mark.parametrize(("device", "expected"), [("CPU", "fp32"), ("GPU", "fp16"), ("CUDA", "fp16")])
+def test_openai_whisper_reports_its_own_precision(device, expected):
+    """openai-whisper runs fp16 except on CPU, whatever the CTranslate2 COMPUTE_TYPE says."""
+    with mock.patch.multiple("modules.core.config", ASR_ENGINE="OPENAI-WHISPER", DEVICE=device, COMPUTE_TYPE="int8"):
+        assert model_precision.whisper_compute_type() == expected

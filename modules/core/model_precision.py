@@ -30,7 +30,6 @@ _CONST_TYPE = re.compile(rb'type="Const"[^>]*>\s*<data\b[^>]*?element_type="([a-
 _QUANTIZED_TYPES = ((b"u4", "int4"), (b"i4", "int4"), (b"nf4", "int4"), (b"u8", "int8"), (b"i8", "int8"))
 _FLOAT_TYPES = ((b"f16", "fp16"), (b"bf16", "bf16"), (b"f32", "fp32"))
 _NAME_HINTS = ("int4", "int8", "fp16", "fp32")
-_CTRANSLATE2_ENGINES = frozenset({engine_registry.ENGINE_FASTER_WHISPER, engine_registry.ENGINE_WHISPERX})
 #: Parsed IRs by path: ``(mtime_ns, size, precision)``. Only successful parses are kept, so
 #: an IR that could not be read is read again on the next poll.
 _IR_CACHE: dict[str, tuple[int, int, str]] = {}
@@ -49,16 +48,24 @@ def precision_by_engine() -> dict[str, str]:
 def engine_precision(engine: str) -> str:
     """The precision ``engine`` runs at in this deployment."""
     engine = engine.strip().upper()
-    if engine == engine_registry.ENGINE_INTEL_WHISPER:
-        return _openvino_precision(str(config.model_id_for_engine(engine)))
-    if engine in engine_registry.NEMO_ENGINES:
-        return config_nemo.quantization_for(config.DEVICE) or "fp32"
-    if engine in _CTRANSLATE2_ENGINES:
-        return _ctranslate2_compute_type()
-    return config.COMPUTE_TYPE
+    rule = _PRECISION_RULES.get(engine)
+    return rule(engine) if rule else config.COMPUTE_TYPE
 
 
-def _ctranslate2_compute_type() -> str:
+def _intel_precision(engine: str) -> str:
+    return _openvino_precision(str(config.model_id_for_engine(engine)))
+
+
+def _nemo_precision(_engine: str) -> str:
+    return config_nemo.quantization_for(config.DEVICE) or "fp32"
+
+
+def _openai_whisper_precision(_engine: str) -> str:
+    """openai-whisper decodes at fp16 by default and falls back to fp32 on CPU itself."""
+    return "fp32" if str(config.DEVICE).upper() == "CPU" else "fp16"
+
+
+def _ctranslate2_compute_type(_engine: str = "") -> str:
     """``COMPUTE_TYPE`` as CTranslate2 runs it: half precision falls back to int8 on CPU."""
     compute = str(config.COMPUTE_TYPE)
     if config.ASR_ENGINE_DEVICE == "cpu" and "float16" in compute:
@@ -112,3 +119,13 @@ def _precision_from_name(model_dir: str) -> str:
 def _is_default_ov_dir(model_dir: str) -> bool:
     defaults = (config.OV_CACHE_MODEL_DIR, config.OV_MODEL_PATH, config.OV_MODEL_BAKED, config.OV_MODEL_LEGACY)
     return os.path.normpath(model_dir) in {os.path.normpath(str(path)) for path in defaults}
+
+
+_PRECISION_RULES = {
+    engine_registry.ENGINE_INTEL_WHISPER: _intel_precision,
+    engine_registry.ENGINE_PARAKEET: _nemo_precision,
+    engine_registry.ENGINE_CANARY: _nemo_precision,
+    engine_registry.ENGINE_FASTER_WHISPER: _ctranslate2_compute_type,
+    engine_registry.ENGINE_WHISPERX: _ctranslate2_compute_type,
+    engine_registry.ENGINE_OPENAI_WHISPER: _openai_whisper_precision,
+}
