@@ -92,6 +92,8 @@ graph TD
     FMT --> OUT["SRT / VTT / JSON / TXT / TSV"]
 ```
 
+**Post-processing filters** (`modules/inference/pipeline/post_processing.py`) run on the assembled segments before any output is formatted. They drop low-confidence segments (below `HALLUCINATION_SILENCE_THRESHOLD`), segments containing a `HALLUCINATION_PHRASES` entry, and identical back-to-back segments past `HALLUCINATION_REPETITION_THRESHOLD`. A segment a filter empties is removed from the result, not kept with blank text. The SRT and VTT writers also skip any segment without text, so no cue ever has a time and nothing to show; when nothing is left they write their `[No dialogue detected]` placeholder.
+
 ### Speaker Diarization Pipeline
 
 ```mermaid

@@ -107,12 +107,28 @@ def _get_normalized_segments(result):
 
 def _extract_or_build_fallback_segments(result) -> tuple[list, bool]:
     if _has_explicit_segments(result):
-        return result.get("segments", []), False
+        spoken = [seg for seg in result.get("segments", []) if _has_text(seg)]
+        if spoken:
+            return spoken, False
     return _build_text_fallback_segments(result), True
 
 
 def _has_explicit_segments(result) -> bool:
     return bool(result and isinstance(result, dict) and "segments" in result and result.get("segments"))
+
+
+def _has_text(segment: dict) -> bool:
+    """Whether a segment has anything to show.
+
+    A segment whose text a filter blanked still has its times, and writing it gave a cue with
+    a time and no text: 37 of them in one 37-minute episode, delivered to Bazarr as they were.
+    Word text counts too, so a karaoke segment built from words alone is kept.
+    """
+    return bool(str(segment.get("text") or "").strip()) or _has_word_text(segment.get("words") or [])
+
+
+def _has_word_text(words: list) -> bool:
+    return any(str(word.get("word") or "").strip() for word in words)
 
 
 def _build_text_fallback_segments(result) -> list[dict]:

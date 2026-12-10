@@ -19,10 +19,7 @@ def test_post_process_silence_threshold():
 
             processed = model_manager._post_process_results(result, "dummy")
 
-            p_segments = processed["segments"]
-            assert p_segments[0]["text"] == "Normal speech"
-            assert p_segments[1]["text"] == ""  # Dropped
-            assert p_segments[2]["text"] == "Clear speech"
+            assert [segment["text"] for segment in processed["segments"]] == ["Normal speech", "Clear speech"]
 
 
 def test_post_process_repetition_threshold():
@@ -42,7 +39,7 @@ def test_post_process_repetition_threshold():
             processed = model_manager._post_process_results(result, "dummy")
 
             p_segments = processed["segments"]
-            assert [segment["text"] for segment in p_segments] == ["Loop", "Loop", "", "Break", "Loop"]
+            assert [segment["text"] for segment in p_segments] == ["Loop", "Loop", "Break", "Loop"]
 
 
 def test_post_process_phrases():
@@ -58,8 +55,28 @@ def test_post_process_phrases():
 
         processed = model_manager._post_process_results(result, "dummy")
 
-        p_segments = processed["segments"]
-        assert p_segments[0]["text"] == "Good text"
-        assert p_segments[1]["text"] == ""
-        # "Bad phrase here" length 15. "Bad phrase" len 10. 15 < 20. Should drop.
-        assert p_segments[2]["text"] == ""
+        # Both phrase hits are dropped whole: "Bad phrase here" contains the phrase.
+        assert [segment["text"] for segment in processed["segments"]] == ["Good text"]
+
+
+def test_post_process_drops_segments_left_without_text():
+    """A filtered or empty segment leaves the result, words and all, instead of becoming an empty cue."""
+    with mock.patch("modules.core.config.HALLUCINATION_PHRASES", ["bad phrase"]):
+        segments = [
+            {"start": 0.0, "end": 1.0, "text": "Kept", "probability": 0.9, "words": [{"word": "Kept"}]},
+            {"start": 1.0, "end": 2.0, "text": "Bad phrase", "probability": 0.9, "words": [{"word": "Bad"}]},
+            {"start": 2.0, "end": 3.0, "text": "   ", "probability": 0.9},
+            {"start": 3.0, "end": 4.0, "text": "Also kept", "probability": 0.9},
+        ]
+        processed = model_manager._post_process_results({"segments": segments}, "dummy")
+
+    assert [(seg["start"], seg["text"]) for seg in processed["segments"]] == [(0.0, "Kept"), (3.0, "Also kept")]
+    assert processed["segments"][0]["words"] == [{"word": "Kept"}]
+
+
+def test_post_process_dropping_every_segment_leaves_an_empty_list():
+    """When every segment is filtered the list is empty, so the writers fall back to their placeholder."""
+    with mock.patch("modules.core.config.HALLUCINATION_PHRASES", ["you"]):
+        processed = model_manager._post_process_results({"segments": [{"text": "you", "probability": 0.9}]}, "dummy")
+
+    assert processed["segments"] == []
