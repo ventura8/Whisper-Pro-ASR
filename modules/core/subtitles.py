@@ -123,15 +123,26 @@ def _has_segments_key(result) -> bool:
     return bool(result and isinstance(result, dict) and "segments" in result)
 
 
+_MUSIC_NOTES = frozenset("♪♫♬")
+
+
 def _has_text(segment: dict) -> bool:
     """Whether a segment has text to show.
 
     A segment whose text a filter blanked still has its times, and writing it gave a cue with
     a time and no text: 37 of them in one 37-minute episode, delivered to Bazarr as they were.
     The segment's own text is what every writer renders, so it alone decides; the
-    post-processing filters use the same rule.
+    post-processing filters use the same rule (:func:`has_spoken_text`).
     """
-    return bool(str(segment.get("text") or "").strip())
+    return has_spoken_text(segment.get("text"))
+
+
+def has_spoken_text(text) -> bool:
+    """Whether ``text`` holds a letter, a digit or a music note, not just punctuation.
+
+    The decoder also emits segments of only "." or "...": on the A380, one "." lasted 29 s.
+    """
+    return any(char.isalnum() or char in _MUSIC_NOTES for char in str(text or ""))
 
 
 _NO_DIALOGUE_SEGMENT = {"start": 0.0, "end": 5.0, "text": "[No dialogue detected]"}

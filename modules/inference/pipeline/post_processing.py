@@ -4,7 +4,7 @@ Post-processing filters for transcription outputs.
 
 import logging
 
-from modules.core import config
+from modules.core import config, subtitles
 
 logger = logging.getLogger(__name__)
 
@@ -22,9 +22,9 @@ def post_process_results(result, _audio_path=None):
     for seg in segments:
         text = seg.get("text", "").strip()
         repetition_count, last_text, _ = _filter_segment(seg, text, repetition_count, last_text)
-        # A segment left without text is dropped, not kept with its times: every writer
-        # turned it into an empty cue, which Bazarr saves and players show as a blank line.
-        if seg.get("text", "").strip():
+        # A segment left without text, or with punctuation only, is dropped, not kept with its
+        # times: every writer turned it into an empty cue, which Bazarr saves as it comes.
+        if subtitles.has_spoken_text(seg.get("text")):
             processed_segments.append(seg)
 
     dropped = len(segments) - len(processed_segments)

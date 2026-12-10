@@ -88,3 +88,10 @@ def test_generate_txt_uses_segments_whenever_present() -> None:
     segments = [{"text": "Hi"}, {"text": " "}, {"text": "there", "speaker": "S1"}]
     assert utils.generate_txt({"text": _RENDERED, "segments": segments}) == "Hi\n[S1]: there"
     assert utils.generate_txt({"text": " plain "}) == "plain"
+
+
+def test_generate_srt_skips_punctuation_only_segments() -> None:
+    """A "..." segment never becomes a cue."""
+    result = {"segments": [{"start": 0.0, "end": 1.0, "text": "..."}, {"start": 1.0, "end": 2.0, "text": "Hi."}]}
+    with mock.patch("modules.core.config.SUBTITLE_PROMO_ENABLED", False):
+        assert utils.generate_srt(result) == "1\n00:00:01,000 --> 00:00:02,000\nHi.\n"
