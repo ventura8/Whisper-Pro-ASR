@@ -63,10 +63,28 @@ def test_generate_srt_all_segments_empty_uses_placeholder() -> None:
     assert srt == "1\n00:00:00,000 --> 00:00:05,000\n[No dialogue detected]\n"
 
 
-def test_generate_srt_keeps_word_only_segment_for_highlighting() -> None:
-    """A segment with words but blank text is still a cue when words are highlighted."""
+def test_generate_srt_word_only_segment_is_not_a_cue() -> None:
+    """A segment's own text decides, as in post-processing: words alone do not make a cue."""
     segment = {"start": 0.0, "end": 1.0, "text": "", "words": [{"start": 0.0, "end": 1.0, "word": "Hi"}]}
     with mock.patch("modules.core.config.SUBTITLE_PROMO_ENABLED", False):
-        srt = utils.generate_srt({"segments": [segment]}, highlight_words=True)
-    assert "Hi" in srt
-    assert "[No dialogue detected]" not in srt
+        for highlight in (False, True):
+            assert utils.generate_srt({"segments": [segment]}, highlight_words=highlight) == _PLACEHOLDER_SRT
+
+
+_PLACEHOLDER_SRT = "1\n00:00:00,000 --> 00:00:05,000\n[No dialogue detected]\n"
+_RENDERED = "1\n00:00:00,000 --> 00:00:03,000\nMade with Whisper Pro ASR\n"
+
+
+def test_generate_srt_all_filtered_ignores_rendered_top_level_text() -> None:
+    """The pipeline stores rendered SRT in "text"; an all-empty result must not wrap it in a cue."""
+    with mock.patch("modules.core.config.SUBTITLE_PROMO_ENABLED", False):
+        assert utils.generate_srt({"text": _RENDERED, "segments": []}) == _PLACEHOLDER_SRT
+        assert utils.generate_srt({"text": _RENDERED, "segments": [{"start": 1.0, "end": 2.0, "text": ""}]}) == _PLACEHOLDER_SRT
+
+
+def test_generate_txt_uses_segments_whenever_present() -> None:
+    """TXT joins the segments' text, skipping empty ones, and never falls back to rendered text."""
+    assert utils.generate_txt({"text": _RENDERED, "segments": []}) == ""
+    segments = [{"text": "Hi"}, {"text": " "}, {"text": "there", "speaker": "S1"}]
+    assert utils.generate_txt({"text": _RENDERED, "segments": segments}) == "Hi\n[S1]: there"
+    assert utils.generate_txt({"text": " plain "}) == "plain"
