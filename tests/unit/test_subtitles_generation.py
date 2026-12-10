@@ -95,3 +95,11 @@ def test_generate_srt_skips_punctuation_only_segments() -> None:
     result = {"segments": [{"start": 0.0, "end": 1.0, "text": "..."}, {"start": 1.0, "end": 2.0, "text": "Hi."}]}
     with mock.patch("modules.core.config.SUBTITLE_PROMO_ENABLED", False):
         assert utils.generate_srt(result) == "1\n00:00:01,000 --> 00:00:02,000\nHi.\n"
+
+
+def test_punctuation_only_top_level_text_is_no_dialogue() -> None:
+    """Without a segments list, top-level text of only punctuation is treated as no dialogue."""
+    with mock.patch("modules.core.config.SUBTITLE_PROMO_ENABLED", False):
+        assert utils.generate_srt({"text": "..."}) == "1\n00:00:00,000 --> 00:00:05,000\n[No dialogue detected]\n"
+    assert utils.generate_txt({"text": " . "}) == ""
+    assert utils.generate_txt({"text": "Hi."}) == "Hi."

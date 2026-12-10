@@ -84,7 +84,10 @@ def test_post_process_dropping_every_segment_leaves_an_empty_list():
 
 def test_post_process_drops_punctuation_only_segments():
     """A "." or "..." segment is as empty as a blank one; a music note is not."""
-    with mock.patch("modules.core.config.HALLUCINATION_PHRASES", []):
+    with (
+        mock.patch("modules.core.config.HALLUCINATION_PHRASES", []),
+        mock.patch("modules.core.config.HALLUCINATION_SILENCE_THRESHOLD", 0.5),
+    ):
         segments = [
             {"start": 0.0, "end": 1.0, "text": "Real.", "probability": 0.9},
             {"start": 1.0, "end": 30.0, "text": ".", "probability": 0.9},

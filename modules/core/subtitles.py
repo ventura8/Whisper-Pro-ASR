@@ -150,7 +150,7 @@ _NO_DIALOGUE_SEGMENT = {"start": 0.0, "end": 5.0, "text": "[No dialogue detected
 
 def _build_text_fallback_segments(result) -> list[dict]:
     text_val = result.get("text", "").strip() if (result and isinstance(result, dict)) else ""
-    if not text_val:
+    if not has_spoken_text(text_val):
         return [_NO_DIALOGUE_SEGMENT.copy()]
     return [{"start": 0.0, "end": 5.0, "text": text_val}]
 
@@ -271,7 +271,8 @@ def generate_txt(result):
     Generate plain text transcript.
     """
     if not _has_segments_key(result):
-        return result.get("text", "").strip() if result else ""
+        text = result.get("text", "").strip() if result else ""
+        return text if has_spoken_text(text) else ""
     # With a segments list, even an empty one, the text is the segments': the top-level
     # "text" may already hold the rendered SRT by the time a route asks for plain text.
     return "\n".join(_apply_speaker_prefix(seg.get("text", "").strip(), seg.get("speaker")) for seg in _spoken_segments(result))
