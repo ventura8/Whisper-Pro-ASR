@@ -5,12 +5,12 @@ else. ``/status`` reported it for every engine, so an Intel GPU host running the
 OpenVINO export showed ``"compute_type": "int8"``. The A380 comparison against subgen was
 planned on that label, as an int8-versus-fp16 contest, before the IR on the box turned out
 to hold 935 ``f16`` constants and no ``i8`` or ``u8``. For the engines whose weights carry
-their own precision, this module reads it from the weights.
+their own precision, this module reads it from the weights; for CTranslate2 it reports the
+compute type the engine really runs, after the CPU fallback to ``int8``.
 """
 
 from __future__ import annotations
 
-import functools
 import logging
 import os
 import re
@@ -22,22 +22,48 @@ logger = logging.getLogger(__name__)
 #: The decoder IR: the larger half of the model, and the one a weight-compressed export
 #: always quantizes.
 _DECODER_IR = "openvino_decoder_model.xml"
-_ELEMENT_TYPE = re.compile(rb'element_type="([a-z0-9]+)"')
+#: The element type of a constant (weight) layer. Parameters and other nodes are left out:
+#: a byte-typed input or mask says nothing about how the weights are stored.
+_CONST_TYPE = re.compile(rb'type="Const"[^>]*>\s*<data\b[^>]*?element_type="([a-z0-9]+)"')
 #: Checked in order. Any integer weight type means the export was compressed, whatever
-#: float types its scales and activations keep; i32/i64 are shapes and token ids, not weights.
+#: float types its scales keep; i32/i64 constants are shapes and indices, not weights.
 _QUANTIZED_TYPES = ((b"u4", "int4"), (b"i4", "int4"), (b"nf4", "int4"), (b"u8", "int8"), (b"i8", "int8"))
 _FLOAT_TYPES = ((b"f16", "fp16"), (b"bf16", "bf16"), (b"f32", "fp32"))
 _NAME_HINTS = ("int4", "int8", "fp16", "fp32")
+_CTRANSLATE2_ENGINES = frozenset({engine_registry.ENGINE_FASTER_WHISPER, engine_registry.ENGINE_WHISPERX})
+#: Parsed IRs by path: ``(mtime_ns, size, precision)``. Only successful parses are kept, so
+#: an IR that could not be read is read again on the next poll.
+_IR_CACHE: dict[str, tuple[int, int, str]] = {}
 
 
 def whisper_compute_type() -> str:
-    """The precision of the configured Whisper engine's weights, as ``/status`` reports it."""
-    engine = str(config.ASR_ENGINE or "").strip().upper()
+    """The precision of the primary Whisper engine's weights, as ``/status`` reports it."""
+    return engine_precision(str(config.ASR_ENGINE or ""))
+
+
+def precision_by_engine() -> dict[str, str]:
+    """The precision for every engine this deployment loads (two on a hybrid host)."""
+    return {engine: engine_precision(engine) for engine in config.engines_in_use()}
+
+
+def engine_precision(engine: str) -> str:
+    """The precision ``engine`` runs at in this deployment."""
+    engine = engine.strip().upper()
     if engine == engine_registry.ENGINE_INTEL_WHISPER:
-        return _openvino_precision(str(config.MODEL_ID))
+        return _openvino_precision(str(config.model_id_for_engine(engine)))
     if engine in engine_registry.NEMO_ENGINES:
         return config_nemo.quantization_for(config.DEVICE) or "fp32"
+    if engine in _CTRANSLATE2_ENGINES:
+        return _ctranslate2_compute_type()
     return config.COMPUTE_TYPE
+
+
+def _ctranslate2_compute_type() -> str:
+    """``COMPUTE_TYPE`` as CTranslate2 runs it: half precision falls back to int8 on CPU."""
+    compute = str(config.COMPUTE_TYPE)
+    if config.ASR_ENGINE_DEVICE == "cpu" and "float16" in compute:
+        return "int8"
+    return compute
 
 
 def _openvino_precision(model_dir: str) -> str:
@@ -49,32 +75,37 @@ def _openvino_precision(model_dir: str) -> str:
     return _ir_precision(ir_path, stat.st_mtime_ns, stat.st_size) or _precision_from_name(model_dir)
 
 
-@functools.lru_cache(maxsize=4)
-def _ir_precision(ir_path: str, _mtime_ns: int, _size: int) -> str | None:
-    """Read the weight types from the IR once per file version (``/status`` is polled)."""
-    found = set()
+def _ir_precision(ir_path: str, mtime_ns: int, size: int) -> str | None:
+    """The IR's weight precision, parsed once per file version (``/status`` is polled)."""
+    cached = _IR_CACHE.get(ir_path)
+    if cached and cached[:2] == (mtime_ns, size):
+        return cached[2]
+    precision = _parse_ir(ir_path)
+    if precision:
+        _IR_CACHE[ir_path] = (mtime_ns, size, precision)
+    return precision
+
+
+def _parse_ir(ir_path: str) -> str | None:
     try:
         with open(ir_path, "rb") as handle:
-            for line in handle:
-                found.update(_ELEMENT_TYPE.findall(line))
+            found = set(_CONST_TYPE.findall(handle.read()))
     except OSError as e:
         logger.debug("[Status] Could not read %s for its precision: %s", ir_path, e)
         return None
-    for element_type, label in _QUANTIZED_TYPES + _FLOAT_TYPES:
-        if element_type in found:
-            return label
-    return None
+    return next((label for element_type, label in _QUANTIZED_TYPES + _FLOAT_TYPES if element_type in found), None)
 
 
 def _precision_from_name(model_dir: str) -> str:
-    """Before the IR is on disk: the precision the model's name states, or ``"unverified"``.
+    """Before the IR is on disk: the precision the model's own name states, or ``"unverified"``.
 
-    The default cache directory has no precision in its name, but provisioning fills it from
-    one fixed export, so that export's name answers for it.
+    Only the directory's own name counts, not its parents. The default cache directory has
+    no precision in its name, but provisioning fills it from one fixed export, so that
+    export's name answers for it.
     """
-    names = model_dir
+    names = os.path.basename(os.path.normpath(model_dir))
     if _is_default_ov_dir(model_dir):
-        names = f"{model_dir} {model_provisioning.OV_MODEL_ID}"
+        names = f"{names} {model_provisioning.OV_MODEL_ID}"
     return next((hint for hint in _NAME_HINTS if hint in names.lower()), "unverified")
 
 

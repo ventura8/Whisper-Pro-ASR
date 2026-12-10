@@ -22,9 +22,9 @@ _INT4_IR = _FP16_IR.replace(b'<data element_type="f16" shape="1280"', b'<data el
 
 @pytest.fixture(autouse=True)
 def _fresh_cache():
-    model_precision._ir_precision.cache_clear()
+    model_precision._IR_CACHE.clear()
     yield
-    model_precision._ir_precision.cache_clear()
+    model_precision._IR_CACHE.clear()
 
 
 def _intel(model_dir):
@@ -33,6 +33,7 @@ def _intel(model_dir):
         ASR_ENGINE="INTEL-WHISPER",
         MODEL_ID=str(model_dir),
         COMPUTE_TYPE="int8",
+        model_id_for_engine=mock.MagicMock(return_value=str(model_dir)),
     )
 
 
@@ -102,7 +103,56 @@ def test_nemo_engines_report_their_quantization(quantization, expected):
 
 
 @pytest.mark.parametrize("compute_type", ["float16", "int8", "int8_float16"])
-def test_ctranslate2_engines_keep_the_configured_compute_type(compute_type):
-    """Faster-Whisper's compute type is the real setting, so it is reported as it is."""
-    with mock.patch.multiple("modules.core.config", ASR_ENGINE="FASTER-WHISPER", COMPUTE_TYPE=compute_type):
+def test_ctranslate2_on_cuda_keeps_the_configured_compute_type(compute_type):
+    """Faster-Whisper's compute type is the real setting on CUDA, so it is reported as it is."""
+    with mock.patch.multiple("modules.core.config", ASR_ENGINE="FASTER-WHISPER", COMPUTE_TYPE=compute_type, ASR_ENGINE_DEVICE="cuda"):
         assert model_precision.whisper_compute_type() == compute_type
+
+
+@pytest.mark.parametrize(
+    ("compute_type", "expected"), [("float16", "int8"), ("int8_float16", "int8"), ("int8", "int8"), ("float32", "float32")]
+)
+def test_ctranslate2_on_cpu_reports_the_int8_fallback(compute_type, expected):
+    """On CPU, half precision falls back to int8 in the engine factory; /status says so."""
+    with mock.patch.multiple("modules.core.config", ASR_ENGINE="WHISPERX", COMPUTE_TYPE=compute_type, ASR_ENGINE_DEVICE="cpu"):
+        assert model_precision.whisper_compute_type() == expected
+
+
+def test_precision_by_engine_covers_a_hybrid_host(tmp_path):
+    """A hybrid host reports the OpenVINO unit's precision beside the CTranslate2 one."""
+    (tmp_path / "openvino_decoder_model.xml").write_bytes(_FP16_IR)
+    with mock.patch.multiple(
+        "modules.core.config",
+        ASR_ENGINE="FASTER-WHISPER",
+        COMPUTE_TYPE="float16",
+        ASR_ENGINE_DEVICE="cuda",
+        engines_in_use=mock.MagicMock(return_value=["FASTER-WHISPER", "INTEL-WHISPER"]),
+        model_id_for_engine=mock.MagicMock(return_value=str(tmp_path)),
+    ):
+        assert model_precision.precision_by_engine() == {"FASTER-WHISPER": "float16", "INTEL-WHISPER": "fp16"}
+        assert model_precision.whisper_compute_type() == "float16"
+
+
+def test_a_hint_in_a_parent_directory_is_ignored(tmp_path):
+    """Only the model directory's own name counts: /models/int8/my-whisper is unverified."""
+    with _intel(tmp_path / "int8" / "my-whisper"):
+        assert model_precision.whisper_compute_type() == "unverified"
+
+
+def test_a_byte_typed_input_is_not_a_weight(tmp_path):
+    """Only constant layers count: a u8 Parameter does not make an fp16 export int8."""
+    ir = _FP16_IR.replace(b'<data shape="?,?" element_type="i64" />', b'<data shape="?,?" element_type="u8" />')
+    (tmp_path / "openvino_decoder_model.xml").write_bytes(ir)
+    with _intel(tmp_path):
+        assert model_precision.whisper_compute_type() == "fp16"
+
+
+def test_a_failed_read_is_retried(tmp_path):
+    """An unreadable IR is not cached: once it can be read, /status reports it."""
+    model_dir = tmp_path / "whisper-ov"
+    model_dir.mkdir()
+    (model_dir / "openvino_decoder_model.xml").write_bytes(_INT8_IR)
+    with _intel(model_dir):
+        with mock.patch("builtins.open", side_effect=OSError("denied")):
+            assert model_precision.whisper_compute_type() == "unverified"
+        assert model_precision.whisper_compute_type() == "int8"

@@ -29,7 +29,7 @@ Enforce robust OpenVINO execution on long media streams by testing VAD-guided au
 
 ## Technical Flow & Configurations
 
-- **Model Precision**: the default model is the fp16 OpenVINO export `OpenVINO/whisper-large-v3-fp16-ov`, and the GPU plugin runs it at fp16. `config.COMPUTE_TYPE` (`int8` off CUDA) is a CTranslate2 setting this engine never reads; `/status` reports the IR's real precision through `model_precision.whisper_compute_type()`. To check a host by hand, count `element_type` values in `openvino_decoder_model.xml`: any `i8`/`u8`/`u4` means a compressed export.
+- **Model Precision**: the default model is the fp16 OpenVINO export `OpenVINO/whisper-large-v3-fp16-ov`, and the GPU plugin runs it at fp16. `config.COMPUTE_TYPE` (`int8` off CUDA) is a CTranslate2 setting this engine never reads; `/status` reports the IR's real precision through `model_precision.whisper_compute_type()`. To check a host by hand, count the `element_type` values of `type="Const"` layers in `openvino_decoder_model.xml`: any `u4`, `i4`, `nf4`, `u8` or `i8` means a compressed export. On a hybrid host, `/status` also lists `precision_by_engine`.
 - **Chunked Slicing**: Splits files longer than `INTEL_ASR_CHUNK_DURATION` (default 300 seconds) dynamically to prevent engine hangs.
 - **VAD Split Identification**: Uses global Voice Activity Detection (VAD) via `find_split_points()` to split chunks precisely in speech gaps instead of hard time boundaries.
 - **Language Lock**: Auto-detects the source language on the first chunk and forces it on subsequent chunks to prevent language drift.

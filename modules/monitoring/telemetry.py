@@ -192,6 +192,7 @@ def get_service_stats() -> dict[str, Any]:
                 "model": utils.get_pretty_model_name(config.MODEL_ID),
                 "device": config.DEVICE,
                 "compute_type": model_precision.whisper_compute_type(),
+                "precision_by_engine": model_precision.precision_by_engine(),
             },
             "uvr": {"status": uvr_status, "model": utils.get_pretty_model_name(config.VOCAL_SEPARATION_MODEL)},
         },
