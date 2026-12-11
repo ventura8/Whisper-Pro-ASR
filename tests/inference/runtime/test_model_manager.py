@@ -218,7 +218,7 @@ class TestRunTranscription:
                     with mock.patch("os.remove") as mock_remove:
                         model_manager.run_transcription("original.wav", language="en", task="transcribe", batch_size=1)
                         pm.preprocess_audio.assert_called_with(
-                            "original.wav", force=False, yield_cb=model_manager.check_preemption, stage="Vocal Separation"
+                            "original.wav", force=True, yield_cb=model_manager.check_preemption, stage="Vocal Separation"
                         )
                         mock_remove.assert_called_with("isolated.wav")
 
