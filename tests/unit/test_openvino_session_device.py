@@ -1,0 +1,135 @@
+"""The OpenVINO device a new ONNX session gets, and the log that reports it.
+
+An OpenVINO EP given no device_type runs on CPU. The UVR worker on an Arc A380 built its
+session outside the request's context, so isolation ran entirely on the CPU with no warning.
+"""
+
+import logging
+from unittest import mock
+
+import pytest
+
+from modules.core import utils
+from modules.inference.pipeline import openvino_resolver
+from modules.inference.pipeline.preprocessing import helpers
+
+OV = ["OpenVINOExecutionProvider", "CPUExecutionProvider"]
+
+
+@pytest.fixture(autouse=True)
+def _clean_state():
+    """Each test starts with no remembered request and no context options."""
+    openvino_resolver.clear_requested_openvino_options()
+    utils.THREAD_CONTEXT.ov_options = None
+    yield
+    openvino_resolver.clear_requested_openvino_options()
+    utils.THREAD_CONTEXT.ov_options = None
+
+
+def _session(active):
+    session = mock.MagicMock()
+    session.get_providers.return_value = active
+    return session
+
+
+def test_context_options_win():
+    """Options set for this context are used as they are."""
+    ctx = {"device_type": "GPU.0"}
+    assert openvino_resolver.session_openvino_options(OV, None, ctx) is ctx
+
+
+def test_remembered_request_fills_a_session_built_outside_the_context(caplog):
+    """A session asking for OpenVINO with no device gets the device requested earlier, with a warning."""
+    openvino_resolver.set_openvino_context_options([{"device_type": "GPU.0", "num_streams": "1"}])
+    utils.THREAD_CONTEXT.ov_options = None  # the context the session is built in has nothing
+    with caplog.at_level(logging.WARNING):
+        options = openvino_resolver.session_openvino_options(OV, None, None)
+    assert options["device_type"] == "GPU.0"
+    assert "requested earlier in this process: GPU.0" in caplog.text
+
+
+def test_no_fallback_for_cpu_only_or_explicit_device_sessions():
+    """CPU-only sessions stay CPU-only, and a device already passed is left alone."""
+    openvino_resolver.set_openvino_context_options([{"device_type": "GPU"}])
+    assert openvino_resolver.session_openvino_options(["CPUExecutionProvider"], None, None) is None
+    assert openvino_resolver.session_openvino_options(None, None, None) is None
+    assert openvino_resolver.session_openvino_options(OV, [{"device_type": "NPU"}, {}], None) is None
+
+
+def test_no_fallback_without_an_earlier_request():
+    """With nothing requested in this process the session is left to ONNX Runtime."""
+    assert openvino_resolver.session_openvino_options(OV, None, None) is None
+
+
+def test_device_passed():
+    """The device handed to the EP is read from the OpenVINO entry only."""
+    assert openvino_resolver.openvino_device_passed(OV, [{"device_type": "GPU"}, {}]) == "GPU"
+    assert openvino_resolver.openvino_device_passed(OV, [{}, {}]) == ""
+    assert openvino_resolver.openvino_device_passed(OV, None) == ""
+    assert openvino_resolver.openvino_device_passed(OV, ["not a dict"]) == ""
+    assert openvino_resolver.openvino_device_passed(["CPUExecutionProvider"], [{"device_type": "GPU"}]) == ""
+
+
+def test_report_gpu_session(caplog):
+    """A session on the requested GPU is logged at INFO with no warning."""
+    with caplog.at_level(logging.INFO):
+        openvino_resolver.report_session_device(_session(OV), OV, [{"device_type": "GPU"}, {}], {"device_type": "GPU"})
+    assert "ONNX session runs on OpenVINO GPU" in caplog.text
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_report_warns_when_openvino_lands_on_cpu(caplog):
+    """OpenVINO with no device runs on CPU: warn when the A380 was requested."""
+    with caplog.at_level(logging.INFO):
+        openvino_resolver.report_session_device(_session(OV), OV, None, {"device_type": "GPU"})
+    assert "runs on OpenVINO CPU" in caplog.text
+    assert "GPU was requested but the ONNX session runs on OpenVINO CPU" in caplog.text
+
+
+def test_report_warns_on_cpu_provider_fallback(caplog):
+    """The CPU EP taking over from a requested NPU is warned too."""
+    with caplog.at_level(logging.INFO):
+        openvino_resolver.report_session_device(_session(["CPUExecutionProvider"]), OV, None, {"device_type": "NPU"})
+    assert "NPU was requested but the ONNX session runs on CPUExecutionProvider" in caplog.text
+
+
+def test_report_no_warning_for_cpu_requests(caplog):
+    """A plain CPU session with no accelerator request is only logged."""
+    with caplog.at_level(logging.INFO):
+        openvino_resolver.report_session_device(_session(["CPUExecutionProvider"]), ["CPUExecutionProvider"], None, None)
+    assert "runs on CPUExecutionProvider" in caplog.text
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_report_tolerates_a_broken_session(caplog):
+    """A session that cannot report its providers is skipped quietly."""
+    session = mock.MagicMock()
+    session.get_providers.side_effect = RuntimeError("gone")
+    with caplog.at_level(logging.INFO):
+        openvino_resolver.report_session_device(session, OV, None, {"device_type": "GPU"})
+    assert "ONNX session runs on" not in caplog.text
+
+
+def test_patched_session_gets_the_remembered_device(caplog):
+    """End to end through the patched InferenceSession: the device reaches the EP and is logged."""
+    seen = {}
+
+    class FakeSession:
+        """Stands in for onnxruntime.InferenceSession."""
+
+        def __init__(self, model_path, sess_options=None, providers=None, provider_options=None, **_kwargs):
+            seen.update(model=model_path, providers=providers, provider_options=provider_options, options=sess_options)
+
+        def get_providers(self):
+            """The providers the fake activated."""
+            return list(seen["providers"])
+
+    fake_ort = mock.MagicMock()
+    fake_ort.InferenceSession = FakeSession
+    helpers.apply_onnx_optimizations(mock.MagicMock(ort=fake_ort))
+    openvino_resolver.set_openvino_context_options([{"device_type": "GPU", "num_streams": "1"}])
+    utils.THREAD_CONTEXT.ov_options = None
+    with caplog.at_level(logging.INFO):
+        FakeSession("model.onnx", providers=OV)
+    assert seen["provider_options"][0]["device_type"] == "GPU"
+    assert "ONNX session runs on OpenVINO GPU" in caplog.text

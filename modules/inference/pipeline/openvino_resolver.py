@@ -12,6 +12,11 @@ from modules.monitoring import error_reporting
 
 logger = logging.getLogger(__name__)
 
+#: The OpenVINO options last requested for a session in this process (see session_openvino_options).
+#: A one-entry dict ("options") rather than a module global, which would need global-statement.
+_REQUESTED_OV: dict[str, dict] = {}
+_REQUESTED_OV_LOCK = threading.Lock()
+
 _OPENVINO_DISABLED_FAMILIES: set[str] = set()
 _OPENVINO_DISABLED_LOCK = threading.Lock()
 
@@ -466,11 +471,113 @@ def merge_openvino_provider_options(providers, provider_options, ctx_options):
 
 
 def set_openvino_context_options(target_options) -> None:
-    """Set OpenVINO options in thread context."""
+    """Set OpenVINO options in thread context, and remember them for this process."""
     if target_options and "device_type" in target_options[0]:
-        utils.THREAD_CONTEXT.ov_options = _normalize_openvino_ctx_options(target_options[0])
+        options = _normalize_openvino_ctx_options(target_options[0])
+        utils.THREAD_CONTEXT.ov_options = options
+        with _REQUESTED_OV_LOCK:
+            _REQUESTED_OV["options"] = dict(options)
         return
     utils.THREAD_CONTEXT.ov_options = None
+
+
+def clear_requested_openvino_options() -> None:
+    """Forget the process-wide OpenVINO request (test helper)."""
+    with _REQUESTED_OV_LOCK:
+        _REQUESTED_OV.clear()
+
+
+def session_openvino_options(providers, provider_options, ctx_options) -> dict | None:
+    """The OpenVINO options a new session should get.
+
+    The request's context when it is set. Otherwise, for a session that asks for the
+    OpenVINO EP without naming a device, the options last requested in this process: the
+    EP's default device is CPU, so a session built outside the request's context (as in the
+    UVR worker on an A380) silently ran the whole model on the CPU.
+    """
+    if ctx_options:
+        return ctx_options
+    if not _wants_openvino_without_device(providers, provider_options):
+        return None
+    remembered = _remembered_request()
+    if remembered:
+        logger.warning(
+            "[UVR] OpenVINO session created without its device options in this context; "
+            "using the device requested earlier in this process: %s",
+            remembered.get("device_type"),
+        )
+    return remembered
+
+
+def _wants_openvino_without_device(providers, provider_options) -> bool:
+    return "OpenVINOExecutionProvider" in (providers or []) and not openvino_device_passed(providers, provider_options)
+
+
+def _remembered_request() -> dict | None:
+    with _REQUESTED_OV_LOCK:
+        options = _REQUESTED_OV.get("options")
+        return dict(options) if options else None
+
+
+def openvino_device_passed(providers, provider_options) -> str:
+    """The device_type handed to the OpenVINO EP, or "" when none was (the EP then uses CPU)."""
+    entry = _openvino_provider_entry(providers, provider_options)
+    return str(entry.get("device_type") or "")
+
+
+def _openvino_provider_entry(providers, provider_options) -> dict:
+    """The OpenVINO EP's options dict, or {} when there is none."""
+    index = _openvino_index(providers)
+    options = list(provider_options or [])
+    if index is None or index >= len(options):
+        return {}
+    return options[index] if isinstance(options[index], dict) else {}
+
+
+def _openvino_index(providers) -> int | None:
+    providers = list(providers or [])
+    return providers.index("OpenVINOExecutionProvider") if "OpenVINOExecutionProvider" in providers else None
+
+
+def report_session_device(session, providers, provider_options, requested_options) -> None:
+    """Log the device a new ONNX session runs on; warn when an accelerator request landed on CPU.
+
+    ONNX Runtime does not report the OpenVINO device back (get_provider_options() leaves
+    device_type out), so the device is the one handed to the EP, which raises or falls back
+    to the CPU EP when that device is unavailable.
+    """
+    active = _active_providers(session)
+    if active is None:
+        return
+    device, runs_on = _session_device(active, providers, provider_options)
+    logger.info("[UVR] ONNX session runs on %s (providers=%s)", runs_on, active)
+    _warn_if_accelerator_missed(requested_options, device, runs_on)
+
+
+def _warn_if_accelerator_missed(requested_options, device: str, runs_on: str) -> None:
+    requested = str((requested_options or {}).get("device_type") or "").upper()
+    if openvino_device_family(requested) and device == "CPU":
+        logger.warning(
+            "[UVR] %s was requested but the ONNX session runs on %s; vocal isolation will use the CPU",
+            requested,
+            runs_on,
+        )
+
+
+def _active_providers(session) -> list | None:
+    try:
+        return list(session.get_providers())
+    except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
+        return None
+
+
+def _session_device(active: list, providers, provider_options) -> tuple[str, str]:
+    """(device, description): the OpenVINO device handed to the EP, or the first active provider."""
+    if "OpenVINOExecutionProvider" in active:
+        device = openvino_device_passed(providers, provider_options).upper() or "CPU"
+        return device, f"OpenVINO {device}"
+    first = active[0] if active else "CPUExecutionProvider"
+    return ("CPU" if first == "CPUExecutionProvider" else first), first
 
 
 def _log_openvino_cpu_fallback(session, ctx_options) -> None:
