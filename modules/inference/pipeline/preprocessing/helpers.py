@@ -357,8 +357,8 @@ def _patch_onnx_inference_session(curr_ort):
         provider_options = openvino_resolver.merge_openvino_provider_options(providers, provider_options, session_options)
         result = original_init(self, model_path, sess_options, providers, provider_options, **kwargs)
         # Only an explicit request in this context may mark a device family unavailable.
-        openvino_resolver.log_openvino_cpu_fallback(self, ctx_options)
-        openvino_resolver.report_session_device(self, providers, provider_options, session_options)
+        reported = openvino_resolver.log_openvino_cpu_fallback(self, ctx_options)
+        openvino_resolver.report_session_device(self, providers, provider_options, session_options, fallback_reported=reported)
         return result
 
     curr_ort.InferenceSession.__init__ = patched_init

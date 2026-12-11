@@ -137,8 +137,21 @@ def test_remembered_fallback_does_not_disable_the_family():
     openvino_resolver.clear_openvino_disabled_families()
     openvino_resolver.set_openvino_context_options([{"device_type": "GPU"}])
     utils.THREAD_CONTEXT.ov_options = None
-    FailingSession("model.onnx", providers=OV)
+    session = FailingSession("model.onnx", providers=OV)
+    assert session.args[3][0]["device_type"] == "GPU"
     assert openvino_resolver.is_openvino_family_disabled("GPU") is False
+
+
+def test_one_warning_when_the_context_request_falls_back(caplog):
+    """A context GPU request that lands on the CPU EP is warned once, by the fallback check."""
+    with caplog.at_level(logging.WARNING):
+        session = _session(["CPUExecutionProvider"])
+        reported = openvino_resolver.log_openvino_cpu_fallback(session, {"device_type": "GPU"})
+        gpu = {"device_type": "GPU"}
+        openvino_resolver.report_session_device(session, OV, [gpu, {}], gpu, fallback_reported=reported)
+    assert reported is True
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+    openvino_resolver.clear_openvino_disabled_families()
 
 
 def test_patched_session_gets_the_remembered_device(caplog):

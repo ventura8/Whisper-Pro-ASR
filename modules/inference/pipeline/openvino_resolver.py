@@ -350,16 +350,13 @@ def disable_all_openvino_families_for_runtime() -> None:
         _OPENVINO_DISABLED_FAMILIES.update(["NPU", "GPU"])
 
 
-def log_openvino_cpu_fallback(session, ctx_options) -> None:
-    """Log an error if ONNX Runtime fell back to CPU while OpenVINO was requested."""
+def log_openvino_cpu_fallback(session, ctx_options) -> bool:
+    """Log an error if ONNX Runtime fell back to CPU while OpenVINO was requested; True when it did."""
     if not (ctx_options and "device_type" in ctx_options):
-        return
-    try:
-        active_providers = session.get_providers()
-    except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
-        return
-    if "OpenVINOExecutionProvider" in active_providers:
-        return
+        return False
+    active_providers = _active_providers(session)
+    if active_providers is None or "OpenVINOExecutionProvider" in active_providers:
+        return False
     device_type = ctx_options["device_type"]
     logger.warning(
         "[UVR] OpenVINOExecutionProvider did not initialize for device_type=%s; ONNX Runtime fell back to providers=%s",
@@ -367,6 +364,7 @@ def log_openvino_cpu_fallback(session, ctx_options) -> None:
         active_providers,
     )
     mark_openvino_family_unavailable(device_type)
+    return True
 
 
 def force_openvino_provider_if_needed(providers, ctx_options):
@@ -539,10 +537,11 @@ def _openvino_index(providers) -> int | None:
     return providers.index("OpenVINOExecutionProvider") if "OpenVINOExecutionProvider" in providers else None
 
 
-def report_session_device(session, providers, provider_options, requested_options) -> None:
+def report_session_device(session, providers, provider_options, requested_options, *, fallback_reported: bool = False) -> None:
     """Log the device a new ONNX session runs on; warn when an accelerator request landed on CPU.
 
     The request is the session's options, or else the device in its OpenVINO provider entry.
+    ``fallback_reported`` skips the warning when log_openvino_cpu_fallback already gave one.
 
     ONNX Runtime does not report the OpenVINO device back (get_provider_options() leaves
     device_type out), so the device is the one handed to the EP, which raises or falls back
@@ -553,6 +552,8 @@ def report_session_device(session, providers, provider_options, requested_option
         return
     device, runs_on = _session_device(active, providers, provider_options)
     logger.info("[System] ONNX session runs on %s (providers=%s)", runs_on, active)
+    if fallback_reported:
+        return
     _warn_if_accelerator_missed(requested_options or _openvino_provider_entry(providers, provider_options), device, runs_on)
 
 
