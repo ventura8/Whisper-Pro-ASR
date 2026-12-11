@@ -542,6 +542,8 @@ def _openvino_index(providers) -> int | None:
 def report_session_device(session, providers, provider_options, requested_options) -> None:
     """Log the device a new ONNX session runs on; warn when an accelerator request landed on CPU.
 
+    The request is the session's options, or else the device in its OpenVINO provider entry.
+
     ONNX Runtime does not report the OpenVINO device back (get_provider_options() leaves
     device_type out), so the device is the one handed to the EP, which raises or falls back
     to the CPU EP when that device is unavailable.
@@ -550,15 +552,15 @@ def report_session_device(session, providers, provider_options, requested_option
     if active is None:
         return
     device, runs_on = _session_device(active, providers, provider_options)
-    logger.info("[UVR] ONNX session runs on %s (providers=%s)", runs_on, active)
-    _warn_if_accelerator_missed(requested_options, device, runs_on)
+    logger.info("[System] ONNX session runs on %s (providers=%s)", runs_on, active)
+    _warn_if_accelerator_missed(requested_options or _openvino_provider_entry(providers, provider_options), device, runs_on)
 
 
 def _warn_if_accelerator_missed(requested_options, device: str, runs_on: str) -> None:
     requested = str((requested_options or {}).get("device_type") or "").upper()
     if openvino_device_family(requested) and device == "CPU":
         logger.warning(
-            "[UVR] %s was requested but the ONNX session runs on %s; vocal isolation will use the CPU",
+            "[System] %s was requested but the ONNX session runs on %s; the model will run on the CPU",
             requested,
             runs_on,
         )

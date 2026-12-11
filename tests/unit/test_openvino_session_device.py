@@ -108,6 +108,37 @@ def test_report_tolerates_a_broken_session(caplog):
     with caplog.at_level(logging.INFO):
         openvino_resolver.report_session_device(session, OV, None, {"device_type": "GPU"})
     assert "ONNX session runs on" not in caplog.text
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_report_reads_an_explicit_request_from_the_provider_entry(caplog):
+    """With no context, a device named in the OpenVINO entry still counts as the request."""
+    with caplog.at_level(logging.INFO):
+        openvino_resolver.report_session_device(_session(["CPUExecutionProvider"]), OV, [{"device_type": "GPU.0"}, {}], None)
+    assert "GPU.0 was requested but the ONNX session runs on CPUExecutionProvider" in caplog.text
+
+
+def test_remembered_fallback_does_not_disable_the_family():
+    """A CPU fallback of a session filled from the remembered request does not mark GPU unavailable."""
+
+    class FailingSession:
+        """Stands in for onnxruntime.InferenceSession, ending up on the CPU EP."""
+
+        def __init__(self, model_path, sess_options=None, providers=None, provider_options=None, **_kwargs):
+            self.args = (model_path, sess_options, providers, provider_options)
+
+        def get_providers(self):
+            """The CPU EP took over."""
+            return ["CPUExecutionProvider"]
+
+    fake_ort = mock.MagicMock()
+    fake_ort.InferenceSession = FailingSession
+    helpers.apply_onnx_optimizations(mock.MagicMock(ort=fake_ort))
+    openvino_resolver.clear_openvino_disabled_families()
+    openvino_resolver.set_openvino_context_options([{"device_type": "GPU"}])
+    utils.THREAD_CONTEXT.ov_options = None
+    FailingSession("model.onnx", providers=OV)
+    assert openvino_resolver.is_openvino_family_disabled("GPU") is False
 
 
 def test_patched_session_gets_the_remembered_device(caplog):
