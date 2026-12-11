@@ -18,11 +18,13 @@ OV = ["OpenVINOExecutionProvider", "CPUExecutionProvider"]
 
 @pytest.fixture(autouse=True)
 def _clean_state():
-    """Each test starts with no remembered request and no context options."""
+    """Each test starts and ends with no remembered request, context options or disabled families."""
     openvino_resolver.clear_requested_openvino_options()
+    openvino_resolver.clear_openvino_disabled_families()
     utils.THREAD_CONTEXT.ov_options = None
     yield
     openvino_resolver.clear_requested_openvino_options()
+    openvino_resolver.clear_openvino_disabled_families()
     utils.THREAD_CONTEXT.ov_options = None
 
 
@@ -134,7 +136,6 @@ def test_remembered_fallback_does_not_disable_the_family():
     fake_ort = mock.MagicMock()
     fake_ort.InferenceSession = FailingSession
     helpers.apply_onnx_optimizations(mock.MagicMock(ort=fake_ort))
-    openvino_resolver.clear_openvino_disabled_families()
     openvino_resolver.set_openvino_context_options([{"device_type": "GPU"}])
     utils.THREAD_CONTEXT.ov_options = None
     session = FailingSession("model.onnx", providers=OV)
@@ -151,7 +152,6 @@ def test_one_warning_when_the_context_request_falls_back(caplog):
         openvino_resolver.report_session_device(session, OV, [gpu, {}], gpu, fallback_reported=reported)
     assert reported is True
     assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
-    openvino_resolver.clear_openvino_disabled_families()
 
 
 def test_patched_session_gets_the_remembered_device(caplog):
