@@ -11,20 +11,19 @@ import threading
 
 logger = logging.getLogger(__name__)
 
-_LOCK = threading.Lock()
-_SEEN = {"count": 0}
+#: Per thread: a model builds its session on the thread that loads it, so another
+#: preprocessor's session built meanwhile can't make this load look seen.
+_SEEN = threading.local()
 
 
 def note_session_seen() -> None:
-    """Count a session built through the patched InferenceSession."""
-    with _LOCK:
-        _SEEN["count"] += 1
+    """Count a session built through the patched InferenceSession on this thread."""
+    _SEEN.count = sessions_seen() + 1
 
 
 def sessions_seen() -> int:
-    """How many sessions the patched InferenceSession has built in this process."""
-    with _LOCK:
-        return _SEEN["count"]
+    """How many sessions the patched InferenceSession has built on this thread."""
+    return getattr(_SEEN, "count", 0)
 
 
 def warn_if_session_unseen(model_instance, seen_before: int) -> bool:

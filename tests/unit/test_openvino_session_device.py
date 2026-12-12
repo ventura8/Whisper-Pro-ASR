@@ -6,6 +6,7 @@ session outside the request's context, so isolation ran entirely on the CPU with
 
 import logging
 import sys
+import threading
 import types
 from unittest import mock
 
@@ -237,3 +238,13 @@ def test_no_unseen_warning_when_the_hook_saw_the_session_or_torch_runs_it():
     after = onnx_session_watch.sessions_seen()
     assert onnx_session_watch.warn_if_session_unseen(types.SimpleNamespace(uses_pytorch_inference=True), after) is False
     assert onnx_session_watch.warn_if_session_unseen(None, after) is False
+
+
+def test_a_session_on_another_thread_does_not_count_for_this_load():
+    """Another preprocessor's session, built meanwhile on its own thread, can't hide this one."""
+    before = onnx_session_watch.sessions_seen()
+    other = threading.Thread(target=onnx_session_watch.note_session_seen)
+    other.start()
+    other.join()
+    assert onnx_session_watch.sessions_seen() == before
+    assert onnx_session_watch.warn_if_session_unseen(types.SimpleNamespace(uses_pytorch_inference=False), before) is True

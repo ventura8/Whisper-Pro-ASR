@@ -328,6 +328,10 @@ class PreprocessingManager:
                 "audio-separator could not be imported (it needs onnxruntime, which is supplied "
                 "by runtime path patching -- check the [System] Runtime line in the log)."
             )
+        # Again here, before the providers are read: an onnxruntime imported after this
+        # manager was built would otherwise answer for a module the separator won't use and
+        # build its session unpatched (the patch is per class and idempotent).
+        apply_onnx_optimizations()
         if ort is None:
             raise ImportError("onnxruntime not installed.")
         available_providers = ort.get_available_providers()
@@ -341,9 +345,6 @@ class PreprocessingManager:
             unit_name,
             actual_provider,
         )
-        # Again here: an onnxruntime imported after this manager was built would otherwise
-        # create the separator's session unpatched (the patch is per class and idempotent).
-        apply_onnx_optimizations()
         separator = preprocessing_execution.create_separator(_lazy_import_separator, str(CACHE_DIR))
         separator.onnx_execution_provider = target_providers
         openvino_resolver.set_openvino_context_options(target_options)
