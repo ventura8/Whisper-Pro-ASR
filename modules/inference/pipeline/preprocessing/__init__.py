@@ -19,7 +19,7 @@ import sys
 
 from modules.core import config, utils
 from modules.inference import scheduler
-from modules.inference.pipeline import openvino_provider_dispatch, openvino_resolver
+from modules.inference.pipeline import onnx_session_watch, openvino_provider_dispatch, openvino_resolver
 
 from . import execution as preprocessing_execution
 from . import init_locks, isolation_policy
@@ -27,6 +27,7 @@ from . import provider as preprocessing_provider
 from .helpers import apply_onnx_optimizations as _apply_onnx_optimizations
 from .helpers import existing_stem_candidates as _existing_stem_candidates_impl
 from .helpers import log_isolation_complete as _log_isolation_complete_impl
+from .helpers import rebind_replaced_onnxruntime as _rebind_replaced_onnxruntime
 from .helpers import run_optional_yield as _run_optional_yield_impl
 from .helpers import separate_with_fallback as _separate_with_fallback_impl
 from .helpers import stem_resolution_candidates as _stem_resolution_candidates_impl
@@ -116,9 +117,10 @@ def _reload_onnxruntime_from_intel_path() -> bool:
 
 def _get_or_import_ort_module():
     """Return current onnxruntime module, importing and caching it when absent."""
-    current_ort = getattr(sys.modules[__name__], "ort", None)
-    if current_ort is not None:
-        return current_ort
+    module = sys.modules[__name__]
+    if getattr(module, "ort", None) is not None:
+        _rebind_replaced_onnxruntime(module)
+        return module.ort
     try:
         imported = importlib.import_module("onnxruntime")
     except ImportError:
@@ -339,6 +341,9 @@ class PreprocessingManager:
             unit_name,
             actual_provider,
         )
+        # Again here: an onnxruntime imported after this manager was built would otherwise
+        # create the separator's session unpatched (the patch is per class and idempotent).
+        apply_onnx_optimizations()
         separator = preprocessing_execution.create_separator(_lazy_import_separator, str(CACHE_DIR))
         separator.onnx_execution_provider = target_providers
         openvino_resolver.set_openvino_context_options(target_options)
@@ -397,11 +402,13 @@ class PreprocessingManager:
                 utils.THREAD_CONTEXT.ov_options = None
 
     def _load_separator_model(self, separator):
+        seen_before = onnx_session_watch.sessions_seen()
         try:
             if openvino_resolver.is_openvino_target(self._device_type):
                 self._load_separator_model_openvino_serialized(separator)
-                return
-            self._load_separator_model_default(separator)
+            else:
+                self._load_separator_model_default(separator)
+            onnx_session_watch.warn_if_session_unseen(getattr(separator, "model_instance", None), seen_before)
             return
         except Exception:
             self.separator = None

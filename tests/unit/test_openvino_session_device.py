@@ -5,12 +5,14 @@ session outside the request's context, so isolation ran entirely on the CPU with
 """
 
 import logging
+import sys
+import types
 from unittest import mock
 
 import pytest
 
 from modules.core import utils
-from modules.inference.pipeline import openvino_resolver
+from modules.inference.pipeline import onnx_session_watch, openvino_resolver
 from modules.inference.pipeline.preprocessing import helpers
 
 OV = ["OpenVINOExecutionProvider", "CPUExecutionProvider"]
@@ -177,3 +179,61 @@ def test_patched_session_gets_the_remembered_device(caplog):
         FakeSession("model.onnx", providers=OV)
     assert seen["provider_options"][0]["device_type"] == "GPU"
     assert "ONNX session runs on OpenVINO GPU" in caplog.text
+
+
+def _fake_ort_module(seen):
+    """A stand-in onnxruntime module whose InferenceSession records each build."""
+
+    class Session:
+        """Stands in for onnxruntime.InferenceSession."""
+
+        def __init__(self, model_path, sess_options=None, providers=None, provider_options=None, **_kwargs):
+            seen.append(provider_options)
+            self.providers = providers
+
+        def get_providers(self):
+            """The providers the fake activated."""
+            return list(self.providers)
+
+    module = types.ModuleType("onnxruntime")
+    module.InferenceSession = Session
+    return module
+
+
+def test_hook_sees_sessions_after_onnxruntime_is_imported_again(monkeypatch, caplog):
+    """The UVR worker's case: the package bound one onnxruntime, bootstrap imported another.
+
+    audio-separator builds its session from the onnxruntime loaded now, so that is the one
+    the hook has to patch; patching only the evicted module left the session unseen.
+    """
+    stale_seen, live_seen = [], []
+    stale, live = _fake_ort_module(stale_seen), _fake_ort_module(live_seen)
+    owner = types.SimpleNamespace(ort=stale)
+    monkeypatch.setitem(sys.modules, "onnxruntime", live)
+    helpers.apply_onnx_optimizations(owner)
+    openvino_resolver.set_openvino_context_options([{"device_type": "GPU", "num_streams": "1"}])
+    seen_before = onnx_session_watch.sessions_seen()
+    with caplog.at_level(logging.INFO):
+        sys.modules["onnxruntime"].InferenceSession("model.onnx", providers=OV)
+    assert owner.ort is live
+    assert onnx_session_watch.sessions_seen() == seen_before + 1
+    assert live_seen[0][0]["device_type"] == "GPU"
+    assert "ONNX session runs on OpenVINO GPU" in caplog.text
+
+
+def test_warns_when_a_model_loads_a_session_the_hook_never_saw(caplog):
+    """An ONNX Runtime model loaded with no session through the hook is warned about."""
+    model = types.SimpleNamespace(uses_pytorch_inference=False)
+    with caplog.at_level(logging.WARNING):
+        assert onnx_session_watch.warn_if_session_unseen(model, onnx_session_watch.sessions_seen()) is True
+    assert "outside the patched InferenceSession" in caplog.text
+
+
+def test_no_unseen_warning_when_the_hook_saw_the_session_or_torch_runs_it():
+    """A session the hook counted, a torch-converted model or no model at all is fine."""
+    before = onnx_session_watch.sessions_seen()
+    onnx_session_watch.note_session_seen()
+    assert onnx_session_watch.warn_if_session_unseen(types.SimpleNamespace(uses_pytorch_inference=False), before) is False
+    after = onnx_session_watch.sessions_seen()
+    assert onnx_session_watch.warn_if_session_unseen(types.SimpleNamespace(uses_pytorch_inference=True), after) is False
+    assert onnx_session_watch.warn_if_session_unseen(None, after) is False

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from modules.core import config, model_integrity, utils
 from modules.inference import scheduler
-from modules.inference.pipeline import openvino_resolver
+from modules.inference.pipeline import onnx_session_watch, openvino_resolver
 
 logger = logging.getLogger(__name__)
 
@@ -334,7 +334,24 @@ def _ensure_onnxruntime_loaded(module_obj=None):
         module_obj = sys.modules[__name__]
     if getattr(module_obj, "ort", None) is None:
         setattr(module_obj, "ort", importlib.import_module("onnxruntime"))
+    rebind_replaced_onnxruntime(module_obj)
     return getattr(module_obj, "ort")
+
+
+def rebind_replaced_onnxruntime(module_obj) -> None:
+    """Point ``module_obj.ort`` at the onnxruntime loaded now, when an import replaced it.
+
+    The spawned UVR worker inherits the parent's sys.path, so ``import onnxruntime`` at the
+    top of the preprocessing package succeeds, and then bootstrap (imported through config)
+    evicts it and imports it again. Patching the evicted module's InferenceSession missed
+    every session audio-separator built, and the OpenVINO EP ran on its default, the CPU.
+    """
+    bound = getattr(module_obj, "ort", None)
+    live = sys.modules.get("onnxruntime")
+    if not isinstance(bound, types.ModuleType) or live is None or live is bound:
+        return
+    logger.info("[System] ONNX Runtime was imported again after this module bound it; using the one loaded now")
+    setattr(module_obj, "ort", live)
 
 
 def _patch_onnx_inference_session(curr_ort):
@@ -356,6 +373,7 @@ def _patch_onnx_inference_session(curr_ort):
         session_options = openvino_resolver.session_openvino_options(providers, provider_options, ctx_options)
         provider_options = openvino_resolver.merge_openvino_provider_options(providers, provider_options, session_options)
         result = original_init(self, model_path, sess_options, providers, provider_options, **kwargs)
+        onnx_session_watch.note_session_seen()
         # Only an explicit request in this context may mark a device family unavailable.
         reported = openvino_resolver.log_openvino_cpu_fallback(self, ctx_options)
         openvino_resolver.report_session_device(self, providers, provider_options, session_options, fallback_reported=reported)
