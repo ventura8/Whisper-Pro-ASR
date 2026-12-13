@@ -85,13 +85,21 @@ class TestIntelWhisperEngine:
             assert info.language == "en"
 
     def test_transcribe_vad_suppression(self):
-        """Test VAD suppression logic."""
+        """Test VAD suppression logic.
+
+        With INTEL_SEGMENT_TIMING off the detector is asked for padded regions directly, so the
+        mocked region is the mask itself. The setting-on path is covered in
+        test_intel_engine_timing.py.
+        """
         engine = intel_engine.IntelWhisperEngine("/path/to/model")
         audio = np.ones(16000, dtype=np.float32)
 
         msg = {"start": 0.0, "end": 0.5}
 
-        with mock.patch("modules.inference.pipeline.vad.get_speech_timestamps", return_value=[msg]) as mock_get_timestamps:
+        with (
+            mock.patch("modules.core.config_intel_timing.INTEL_SEGMENT_TIMING", False),
+            mock.patch("modules.inference.pipeline.vad.get_speech_timestamps", return_value=[msg]) as mock_get_timestamps,
+        ):
             mock_result = mock.MagicMock()
             mock_result.chunks = []
             engine.pipeline.generate.return_value = mock_result

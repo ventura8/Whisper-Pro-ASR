@@ -303,6 +303,7 @@ graph TD
 │   │   ├── nemo_catalog.py  # Pinned NeMo ONNX models (Parakeet/Canary) and their files
 │   │   ├── config_nemo.py   # NEMO_* settings
 │   │   ├── config_intel.py  # INTEL_WORD_TIMESTAMPS, INTEL_WORD_LEAD_SEC
+│   │   ├── config_intel_timing.py # INTEL_SEGMENT_TIMING
 │   │   ├── logging_setup.py # Task-specific logging
 │   │   ├── process_exec.py  # Subprocess execution helpers
 │   │   ├── subtitles.py     # Subtitle formatting (SRT/VTT wrapping, promo card)
@@ -347,6 +348,7 @@ graph TD
 │   │       ├── openai_whisper_engine.py
 │   │       ├── intel_engine.py
 │   │       ├── intel_words.py       # OpenVINO word timings -> words per segment (INTEL_WORD_TIMESTAMPS)
+│   │       ├── intel_timing.py      # INTEL speech mask + segment times corrected after decoding
 │   │       ├── whisperx_engine.py
 │   │       ├── whisperx_worker.py         # Isolated child-process entrypoint (spawn)
 │   │       ├── whisperx_worker_client.py  # Parent-side client that owns the worker

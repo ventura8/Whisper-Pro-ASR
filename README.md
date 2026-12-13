@@ -418,6 +418,7 @@ The service is highly tunable via environment variables in `docker-compose.yml`.
 | `INTEL_ASR_CHUNK_DURATION` | `300` | Chunk duration in seconds for Intel Whisper transcription. |
 | `INTEL_WORD_TIMESTAMPS` | `false` | `INTEL-WHISPER` only. Builds the OpenVINO pipeline with word-level timestamps, so `word_timestamps=true` (and `subtitle_highlight_words`) return a `words` list per segment, as the other engines do. Off by default: the word-timing pipeline runs a decomposed decoder cross-attention on every request, including ones that ask for no words. Requires `alignment_heads` in the model's `generation_config.json` (the default `OpenVINO/whisper-large-v3-fp16-ov` export has them); without them, or if the device cannot build that pipeline, it is logged at ERROR and the engine starts without word timings. |
 | `INTEL_WORD_LEAD_SEC` | `0.17` | `INTEL-WHISPER` with `INTEL_WORD_TIMESTAMPS` only. Up to this many seconds added to every word time; a word near the end of its audio moves only as far as that end. OpenVINO's word timings (the openai-whisper DTW method) run early by a steady amount, about 0.17 s at the start and 0.19 s at the end against Parakeet on a full film, inside phrases as well as after pauses; adding 0.17 s roughly halved the mean start error (0.20 s to 0.12 s). `0` turns it off; values outside 0–0.5 fall back to 0.17. A JSON answer with words reports the value applied as `word_lead_corrected_sec`. |
+| `INTEL_SEGMENT_TIMING` | `true` | `INTEL-WHISPER` only. Corrects segment times after decoding. A segment start that falls where VAD heard no speech (the audio the engine silenced before decoding) moves to the detector's speech start less 300 ms. Segments the decoder placed on a whole-second grid (a whole number of seconds long (at least 1 s, within 5 ms)) take their edges from their words, when they carry word timings. The audio the model hears is unchanged, so transcripts are identical either way; set `false` for the decoder's raw times. See [docs/TUNING.md](docs/TUNING.md#intel-segment-timing). |
 | `AGGRESSIVE_OFFLOAD` | `false` | Immediately unload models when idle (overridden by `MODEL_IDLE_TIMEOUT`). |
 | **Subtitle Promo** | | |
 | `SUBTITLE_PROMO_ENABLED` | `true` | Prepend a promo card "Made with Whisper Pro ASR" to SRT/VTT. |
@@ -620,6 +621,7 @@ services:
       - INTEL_ASR_CHUNK_DURATION=300
       - INTEL_WORD_TIMESTAMPS=false
       - INTEL_WORD_LEAD_SEC=0.17
+      - INTEL_SEGMENT_TIMING=true
       # --- [INFERENCE PARAMETERS] ---
       # Generation Search Breadth (Higher = more accurate, lower = faster)
       - ASR_BEAM_SIZE=5
