@@ -166,7 +166,7 @@ class TestIntelWhisperEngine:
 
         engine.pipeline.generate.return_value = mock_result
 
-        segments, info = engine.transcribe(np.zeros(10))
+        segments, info = engine.transcribe(np.zeros(16000 * 2, dtype=np.float32))
         segments = list(segments)
 
         assert info.language == "fr"

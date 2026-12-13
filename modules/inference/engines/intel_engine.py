@@ -15,6 +15,7 @@ from typing import Any, List, Optional, Tuple
 import numpy as np
 
 from modules.core import config, model_integrity, model_provisioning, utils
+from modules.inference.engines import intel_window_pad, intel_words
 from modules.inference.pipeline import vad
 
 logger = logging.getLogger(__name__)
@@ -110,7 +111,7 @@ def _closest_midpoint(candidates: List[float], target_end: float) -> float:
 
 def _init_intel_pipeline(model_path: str, device: str):
     ov_genai = importlib.import_module("openvino_genai")
-    return ov_genai.WhisperPipeline(model_path, device)
+    return intel_words.build_pipeline(ov_genai, model_path, device)
 
 
 def _vad_tuning(kwargs: dict) -> tuple[float, int, int]:
@@ -132,9 +133,9 @@ def _vad_tuning(kwargs: dict) -> tuple[float, int, int]:
 
 
 class IntelWhisperEngine:
-    """
-    ASR Engine using OpenVINO GenAI for Intel hardware acceleration.
-    """
+    """ASR Engine using OpenVINO GenAI for Intel hardware acceleration."""
+
+    engine_type = "INTEL-WHISPER"
 
     def __init__(self, model_path: str, device: str = "NPU"):
         self.device = device
@@ -354,14 +355,14 @@ class IntelWhisperEngine:
 
         try:
             logger.info("[Intel] Detecting: Beam: %d, Timestamps: True", gen_config.num_beams)
-            result = self.pipeline.generate(chunk_audio, gen_config)
+            result = intel_window_pad.generate(self.pipeline, chunk_audio, gen_config)
             res_segments, res_info = self._parse_response(result, info.language)
 
             if lock_language:
                 self._lock_first_chunk_language(res_info.language, gen_config, info)
 
-            for seg in res_segments:
-                yield Namespace(text=seg.text, start=seg.start + chunk_start, end=seg.end + chunk_start)
+            words = intel_words.words_from_result(result, ends=(len(chunk_audio) / 16000.0,))
+            yield from intel_words.on_timeline(res_segments, words, chunk_start)
         except (RuntimeError, ValueError) as e:
             logger.exception("[Intel] Chunk transcription failed: %s", e)
             raise
@@ -407,6 +408,7 @@ class IntelWhisperEngine:
         self._resolve_generation_task(gen_config, task)
         self._resolve_generation_language(gen_config, language)
         self._apply_generation_quality_params(gen_config, **kwargs)
+        intel_words.apply_word_timestamps(gen_config, kwargs.get("word_timestamps", False))
         self._apply_initial_prompt(gen_config, kwargs.get("initial_prompt", config.INITIAL_PROMPT))
         return gen_config
 
@@ -558,6 +560,7 @@ class IntelWhisperEngine:
         gen_config = self.pipeline.get_generation_config()
         gen_config.max_new_tokens = 1  # Only get the language token
         gen_config.return_timestamps = False
+        intel_words.apply_word_timestamps(gen_config, False)
 
         try:
             result = self.pipeline.generate(audio_data, gen_config)
