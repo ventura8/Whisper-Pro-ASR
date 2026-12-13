@@ -15,7 +15,7 @@ from typing import Any, List, Optional, Tuple
 import numpy as np
 
 from modules.core import config, model_integrity, model_provisioning, utils
-from modules.inference.engines import intel_words
+from modules.inference.engines import intel_window_pad, intel_words
 from modules.inference.pipeline import vad
 
 logger = logging.getLogger(__name__)
@@ -351,7 +351,7 @@ class IntelWhisperEngine:
 
         try:
             logger.info("[Intel] Detecting: Beam: %d, Timestamps: True", gen_config.num_beams)
-            result = self.pipeline.generate(chunk_audio, gen_config)
+            result = intel_window_pad.generate(self.pipeline, chunk_audio, gen_config)
             res_segments, res_info = self._parse_response(result, info.language)
 
             if lock_language:
