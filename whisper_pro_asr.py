@@ -29,12 +29,12 @@ if __name__ != "__mp_main__":
     from modules.api.routes import asr as routes_asr
     from modules.api.routes import detect as routes_detect
     from modules.api.routes import system as routes_system
-    from modules.monitoring import error_reporting
     from modules.api.support import security
 
     # CRITICAL: Bootstrap hardware path before ANY other first-party imports
     from modules.core import bootstrap, config, logging_setup, model_provisioning, utils
     from modules.inference.runtime import model_manager
+    from modules.monitoring import error_reporting
 
     # Initialize global logger
     logger = logging.getLogger(__name__)

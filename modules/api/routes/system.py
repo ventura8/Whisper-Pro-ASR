@@ -212,6 +212,17 @@ def render_dashboard():
     return HTMLResponse(content=dashboard.get_dashboard_html())
 
 
+def _parse_client_error(body: bytes) -> Optional[dict]:
+    """Decode a dashboard error report; None when oversized, not JSON, or not an object."""
+    if len(body) > 4096:
+        return None
+    try:
+        payload = json.loads(body or b"{}")
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
 @router.post("/system/client-error", status_code=204)
 async def report_client_error(request: Request) -> Response:
     """Forward an uncaught dashboard JS error to Sentry as ``dashboard.js_error``.
@@ -219,20 +230,15 @@ async def report_client_error(request: Request) -> Response:
     Only the error kind, a 200-char message and the page are kept; a no-op when
     Sentry is disabled. Bounded body size so the endpoint cannot be used for bulk upload.
     """
-    body = await request.body()
-    if error_reporting.is_enabled() and len(body) <= 4096:
-        try:
-            payload = json.loads(body or b"{}")
-        except ValueError:
-            payload = {}
-        if isinstance(payload, dict):
-            error_reporting.capture_event(
-                "dashboard.js_error",
-                level="error",
-                kind=str(payload.get("kind", "error")),
-                message=str(payload.get("message", "")),
-                page=str(payload.get("page", "")),
-            )
+    payload = _parse_client_error(await request.body()) if error_reporting.is_enabled() else None
+    if payload is not None:
+        error_reporting.capture_event(
+            "dashboard.js_error",
+            level="error",
+            kind=str(payload.get("kind", "error")),
+            message=str(payload.get("message", "")),
+            page=str(payload.get("page", "")),
+        )
     return Response(status_code=204)
 
 

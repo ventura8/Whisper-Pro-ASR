@@ -77,6 +77,7 @@ def test_bad_sample_rate_falls_back(monkeypatch):
     monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "abc")
     assert error_reporting._sample_rate("SENTRY_TRACES_SAMPLE_RATE", "0.25") == 0.25
 
+
 def test_unknown_event_rejected():
     with pytest.raises(ValueError):
         error_reporting.capture_event("not.catalogued")
@@ -112,6 +113,7 @@ def test_client_error_route(client, monkeypatch):
     monkeypatch.setattr(error_reporting, "capture_event", lambda name, **kw: seen.append((name, kw)))
     assert client.post("/system/client-error", json={"kind": "error", "message": "m", "page": "/d"}).status_code == 204
     assert client.post("/system/client-error", content=b"not json").status_code == 204
+    assert client.post("/system/client-error", json=[1]).status_code == 204
     assert client.post("/system/client-error", content=b"x" * 5000).status_code == 204
     assert [name for name, _ in seen] == ["dashboard.js_error"]
     assert seen[0][1]["message"] == "m"

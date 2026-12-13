@@ -129,4 +129,3 @@ def capture_event(name: str, level: str = "info", **properties: Any) -> None:
             sdk.capture_message(name, level=level)
     except _ANY_EXCEPTION as exc:  # reporting must never break a task
         logger.debug("[Sentry] Failed to send %s: %s", name, exc)
-

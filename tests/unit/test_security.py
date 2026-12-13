@@ -323,4 +323,3 @@ def test_log_unauthenticated_exposure_warning_silent_when_admin_key_set():
         with mock.patch.object(security.logger, "warning") as mock_warn:
             security.log_unauthenticated_exposure_warning()
     mock_warn.assert_not_called()
-
