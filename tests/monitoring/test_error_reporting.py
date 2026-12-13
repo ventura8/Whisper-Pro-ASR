@@ -34,7 +34,11 @@ def _fake_sdk(monkeypatch):
     sdk.init = lambda **kw: setattr(sdk, "init_kwargs", kw)
     sdk.new_scope = lambda: sdk.scope
     sdk.capture_message = lambda msg, level: sdk.messages.append((msg, level))
+    sdk.tags = {}
+    sdk.set_tag = lambda key, value: sdk.tags.__setitem__(key, value)
+    sdk.ignored = []
     monkeypatch.setitem(sys.modules, "sentry_sdk", sdk)
+    monkeypatch.setitem(sys.modules, "sentry_sdk.integrations.logging", types.SimpleNamespace(ignore_logger=sdk.ignored.append))
     return sdk
 
 
@@ -42,6 +46,7 @@ def test_disabled_without_dsn():
     assert error_reporting.init("1.6.0") is False
     assert error_reporting.is_enabled() is False
     error_reporting.capture_event("task.completed")
+    error_reporting.set_runtime_context(engine="x")
 
 
 def test_missing_sdk_keeps_reporting_off(monkeypatch):
@@ -58,6 +63,10 @@ def test_init_and_capture(monkeypatch):
     assert sdk.init_kwargs["send_default_pii"] is False
     assert sdk.init_kwargs["release"] == "whisper-pro-asr@1.6.0"
     assert sdk.init_kwargs["traces_sample_rate"] == 1.0
+    assert sdk.init_kwargs["attach_stacktrace"] is True
+    assert sdk.ignored == ["uvicorn.access"]
+    error_reporting.set_runtime_context(engine="FASTER-WHISPER", device="cuda")
+    assert sdk.tags == {"engine": "FASTER-WHISPER", "device": "cuda"}
     error_reporting.capture_event("task.failed", level="error", status_code=500)
     assert sdk.messages == [("task.failed", "error")]
     assert sdk.scope.tags == {"event": "task.failed", "status_code": "500"}

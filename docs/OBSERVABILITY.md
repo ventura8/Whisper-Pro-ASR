@@ -11,8 +11,9 @@ It is **off by default** and turns on only when `SENTRY_DSN` is set. The code is
 | `SENTRY_DSN` | *(unset)* | The project DSN. If it is unset, nothing is sent. |
 | `SENTRY_ENVIRONMENT` | `production` | Sentry environment tag. |
 | `SENTRY_TRACES_SAMPLE_RATE` | `0.0` | Performance-tracing sample rate, clamped to 0-1. |
+| `SENTRY_PROFILES_SAMPLE_RATE` | `0.0` | Profiling sample rate for traced transactions, clamped to 0-1. |
 
-Each event is tagged with the release `whisper-pro-asr@<VERSION>`.
+Each event is tagged with the release `whisper-pro-asr@<VERSION>`. At startup, global tags `engine`, `device` and `build_target` are set, so every crash shows which accelerator path it happened on. Stack traces are attached to `logger.error` messages too, and the last 100 log lines are kept as breadcrumbs. `uvicorn.access` is ignored.
 
 ## What is captured
 

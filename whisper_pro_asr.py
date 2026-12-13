@@ -89,6 +89,11 @@ if __name__ != "__mp_main__":
         if not getattr(fastapi_app.state, "testing", False):
             telemetry.start_telemetry_loop()
 
+        error_reporting.set_runtime_context(
+            engine=getattr(config, "ASR_ENGINE", ""),
+            device=getattr(config, "DEVICE", ""),
+            build_target=os.environ.get("BUILD_TARGET", ""),
+        )
         error_reporting.capture_event(
             "app.started", version=config.VERSION, engine=getattr(config, "ASR_ENGINE", ""), device=getattr(config, "DEVICE", "")
         )

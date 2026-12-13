@@ -88,11 +88,30 @@ def init(version: str) -> bool:
         environment=_env("SENTRY_ENVIRONMENT", "production"),
         send_default_pii=False,
         traces_sample_rate=_sample_rate("SENTRY_TRACES_SAMPLE_RATE", "0.0"),
+        profiles_sample_rate=_sample_rate("SENTRY_PROFILES_SAMPLE_RATE", "0.0"),
+        # Stack traces on logger.error() messages too, so handled failures are debuggable.
+        attach_stacktrace=True,
+        max_breadcrumbs=100,
         before_send=before_send,
     )
+    # Request-access lines are noise as breadcrumbs and can carry paths.
+    importlib.import_module("sentry_sdk.integrations.logging").ignore_logger("uvicorn.access")
     _STATE["sdk"] = sdk
     logger.info("[Sentry] Crash reporting and analytics events enabled")
     return True
+
+
+def set_runtime_context(**tags: Any) -> None:
+    """Tag every later crash and event with the runtime (engine, device, build target).
+
+    Hardware context is what turns a crash report into something reproducible:
+    most failures in this service are accelerator-path specific.
+    """
+    sdk = _STATE["sdk"]
+    if sdk is None:
+        return
+    for key, value in tags.items():
+        sdk.set_tag(key, str(value)[:200])
 
 
 def capture_event(name: str, level: str = "info", **properties: Any) -> None:
