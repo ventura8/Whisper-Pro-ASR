@@ -246,3 +246,9 @@ the two paths above applies as described.
        exit 1
      fi
      ```
+
+## Release secrets and collaborator access (v1.6.0)
+
+- `publish-images` and `publish` run in the `release` GitHub environment. Its deployment policy allows only `main`, `release/*` and `v*` tags, so `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` must be **environment** secrets (not repository secrets) to stay out of collaborators' feature-branch runs.
+- Rulesets: `protect main` (PR + 1 approval, required checks; admins bypass), `admin-only release tags` (`v*` create/update/delete), `admin-only release branches` (`release/*`). Only an admin can push the release tag that publishes images.
+- `SONAR_TOKEN` is still a repository secret used on feature branches; treat it as visible to anyone with write access.
