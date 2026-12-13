@@ -633,3 +633,27 @@ class TestIntelEngineWiring:
         engine.pipeline.generate.return_value = SimpleNamespace(language="fr")
         assert engine.detect_language(np.zeros(16000, dtype=np.float32))[0] == "fr"
         assert gen_config.word_timestamps is False
+
+
+class TestLeadMarker:
+    """word_lead_corrected_sec: how much of the DTW lead an answer's words already carry."""
+
+    def test_an_intel_answer_with_words_reports_the_lead_applied(self, monkeypatch):
+        monkeypatch.setattr(config_intel, "INTEL_WORD_LEAD_SEC", 0.17)
+        segments = [{"start": 0.0, "end": 1.0, "text": "a", "words": [{"start": 0.2, "end": 0.5, "word": " a"}]}]
+        assert intel_words.lead_marker("INTEL-WHISPER", segments) == {"word_lead_corrected_sec": 0.17}
+
+    def test_the_correction_switched_off_reports_zero(self, monkeypatch):
+        """0 tells the client nothing was added, so it still corrects."""
+        monkeypatch.setattr(config_intel, "INTEL_WORD_LEAD_SEC", 0.0)
+        segments = [{"start": 0.0, "end": 1.0, "text": "a", "words": [{"start": 0.2, "end": 0.5, "word": " a"}]}]
+        assert intel_words.lead_marker("INTEL-WHISPER", segments) == {"word_lead_corrected_sec": 0.0}
+
+    def test_an_answer_without_words_has_no_marker(self):
+        segments = [{"start": 0.0, "end": 1.0, "text": "a"}, {"start": 1.0, "end": 2.0, "text": "b", "words": []}]
+        assert not intel_words.lead_marker("INTEL-WHISPER", segments)
+
+    def test_another_engines_words_have_no_marker(self):
+        """Only INTEL words were corrected; a faster-whisper answer says nothing."""
+        segments = [{"start": 0.0, "end": 1.0, "text": "a", "words": [{"start": 0.2, "end": 0.5, "word": " a"}]}]
+        assert not intel_words.lead_marker("FASTER-WHISPER", segments)

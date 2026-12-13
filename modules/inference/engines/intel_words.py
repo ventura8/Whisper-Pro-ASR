@@ -117,6 +117,25 @@ def build_pipeline(ov_genai: Any, model_path: str, device: str) -> Any:
     return pipeline
 
 
+#: The top-level response field that says how much of the DTW lead the server has already
+#: added back to the words (INTEL_WORD_LEAD_SEC, so 0 when the correction is off). A client
+#: that corrects word times itself reads it so a correction is never applied twice.
+LEAD_MARKER = "word_lead_corrected_sec"
+
+
+def lead_marker(engine: str, segments: list[Any]) -> dict[str, float]:
+    """``{LEAD_MARKER: lead}`` for an INTEL-WHISPER answer that carries words, else empty.
+
+    ``engine`` is the engine that served the request (with HYBRID_ENGINES a unit's engine can
+    differ from ASR_ENGINE). Only answers with words get the marker: a segment-only answer has
+    nothing the lead applies to, and another engine's words were never corrected. The value is
+    the configured lead, the most any word moved; a word near the end of its audio moved less.
+    """
+    if engine != "INTEL-WHISPER" or not any(isinstance(seg, dict) and seg.get("words") for seg in segments):
+        return {}
+    return {LEAD_MARKER: config_intel.INTEL_WORD_LEAD_SEC}
+
+
 # --- per request --------------------------------------------------------------------------
 
 

@@ -12,7 +12,7 @@ import typing
 
 from modules.core import config, engine_registry, logging_setup, utils
 from modules.inference import scheduler
-from modules.inference.engines import engine_factory
+from modules.inference.engines import engine_factory, intel_words
 from modules.inference.pipeline import diarization, language_detection, post_processing, preprocessing, vad
 from modules.inference.pipeline.language_detection_core import (
     run_batch_language_detection,
@@ -420,6 +420,7 @@ def _execute_transcription_pipeline(model, processed_path, *, params, unit_id, p
     }
 
     res = post_processing.post_process_results(res)
+    res.update(intel_words.lead_marker(getattr(model, "engine_type", ""), res["segments"]))
     res["text"] = utils.generate_srt(res)
     check_preemption()
     scheduler.update_task_metadata(result=res, status="completed", progress=100)

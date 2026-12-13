@@ -129,9 +129,9 @@ def _vad_tuning(kwargs: dict) -> tuple[float, int, int]:
 
 
 class IntelWhisperEngine:
-    """
-    ASR Engine using OpenVINO GenAI for Intel hardware acceleration.
-    """
+    """ASR Engine using OpenVINO GenAI for Intel hardware acceleration."""
+
+    engine_type = "INTEL-WHISPER"
 
     def __init__(self, model_path: str, device: str = "NPU"):
         self.device = device
