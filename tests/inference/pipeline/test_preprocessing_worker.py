@@ -78,7 +78,11 @@ def test_separate_emits_heartbeat_while_manager_is_running(fake_manager, monkeyp
     assert next(stream) == {"event": "tick"}
     assert fake_manager.started.is_set()
     fake_manager.release.set()
-    assert list(stream) == [{"event": "result", "path": "/tmp/long.wav.vocals.wav"}]
+    # The heartbeat is 1 ms, so a busy machine can emit more ticks between release and the
+    # result; what matters is that the result comes, once, and last.
+    rest = list(stream)
+    assert rest[-1] == {"event": "result", "path": "/tmp/long.wav.vocals.wav"}
+    assert all(event == {"event": "tick"} for event in rest[:-1])
 
 
 def test_closing_separation_stream_aborts_the_manager_yield_callback(fake_manager, monkeypatch):
