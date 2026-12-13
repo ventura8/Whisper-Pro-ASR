@@ -149,3 +149,8 @@ docker run --rm whisper-pro-asr-test
 - Containerized test image passes.
 - No device-mapping or cache-path regressions.
 - Startup logs reflect expected hardware selection.
+
+
+## Default Host Publish (v1.6.0)
+
+- `docker-compose.yml` publishes `127.0.0.1:9000:9000`. Same-compose services (Bazarr) still use `whisper-pro-asr:9000`. LAN publish (`"9000:9000"`) requires `API_KEY`; startup logs `security.UNAUTHENTICATED_EXPOSURE_WARNING` when neither `API_KEY` nor `ADMIN_API_KEY` is set. Pinned by `tests/unit/test_security.py::test_compose_publishes_localhost_only_by_default`.

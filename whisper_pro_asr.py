@@ -229,6 +229,8 @@ if __name__ != "__mp_main__":
         fastapi_app.state.testing = testing
 
         _configure_cors(fastapi_app)
+        if not testing:
+            security.log_unauthenticated_exposure_warning()
         _register_request_lifecycle_middleware(fastapi_app)
 
         # Mount static assets

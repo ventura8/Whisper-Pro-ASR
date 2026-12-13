@@ -1,5 +1,8 @@
 # Setup Guide
 
+
+> **Network exposure (v1.6.0):** the repository `docker-compose.yml` publishes the service on `127.0.0.1:9000` only. To reach it from other machines, publish `"9000:9000"` (or `-p 9000:9000`) **and** set `API_KEY`. Without `API_KEY`, history, logs and settings are readable by anyone who can reach the port, and startup logs a warning.
+
 ## Prerequisites
 
 - Intel Core Ultra (Meteor Lake/Lunar Lake) with NPU, OR NVIDIA GPU (CUDA), OR AMD GPU (native Linux ROCm), OR generic CPU
