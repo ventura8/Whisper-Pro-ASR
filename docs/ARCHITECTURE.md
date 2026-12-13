@@ -302,7 +302,7 @@ graph TD
 │   │   ├── engine_registry.py # AUTO default engine + device ordering, NeMo engine tables
 │   │   ├── nemo_catalog.py  # Pinned NeMo ONNX models (Parakeet/Canary) and their files
 │   │   ├── config_nemo.py   # NEMO_* settings
-│   │   ├── config_intel.py  # INTEL_WORD_TIMESTAMPS
+│   │   ├── config_intel.py  # INTEL_WORD_TIMESTAMPS, INTEL_WORD_LEAD_SEC
 │   │   ├── logging_setup.py # Task-specific logging
 │   │   ├── process_exec.py  # Subprocess execution helpers
 │   │   ├── subtitles.py     # Subtitle formatting (SRT/VTT wrapping, promo card)

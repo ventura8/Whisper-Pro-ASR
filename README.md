@@ -416,6 +416,7 @@ The service is highly tunable via environment variables in `docker-compose.yml`.
 | `MODEL_IDLE_TIMEOUT` | `300` | Seconds to keep models loaded after last task (0 = immediate offload). |
 | `INTEL_ASR_CHUNK_DURATION` | `300` | Chunk duration in seconds for Intel Whisper transcription. |
 | `INTEL_WORD_TIMESTAMPS` | `false` | `INTEL-WHISPER` only. Builds the OpenVINO pipeline with word-level timestamps, so `word_timestamps=true` (and `subtitle_highlight_words`) return a `words` list per segment, as the other engines do. Off by default: the word-timing pipeline runs a decomposed decoder cross-attention on every request, including ones that ask for no words. Requires `alignment_heads` in the model's `generation_config.json` (the default `OpenVINO/whisper-large-v3-fp16-ov` export has them); without them, or if the device cannot build that pipeline, it is logged at ERROR and the engine starts without word timings. |
+| `INTEL_WORD_LEAD_SEC` | `0.17` | `INTEL-WHISPER` with `INTEL_WORD_TIMESTAMPS` only. Up to this many seconds added to every word time; a word near the end of its audio moves only as far as that end. OpenVINO's word timings (the openai-whisper DTW method) run early by a steady amount, about 0.17 s at the start and 0.19 s at the end against Parakeet on a full film, inside phrases as well as after pauses; adding 0.17 s roughly halved the mean start error (0.20 s to 0.12 s). `0` turns it off; values outside 0–0.5 fall back to 0.17. |
 | `AGGRESSIVE_OFFLOAD` | `false` | Immediately unload models when idle (overridden by `MODEL_IDLE_TIMEOUT`). |
 | **Subtitle Promo** | | |
 | `SUBTITLE_PROMO_ENABLED` | `true` | Prepend a promo card "Made with Whisper Pro ASR" to SRT/VTT. |
@@ -617,6 +618,7 @@ services:
       - NEMO_GPU_MEM_LIMIT_MB=0
       - INTEL_ASR_CHUNK_DURATION=300
       - INTEL_WORD_TIMESTAMPS=false
+      - INTEL_WORD_LEAD_SEC=0.17
       # --- [INFERENCE PARAMETERS] ---
       # Generation Search Breadth (Higher = more accurate, lower = faster)
       - ASR_BEAM_SIZE=5

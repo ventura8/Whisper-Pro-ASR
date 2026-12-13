@@ -20,6 +20,7 @@ Two things about the result shape this module exists to absorb:
 
 from __future__ import annotations
 
+import bisect
 import difflib
 import json
 import logging
@@ -153,13 +154,33 @@ def _warn_unavailable_once() -> None:
 # --- shaping the result -------------------------------------------------------------------
 
 
-def words_from_result(result: Any) -> list[IntelWord]:
-    """The result's words, in order, with any window's abandoned tail removed."""
+def words_from_result(result: Any, ends: tuple[float, ...] = (math.inf,)) -> list[IntelWord]:
+    """The result's words, in order, with any window's abandoned tail removed, then moved later.
+
+    Each word moves INTEL_WORD_LEAD_SEC later, but never past the end of the audio it was
+    spoken in: ``ends`` are where that audio ends, ascending, on the chunk's own timeline (the
+    engine passes the chunk's length). A word closer than the lead to its end moves only as
+    far as that end, so every word keeps its length and none passes the end of its audio.
+    Re-decoded tails are removed first, on the decoder's own times.
+    """
     raw = getattr(result, "words", None)
     if not isinstance(raw, (list, tuple)):
         return []
-    words = [IntelWord(start=float(w.start_ts), end=float(w.end_ts), word=str(w.word)) for w in raw]
-    return drop_redecoded_tails(words)
+    words = drop_redecoded_tails([IntelWord(start=float(w.start_ts), end=float(w.end_ts), word=str(w.word)) for w in raw])
+    lead = config_intel.INTEL_WORD_LEAD_SEC
+    return [_shifted(word, lead, ends) for word in words]
+
+
+def _shifted(word: IntelWord, lead: float, ends: tuple[float, ...]) -> IntelWord:
+    """``word`` moved ``lead`` seconds later, or less, so it ends no later than its audio does."""
+    shift = max(0.0, min(lead, _end_for(word.start, ends) - word.end))
+    return replace(word, start=word.start + shift, end=word.end + shift)
+
+
+def _end_for(start: float, ends: tuple[float, ...]) -> float:
+    """The first of ``ends`` at or after ``start``: where the audio a word starts in ends."""
+    index = bisect.bisect_left(ends, start)
+    return ends[index] if index < len(ends) else ends[-1]
 
 
 def drop_redecoded_tails(words: list[IntelWord]) -> list[IntelWord]:

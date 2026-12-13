@@ -227,10 +227,45 @@ class TestWordsFromResult:
         assert not intel_words.words_from_result(SimpleNamespace())
         assert not intel_words.words_from_result(mock.MagicMock())
 
-    def test_converts_the_binding_shape(self):
-        """start_ts/end_ts/word become start/end/word."""
+    def test_converts_the_binding_shape(self, monkeypatch):
+        """start_ts/end_ts/word become start/end/word, both times INTEL_WORD_LEAD_SEC later."""
+        monkeypatch.setattr(config_intel, "INTEL_WORD_LEAD_SEC", 0.25)
         result = SimpleNamespace(words=[_ov_word(0.5, 0.9, " Hello"), _ov_word(1.0, 1.4, " there.")])
-        assert intel_words.words_from_result(result) == [_word(0.5, 0.9, " Hello"), _word(1.0, 1.4, " there.")]
+        words = intel_words.words_from_result(result)
+        assert [w.word for w in words] == [" Hello", " there."]
+        assert [t for w in words for t in (w.start, w.end)] == pytest.approx([0.75, 1.15, 1.25, 1.65])
+
+    def test_a_lead_of_zero_leaves_the_times_alone(self, monkeypatch):
+        """INTEL_WORD_LEAD_SEC=0 turns the correction off."""
+        monkeypatch.setattr(config_intel, "INTEL_WORD_LEAD_SEC", 0.0)
+        result = SimpleNamespace(words=[_ov_word(0.5, 0.9, " Hello")])
+        assert intel_words.words_from_result(result) == [_word(0.5, 0.9, " Hello")]
+
+    def test_a_word_near_the_end_of_the_audio_moves_only_as_far_as_it(self, monkeypatch):
+        """A word within the lead of the chunk's end stops at that end and keeps its length."""
+        monkeypatch.setattr(config_intel, "INTEL_WORD_LEAD_SEC", 0.17)
+        result = SimpleNamespace(words=[_ov_word(29.5, 29.8, " almost"), _ov_word(29.9, 29.95, " done.")])
+        words = intel_words.words_from_result(result, ends=(30.0,))
+        assert [t for w in words for t in (w.start, w.end)] == pytest.approx([29.67, 29.97, 29.95, 30.0])
+
+    def test_each_word_stops_at_the_end_of_its_own_audio(self, monkeypatch):
+        """With several ends, each word stops at the first end after its start; later words move fully."""
+        monkeypatch.setattr(config_intel, "INTEL_WORD_LEAD_SEC", 0.17)
+        result = SimpleNamespace(words=[_ov_word(9.8, 9.95, " tail"), _ov_word(10.5, 10.8, " next")])
+        words = intel_words.words_from_result(result, ends=(10.0, 30.0))
+        assert [t for w in words for t in (w.start, w.end)] == pytest.approx([9.85, 10.0, 10.67, 10.97])
+
+    def test_a_word_already_past_its_end_is_not_moved(self, monkeypatch):
+        """A decoded end beyond the audio's end gets no shift, never a backward one."""
+        monkeypatch.setattr(config_intel, "INTEL_WORD_LEAD_SEC", 0.17)
+        result = SimpleNamespace(words=[_ov_word(9.9, 10.2, " over")])
+        assert intel_words.words_from_result(result, ends=(10.0,)) == [_word(9.9, 10.2, " over")]
+
+    def test_the_shift_leaves_redecode_detection_alone(self):
+        """Every word moves by the same amount, so a re-decoded tail is still found and dropped."""
+        words = [_ov_word(0.0, 0.3, " a"), _ov_word(0.4, 0.7, " b"), _ov_word(0.38, 0.7, " b"), _ov_word(0.8, 1.0, " c")]
+        result = SimpleNamespace(words=words)
+        assert [w.word for w in intel_words.words_from_result(result)] == [" a", " b", " c"]
 
 
 class TestDropRedecodedTails:
@@ -568,14 +603,16 @@ class TestIntelEngineWiring:
         engine.pipeline.get_generation_config.return_value = gen_config
         engine.pipeline.generate.return_value = SimpleNamespace(
             chunks=[SimpleNamespace(start_ts=0.0, end_ts=1.0, text=" Hi there.")],
-            words=[_ov_word(0.1, 0.4, " Hi"), _ov_word(0.5, 0.9, " there.")],
+            words=[_ov_word(0.1, 0.4, " Hi"), _ov_word(0.5, 0.8, " there.")],
             language="<|en|>",
         )
+        monkeypatch.setattr(config_intel, "INTEL_WORD_LEAD_SEC", 0.17)
         with mock.patch("modules.inference.pipeline.vad.get_speech_timestamps", return_value=[]):
             segments, _ = engine.transcribe(np.zeros(16000, dtype=np.float32), language="en", word_timestamps=True)
             (seg,) = list(segments)
         assert gen_config.word_timestamps is True
-        assert [(w.start, w.end, w.word) for w in seg.words] == [(0.1, 0.4, " Hi"), (0.5, 0.9, " there.")]
+        assert [w.word for w in seg.words] == [" Hi", " there."]
+        assert [t for w in seg.words for t in (w.start, w.end)] == pytest.approx([0.27, 0.57, 0.67, 0.97])
         assert (seg.start, seg.end, seg.text) == (0.0, 1.0, " Hi there.")
 
     def test_a_plain_request_on_a_word_pipeline_skips_the_dtw_pass(self, engine_module):

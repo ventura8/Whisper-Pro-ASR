@@ -357,7 +357,8 @@ class IntelWhisperEngine:
             if lock_language:
                 self._lock_first_chunk_language(res_info.language, gen_config, info)
 
-            yield from intel_words.on_timeline(res_segments, intel_words.words_from_result(result), chunk_start)
+            words = intel_words.words_from_result(result, ends=(len(chunk_audio) / 16000.0,))
+            yield from intel_words.on_timeline(res_segments, words, chunk_start)
         except (RuntimeError, ValueError) as e:
             logger.exception("[Intel] Chunk transcription failed: %s", e)
             raise

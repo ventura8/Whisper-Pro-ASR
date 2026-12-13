@@ -238,6 +238,7 @@ for testing was an integrated `gfx1036`, which upstream rocBLAS does not support
 | **MODEL_IDLE_TIMEOUT** | `300` | Seconds to keep models loaded after last task (0 = immediate offload) |
 | **INTEL_ASR_CHUNK_DURATION** | `300` | Chunk duration in seconds for Intel Whisper transcription |
 | **INTEL_WORD_TIMESTAMPS** | `false` | Word-level timestamps on `INTEL-WHISPER` (opt-in; the word-timing pipeline decodes slower on every request) |
+| **INTEL_WORD_LEAD_SEC** | `0.17` | With `INTEL_WORD_TIMESTAMPS` on: up to this many seconds added to every `INTEL-WHISPER` word time (less for a word near the end of its audio, which it never passes), correcting the steady early lead of DTW word timings (`0` turns it off; values outside 0–0.5 fall back to 0.17) |
 | **INITIAL_PROMPT** | *(multilingual)* | Default context prompt for guiding transcription |
 | **AGGRESSIVE_OFFLOAD** | `false` | Immediately unload models when idle (overridden by `MODEL_IDLE_TIMEOUT`) |
 | **UVR_CHUNK_DURATION** | `600` | Chunk duration in seconds for UVR separation (0 to disable) |

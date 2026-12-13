@@ -157,6 +157,7 @@ services:
       # Word-level timestamps on INTEL-WHISPER (word_timestamps=true). Off by default: the
       # word-timing pipeline decodes a little slower on every request, not only word requests.
       - INTEL_WORD_TIMESTAMPS=${INTEL_WORD_TIMESTAMPS:-false}
+      - INTEL_WORD_LEAD_SEC=${INTEL_WORD_LEAD_SEC:-0.17}
 
       # --- [SUBTITLE PROMO CARD] ---
       # Enable a promo subtitle card "Made with Whisper Pro ASR" for the first 3 seconds of SRT/VTT.
