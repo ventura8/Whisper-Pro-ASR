@@ -1,9 +1,4 @@
-"""
-Intel Whisper Engine using OpenVINO GenAI
-
-This module provides a Whisper engine implementation optimized for Intel hardware
-(NPU/GPU/CPU) using the OpenVINO GenAI pipeline.
-"""
+"""Intel Whisper Engine: Whisper on Intel hardware (NPU/GPU/CPU) via the OpenVINO GenAI pipeline."""
 
 import gc
 import importlib
@@ -31,10 +26,7 @@ _LANGUAGE_ID_WINDOW_SAMPLES = 30 * 16000
 
 
 def find_split_points(audio_len_sec: float, speech_ts: List[dict], target_chunk_len: float = 300.0) -> List[float]:
-    """
-    Find optimal split points at silent intervals (gaps between speech segments)
-    closest to target_chunk_len to avoid splitting words.
-    """
+    """Find split points at silent gaps closest to target_chunk_len, so words are never split."""
     split_points = [0.0]
     gaps = _build_speech_gaps(audio_len_sec, speech_ts)
 
