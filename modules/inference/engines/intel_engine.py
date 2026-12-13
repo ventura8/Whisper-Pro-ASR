@@ -137,6 +137,9 @@ class IntelWhisperEngine:
 
     engine_type = "INTEL-WHISPER"
 
+    #: engine_registry.ENGINE_INTEL_WHISPER (pinned by a test), for callers holding only the model.
+    engine_type = "INTEL-WHISPER"
+
     def __init__(self, model_path: str, device: str = "NPU"):
         self.device = device
         self.model_path = model_path
