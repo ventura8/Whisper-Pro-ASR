@@ -143,6 +143,15 @@
     }
 }
 
+/* Browsers without linear() fall back to the M3 emphasized cubic-bezier curves. */
+@supports not (transition-timing-function: linear(0, 1)) {
+    :root {
+        --md-sys-motion-spring-fast-spatial: cubic-bezier(0.2, 0, 0, 1);
+        --md-sys-motion-spring-default-spatial: cubic-bezier(0.2, 0, 0, 1);
+        --md-sys-motion-spring-effects: cubic-bezier(0.2, 0, 0, 1);
+    }
+}
+
 /* ---------- Base ---------- */
 body {
     font-family: var(--md-ref-typeface-plain);
@@ -154,10 +163,12 @@ body {
 
 h1 {
     font-family: var(--md-ref-typeface-brand);
-    font-size: clamp(24px, 2.4vw + 12px, 36px);
-    font-weight: 750;
-    font-variation-settings: "wdth" 110, "GRAD" 0;
-    letter-spacing: -0.01em;
+    /* Headline Large, emphasized: 32/40, weight 500 (Compose TypeScaleTokens) */
+    font-size: clamp(24px, 1.6vw + 14px, 32px);
+    line-height: 1.25;
+    font-weight: 500;
+    font-variation-settings: "wdth" 110, "GRAD" 50;
+    letter-spacing: 0;
 }
 
 /* Material Symbols Rounded behind the legacy class name; FILL animates on active states */
@@ -176,7 +187,7 @@ h1 {
 }
 
 :focus-visible {
-    outline: 3px solid var(--md-sys-color-primary);
+    outline: 3px solid var(--md-sys-color-secondary);
     outline-offset: 2px;
 }
 
@@ -207,12 +218,16 @@ header {
 .btn-swagger:link,
 .btn-swagger:visited,
 #refresh-interval {
+    /* M3 Expressive Small button: 40px high, 16px side padding, 8px icon gap, Label Large */
     min-height: 40px;
-    padding: 10px 20px;
+    padding: 10px 16px;
+    gap: 8px;
     border-radius: var(--md-sys-shape-corner-full);
     font-family: var(--md-ref-typeface-plain);
-    font-weight: 600;
-    letter-spacing: 0.01em;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    letter-spacing: 0.1px;
     background-color: var(--md-sys-color-primary);
     color: var(--md-sys-color-on-primary);
     transition:
@@ -232,7 +247,8 @@ header {
 
 .btn-swagger:active,
 #refresh-interval:active {
-    border-radius: var(--md-sys-shape-corner-medium);
+    /* Pressed shape morph: full -> 8px (Small button pressed radius) */
+    border-radius: var(--md-sys-shape-corner-small);
     transform: scale(0.97);
 }
 
@@ -280,6 +296,7 @@ header {
 
 .tab:first-child { border-start-start-radius: var(--md-sys-shape-corner-full); border-end-start-radius: var(--md-sys-shape-corner-full); }
 .tab:last-child { border-start-end-radius: var(--md-sys-shape-corner-full); border-end-end-radius: var(--md-sys-shape-corner-full); }
+.tab:active:not(.active) { border-radius: var(--md-sys-shape-corner-extra-small); }
 .tab:hover { background: color-mix(in srgb, transparent, var(--md-sys-color-on-surface) var(--md-sys-state-hover)); }
 
 .tab.active {
@@ -306,6 +323,22 @@ header {
         background-color var(--md-sys-motion-duration-fast-effects) var(--md-sys-motion-spring-effects);
 }
 
+.btn-filter,
+.btn-time { position: relative; }
+
+/* Keep a 48px minimum touch target around 32px chips */
+.btn-filter::before,
+.btn-time::before {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+}
+
+.btn-filter:active,
+.btn-time:active {
+    background: color-mix(in srgb, transparent, var(--md-sys-color-on-surface) var(--md-sys-state-pressed));
+}
+
 .btn-filter:hover,
 .btn-time:hover {
     background: color-mix(in srgb, transparent, var(--md-sys-color-on-surface) var(--md-sys-state-hover));
@@ -317,6 +350,14 @@ header {
     border-radius: var(--md-sys-shape-corner-full);
     background: var(--md-sys-color-secondary-container);
     color: var(--md-sys-color-on-secondary-container);
+}
+
+button:disabled,
+.btn-swagger[aria-disabled="true"] {
+    /* Disabled: 12% container, 38% content */
+    background: color-mix(in srgb, transparent, var(--md-sys-color-on-surface) 12%);
+    color: color-mix(in srgb, transparent, var(--md-sys-color-on-surface) 38%);
+    cursor: not-allowed;
 }
 
 /* ---------- Containers ---------- */
@@ -332,8 +373,9 @@ header {
 .card-value,
 .stat-value,
 .hw-card-status {
+    /* Title Large, emphasized: weight 500 */
     font-family: var(--md-ref-typeface-brand);
-    font-weight: 650;
+    font-weight: 500;
     font-variation-settings: "wdth" 105;
 }
 
@@ -412,29 +454,51 @@ header {
 }
 
 /* ---------- Progress indicator: thick rounded track, gap + stop indicator ---------- */
+/* Linear progress (Compose LinearProgressIndicatorTokens): 4px track and indicator,
+   4px gap between indicator and track, 4px stop indicator at the end of the track. */
 .progress-container {
-    height: 8px;
+    position: relative;
+    height: 4px;
+    overflow: visible;
     border-radius: var(--md-sys-shape-corner-full);
     background: var(--md-sys-color-secondary-container);
 }
 
-.progress-bar {
+.progress-container::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 4px;
+    height: 4px;
     border-radius: var(--md-sys-shape-corner-full);
     background: var(--md-sys-color-primary);
+}
+
+.progress-bar {
+    height: 100%;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-primary);
+    /* The 4px gap: paint the card surface just past the indicator's end */
+    box-shadow: 4px 0 0 var(--md-sys-color-surface-container-low);
     transition: width var(--md-sys-motion-duration-default-spatial) var(--md-sys-motion-spring-default-spatial);
 }
 
-/* Wavy treatment for the "pulse" (busy) state, per the M3 Expressive wavy indicator */
+/* Wavy treatment for the "pulse" (busy) state: amplitude 3px, 20px wavelength
+   (indeterminate wavy tokens), stroke 4px inside a 10px-tall container. */
 .progress-bar.pulse {
-    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='8' viewBox='0 0 24 8'%3E%3Cpath d='M0 4 Q6 0 12 4 T24 4' fill='none' stroke='black' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E");
-    mask-size: 24px 8px;
+    height: 10px;
+    margin-top: -3px;
+    box-shadow: none;
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10' viewBox='0 0 20 10'%3E%3Cpath d='M0 5 Q5 2 10 5 T20 5' fill='none' stroke='black' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E");
+    mask-size: 20px 10px;
     mask-repeat: repeat-x;
     animation: m3e-wave 1s linear infinite;
 }
 
 @keyframes m3e-wave {
     from { mask-position: 0 0; }
-    to { mask-position: 24px 0; }
+    to { mask-position: 20px 0; }
 }
 
 /* ---------- Text fields, selects and sliders ---------- */

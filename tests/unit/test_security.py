@@ -2,7 +2,6 @@
 Unit tests for security, CORS resolution, model allowlist, and access control.
 """
 
-from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -325,14 +324,3 @@ def test_log_unauthenticated_exposure_warning_silent_when_admin_key_set():
             security.log_unauthenticated_exposure_warning()
     mock_warn.assert_not_called()
 
-
-def test_compose_publishes_localhost_only_by_default():
-    """Default compose host publish must not expose unauthenticated data on the LAN."""
-    compose_path = Path(__file__).resolve().parents[2] / "docker-compose.yml"
-    text = compose_path.read_text(encoding="utf-8")
-    assert '"127.0.0.1:9000:9000"' in text
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("#"):
-            continue
-        assert stripped != '- "9000:9000"'

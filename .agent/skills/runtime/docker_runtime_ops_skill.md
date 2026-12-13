@@ -151,6 +151,6 @@ docker run --rm whisper-pro-asr-test
 - Startup logs reflect expected hardware selection.
 
 
-## Default Host Publish (v1.6.0)
+## Unauthenticated Exposure Warning (v1.6.0)
 
-- `docker-compose.yml` publishes `127.0.0.1:9000:9000`. Same-compose services (Bazarr) still use `whisper-pro-asr:9000`. LAN publish (`"9000:9000"`) requires `API_KEY`; startup logs `security.UNAUTHENTICATED_EXPOSURE_WARNING` when neither `API_KEY` nor `ADMIN_API_KEY` is set. Pinned by `tests/unit/test_security.py::test_compose_publishes_localhost_only_by_default`.
+- `docker-compose.yml` keeps publishing `"9000:9000"` (the localhost-only default proposed in PR #25 was deliberately not adopted: it would break Bazarr on another host). Startup logs `security.UNAUTHENTICATED_EXPOSURE_WARNING` when neither `API_KEY` nor `ADMIN_API_KEY` is set; docs tell LAN deployments to set `API_KEY`.

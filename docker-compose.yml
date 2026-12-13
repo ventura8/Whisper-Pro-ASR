@@ -64,11 +64,10 @@ services:
     container_name: whisper-pro-asr
     restart: unless-stopped
     user: "${USER_ID:-1000}:${GROUP_ID:-1000}"
-    # Localhost-only host publish (PR #25): unauthenticated history/logs/settings stay off
-    # the LAN. Other compose services still reach whisper-pro-asr:9000 on the Docker network.
-    # LAN/remote host publish (e.g. Bazarr on another host): use "9000:9000" AND set API_KEY.
+    # Published on all interfaces. Without API_KEY, history/logs/settings are readable by
+    # anyone who can reach this port; to keep it local, use "127.0.0.1:9000:9000".
     ports:
-      - "127.0.0.1:9000:9000"
+      - "9000:9000"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9000/ | grep -q 'healthy'"]
       interval: 30s

@@ -34,9 +34,9 @@ services:
     image: ventura8/whisper-pro-asr:latest
     container_name: whisper-pro-asr
     ports:
-      # Localhost only by default. For LAN access (e.g. Bazarr on another host) use
-      # "9000:9000" and set API_KEY -- without it history, logs and settings are open.
-      - "127.0.0.1:9000:9000"
+      # Set API_KEY when this port is reachable from other machines; without it history,
+      # logs and settings are open. Use "127.0.0.1:9000:9000" to keep it local.
+      - "9000:9000"
     restart: unless-stopped
 
     # 1. Intel Silicon (NPU/GPU)
@@ -570,7 +570,7 @@ services:
     container_name: whisper-pro-asr
     restart: unless-stopped
     ports:
-      - "127.0.0.1:9000:9000" # LAN: "9000:9000" + API_KEY
+      - "9000:9000" # set API_KEY when reachable from other machines
  
     # --- [HARDWARE ACCELERATION] ---
     # The application performs automated detection of both Intel and NVIDIA hardware.
