@@ -137,6 +137,19 @@ curl -s http://localhost:9000/status | jq '.tasks[] | {task_id, status, stage, s
 
 ## Frontend Rendering Alignment
 
+### Sentry crash reporting and analytics
+
+- `modules/monitoring/error_reporting.py` is opt-in (`SENTRY_DSN`). New analytics events MUST be added to `EVENTS` and `docs/OBSERVABILITY.md` -- `capture_event()` raises on unknown names.
+- Never put audio, transcripts, file names or keys in event properties; `before_send` scrubs, but don't rely on it.
+- Dashboard JS errors go through `dashboard/core/error_reporter.js` -> `POST /system/client-error`; keep it first in both JS manifests.
+
+### Visual system: Material 3 Expressive
+
+- Styling is layered by `template_loader.load_page_html_and_css()`: `responsive_shared.css` -> page CSS -> `m3_expressive.css` (last, authoritative). Pinned by `tests/monitoring/test_template_loader_m3e.py`.
+- Put new colors, radii, motion and type in `m3_expressive.css` as `--md-sys-*` tokens; legacy variables (`--card-bg`, `--item-bg`, ...) are aliases onto M3 surface-container roles -- never hard-code hex values in page CSS or JS.
+- Spatial changes (radius, transform, width) use the spatial spring tokens; color/opacity use the effects spring (no overshoot). Keep the `prefers-reduced-motion` block intact.
+- `.material-icons-sharp` is rendered with Material Symbols Rounded; keep the class name (JS creates it).
+
 The frontend dashboard feature scripts (`dashboard/features/runtime.js` and `dashboard/features/speed_status.js`) MUST implement status rendering per these rules:
 
 1. **Badge Colors & Icons**:

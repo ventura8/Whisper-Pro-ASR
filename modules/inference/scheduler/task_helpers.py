@@ -6,6 +6,7 @@ import time
 from typing import Any
 
 from modules.core import logging_setup, utils
+from modules.monitoring import error_reporting
 
 
 def cleanup_failed_task(state):
@@ -81,6 +82,7 @@ def record_task_failure(state: Any, msg: str, code: int = 400, context: str = "T
         response_json=error_payload,
     )
     logger.error("[%s] %s", context, msg)
+    error_reporting.capture_event("task.failed", level="error", status_code=code, context=context)
 
 
 def ensure_failed_task_payload(task: dict[str, Any]) -> None:

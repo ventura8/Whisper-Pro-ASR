@@ -355,11 +355,14 @@ graph TD
 │   │       └── nemo_runtime.py      # ONNX Runtime provider choice, warm-up, CPU fallback
 │   └── monitoring/          # Dashboard, Telemetry & Metrics
 │       ├── dashboard.py     # Dashboard entry point
+│       ├── error_reporting.py # Opt-in Sentry crashes + analytics event catalog (SENTRY_DSN)
 │       ├── dashboard_ui.py  # Material Design dashboard renderer (loads from templates)
 │       ├── analytics_ui.py  # Dynamic loader for analytics UI (loads from templates)
 │       ├── templates/       # HTML, CSS, and JS dashboard/analytics templates
 │       │   ├── dashboard.html
 │       │   ├── dashboard.css
+│       │   ├── responsive_shared.css   # breakpoints, loaded first
+│       │   ├── m3_expressive.css       # Material 3 Expressive tokens + components, loaded last
 │       │   ├── dashboard_js_files.txt
 │       │   ├── dashboard/
 │       │   │   ├── core/

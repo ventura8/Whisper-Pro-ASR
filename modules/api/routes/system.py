@@ -2,6 +2,7 @@
 System and Diagnostic Routes for Whisper Pro ASR
 """
 
+import json
 import logging
 import os
 from typing import Optional
@@ -13,7 +14,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from modules.api.support import security
 from modules.core import config, config_nemo, engine_registry, logging_setup, utils
 from modules.inference.runtime import model_manager
-from modules.monitoring import dashboard, history_manager, telemetry_manager
+from modules.monitoring import dashboard, error_reporting, history_manager, telemetry_manager
 
 router = APIRouter(tags=["System"])
 logger = logging.getLogger(__name__)
@@ -209,6 +210,30 @@ def render_dashboard():
     View the HTML monitoring dashboard.
     """
     return HTMLResponse(content=dashboard.get_dashboard_html())
+
+
+@router.post("/system/client-error", status_code=204)
+async def report_client_error(request: Request) -> Response:
+    """Forward an uncaught dashboard JS error to Sentry as ``dashboard.js_error``.
+
+    Only the error kind, a 200-char message and the page are kept; a no-op when
+    Sentry is disabled. Bounded body size so the endpoint cannot be used for bulk upload.
+    """
+    body = await request.body()
+    if error_reporting.is_enabled() and len(body) <= 4096:
+        try:
+            payload = json.loads(body or b"{}")
+        except ValueError:
+            payload = {}
+        if isinstance(payload, dict):
+            error_reporting.capture_event(
+                "dashboard.js_error",
+                level="error",
+                kind=str(payload.get("kind", "error")),
+                message=str(payload.get("message", "")),
+                page=str(payload.get("page", "")),
+            )
+    return Response(status_code=204)
 
 
 @router.get("/logs/download")

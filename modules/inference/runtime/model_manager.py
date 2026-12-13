@@ -41,6 +41,7 @@ from modules.inference.runtime.model_lifecycle import (
     _read_reclamation_memory_snapshot,
     _run_garbage_collection_and_reclamation,
 )
+from modules.monitoring import error_reporting
 
 __all__ = ["run_language_detection_core", "run_language_detection", "run_batch_language_detection", "run_batch_language_detection_direct"]
 
@@ -121,6 +122,7 @@ logging.getLogger("faster_whisper").setLevel(logging.INFO)
 logging.getLogger("audio_separator").setLevel(logging.INFO)
 
 TASK_LOGS = logging_setup.TASK_LOGS
+
 logger = logging.getLogger(__name__)
 
 # Deliberately broad handlers catch through this name: pylint flags a bare `except Exception` and inline disables are banned.
@@ -423,6 +425,7 @@ def _execute_transcription_pipeline(model, processed_path, *, params, unit_id, p
     res["text"] = utils.generate_srt(res)
     check_preemption()
     scheduler.update_task_metadata(result=res, status="completed", progress=100)
+    error_reporting.capture_event("task.completed")
     return res
 
 

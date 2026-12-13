@@ -1,1 +1,2 @@
+dashboard/core/error_reporter.js
 analytics/main.js

@@ -29,6 +29,7 @@ if __name__ != "__mp_main__":
     from modules.api.routes import asr as routes_asr
     from modules.api.routes import detect as routes_detect
     from modules.api.routes import system as routes_system
+    from modules.monitoring import error_reporting
     from modules.api.support import security
 
     # CRITICAL: Bootstrap hardware path before ANY other first-party imports
@@ -88,6 +89,9 @@ if __name__ != "__mp_main__":
         if not getattr(fastapi_app.state, "testing", False):
             telemetry.start_telemetry_loop()
 
+        error_reporting.capture_event(
+            "app.started", version=config.VERSION, engine=getattr(config, "ASR_ENGINE", ""), device=getattr(config, "DEVICE", "")
+        )
         yield
         # Cleanup on shutdown if needed
 
@@ -207,6 +211,8 @@ if __name__ != "__mp_main__":
         logging_setup.log_banner()
         utils.cleanup_old_files(config.LOG_DIR, days=config.LOG_RETENTION_DAYS)
         logger.debug("Using bootstrap configuration: %s", bootstrap)
+
+        error_reporting.init(config.VERSION)
 
         if config.VERIFY_RUNTIME:
             verify_runtime_integrity()

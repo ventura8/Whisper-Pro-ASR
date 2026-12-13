@@ -271,6 +271,10 @@ The response contains structured cumulative and daily statistics. Each breakdown
 }
 ```
 
+### `POST /system/client-error`
+
+Used by the dashboard to report its own uncaught JS errors. The body is JSON `{"kind", "message", "page"}` and may be at most 4 KB. The endpoint always returns `204`. When `SENTRY_DSN` is set, it sends a `dashboard.js_error` event to Sentry; otherwise it does nothing. See [OBSERVABILITY.md](OBSERVABILITY.md).
+
 ### `GET/POST /system/settings`
 
 View or update service settings at runtime.

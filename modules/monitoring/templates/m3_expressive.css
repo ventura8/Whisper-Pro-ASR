@@ -1,0 +1,504 @@
+/*
+ * Material 3 Expressive layer (dashboard + analytics).
+ *
+ * Loaded LAST by template_loader.load_page_html_and_css(), after
+ * responsive_shared.css and the page stylesheet, so these tokens and component
+ * rules are authoritative. Legacy page variables (--card-bg, --item-bg, ...)
+ * are re-pointed at M3 surface-container roles so older rules and JS-built
+ * markup inherit the expressive palette without being rewritten.
+ *
+ * Sources: m3.material.io (color roles, shape scale, motion "how it works"),
+ * M3 Expressive (May 2025) shape library / spring motion / emphasized type.
+ */
+
+/* ---------- Tokens: color roles (baseline blue seed, tonal palette) ---------- */
+:root {
+    color-scheme: light dark;
+
+    --md-sys-color-primary: #29638a;
+    --md-sys-color-on-primary: #fff;
+    --md-sys-color-primary-container: #cbe6ff;
+    --md-sys-color-on-primary-container: #001e30;
+    --md-sys-color-secondary: #50606e;
+    --md-sys-color-on-secondary: #fff;
+    --md-sys-color-secondary-container: #d3e5f5;
+    --md-sys-color-on-secondary-container: #0c1d29;
+    --md-sys-color-tertiary: #65587b;
+    --md-sys-color-on-tertiary: #fff;
+    --md-sys-color-tertiary-container: #ebddff;
+    --md-sys-color-on-tertiary-container: #201634;
+    --md-sys-color-error: #ba1a1a;
+    --md-sys-color-on-error: #fff;
+    --md-sys-color-error-container: #ffdad6;
+    --md-sys-color-on-error-container: #410002;
+    --md-sys-color-background: #f7f9ff;
+    --md-sys-color-surface: #f7f9ff;
+    --md-sys-color-surface-dim: #d7dadf;
+    --md-sys-color-surface-bright: #f7f9ff;
+    --md-sys-color-surface-container-lowest: #fff;
+    --md-sys-color-surface-container-low: #f1f4f9;
+    --md-sys-color-surface-container: #ebeef3;
+    --md-sys-color-surface-container-high: #e5e8ed;
+    --md-sys-color-surface-container-highest: #e0e3e8;
+    --md-sys-color-surface-variant: #dde3ea;
+    --md-sys-color-on-surface: #181c20;
+    --md-sys-color-on-surface-variant: #41474d;
+    --md-sys-color-outline: #72787e;
+    --md-sys-color-outline-variant: #c1c7ce;
+    --md-sys-color-inverse-surface: #2d3135;
+    --md-sys-color-inverse-on-surface: #eef1f6;
+    --md-sys-color-success: #2e6c34;
+    --md-sys-color-success-container: #b0f2ae;
+    --md-sys-color-warning: #8f4e00;
+    --md-sys-color-warning-container: #ffdcc2;
+
+    /* Shape scale (incl. expressive large-increased / extra-large-increased / extra-extra-large) */
+    --md-sys-shape-corner-extra-small: 4px;
+    --md-sys-shape-corner-small: 8px;
+    --md-sys-shape-corner-medium: 12px;
+    --md-sys-shape-corner-large: 16px;
+    --md-sys-shape-corner-large-increased: 20px;
+    --md-sys-shape-corner-extra-large: 28px;
+    --md-sys-shape-corner-extra-large-increased: 32px;
+    --md-sys-shape-corner-extra-extra-large: 48px;
+    --md-sys-shape-corner-full: 9999px;
+
+    /*
+     * Motion: M3 Expressive springs, approximated with CSS linear() easing.
+     * Spatial springs overshoot (damping < 1); effects springs never do, so
+     * colour/opacity changes use them.
+     */
+    --md-sys-motion-spring-fast-spatial: linear(0, 0.35 8%, 0.78 18%, 1.05 30%, 1.09 38%, 1.04 52%, 0.99 68%, 1);
+    --md-sys-motion-spring-default-spatial: linear(0, 0.24 9%, 0.62 21%, 0.92 34%, 1.04 46%, 1.03 60%, 1 80%, 1);
+    --md-sys-motion-spring-effects: linear(0, 0.4 12%, 0.75 28%, 0.93 48%, 0.99 70%, 1);
+    --md-sys-motion-duration-fast-spatial: 350ms;
+    --md-sys-motion-duration-default-spatial: 500ms;
+    --md-sys-motion-duration-fast-effects: 150ms;
+    --md-sys-motion-duration-default-effects: 200ms;
+
+    /* Typography: Roboto Flex variable, with emphasized (heavier) display roles */
+    --md-ref-typeface-brand: "Roboto Flex", "Roboto", system-ui, sans-serif;
+    --md-ref-typeface-plain: "Roboto Flex", "Roboto", system-ui, sans-serif;
+    --md-ref-typeface-mono: "Roboto Mono", ui-monospace, monospace;
+
+    /* State layer opacities */
+    --md-sys-state-hover: 8%;
+    --md-sys-state-focus: 10%;
+    --md-sys-state-pressed: 10%;
+
+    /* Legacy aliases used by page CSS and JS-generated markup */
+    --card-bg: var(--md-sys-color-surface-container-low);
+    --item-bg: var(--md-sys-color-surface-container);
+    --log-bg: var(--md-sys-color-surface-container-highest);
+    --log-text: var(--md-sys-color-on-surface);
+    --border-color: var(--md-sys-color-outline-variant);
+    --meta-bg: var(--md-sys-color-secondary-container);
+    --btn-download-bg: var(--md-sys-color-secondary-container);
+    --btn-download-hover-bg: var(--md-sys-color-primary-container);
+    --btn-hover-bg: var(--md-sys-color-primary-container);
+    --table-header-bg: var(--md-sys-color-surface-container-high);
+    --chart-bg: transparent;
+    --chart-text: var(--md-sys-color-on-surface-variant);
+    --pill-text-color: var(--md-sys-color-on-primary);
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --md-sys-color-primary: #96ccf8;
+        --md-sys-color-on-primary: #00344f;
+        --md-sys-color-primary-container: #034b71;
+        --md-sys-color-on-primary-container: #cbe6ff;
+        --md-sys-color-secondary: #b7c9d9;
+        --md-sys-color-on-secondary: #22323f;
+        --md-sys-color-secondary-container: #384956;
+        --md-sys-color-on-secondary-container: #d3e5f5;
+        --md-sys-color-tertiary: #cfc0e8;
+        --md-sys-color-on-tertiary: #362b4a;
+        --md-sys-color-tertiary-container: #4d4162;
+        --md-sys-color-on-tertiary-container: #ebddff;
+        --md-sys-color-error: #ffb4ab;
+        --md-sys-color-on-error: #690005;
+        --md-sys-color-error-container: #93000a;
+        --md-sys-color-on-error-container: #ffdad6;
+        --md-sys-color-background: #101418;
+        --md-sys-color-surface: #101418;
+        --md-sys-color-surface-dim: #101418;
+        --md-sys-color-surface-bright: #363a3e;
+        --md-sys-color-surface-container-lowest: #0b0f12;
+        --md-sys-color-surface-container-low: #181c20;
+        --md-sys-color-surface-container: #1c2024;
+        --md-sys-color-surface-container-high: #272a2f;
+        --md-sys-color-surface-container-highest: #31353a;
+        --md-sys-color-surface-variant: #41474d;
+        --md-sys-color-on-surface: #e0e3e8;
+        --md-sys-color-on-surface-variant: #c1c7ce;
+        --md-sys-color-outline: #8b9198;
+        --md-sys-color-outline-variant: #41474d;
+        --md-sys-color-inverse-surface: #e0e3e8;
+        --md-sys-color-inverse-on-surface: #2d3135;
+        --md-sys-color-success: #95d593;
+        --md-sys-color-success-container: #12521e;
+        --md-sys-color-warning: #ffb77c;
+        --md-sys-color-warning-container: #6d3a00;
+    }
+}
+
+/* ---------- Base ---------- */
+body {
+    font-family: var(--md-ref-typeface-plain);
+    background-color: var(--md-sys-color-surface);
+    transition:
+        background-color var(--md-sys-motion-duration-default-effects) var(--md-sys-motion-spring-effects),
+        color var(--md-sys-motion-duration-default-effects) var(--md-sys-motion-spring-effects);
+}
+
+h1 {
+    font-family: var(--md-ref-typeface-brand);
+    font-size: clamp(24px, 2.4vw + 12px, 36px);
+    font-weight: 750;
+    font-variation-settings: "wdth" 110, "GRAD" 0;
+    letter-spacing: -0.01em;
+}
+
+/* Material Symbols Rounded behind the legacy class name; FILL animates on active states */
+.material-icons-sharp {
+    font-family: "Material Symbols Rounded", "Material Icons Sharp", sans-serif;
+    font-weight: normal;
+    font-style: normal;
+    line-height: 1;
+    letter-spacing: normal;
+    text-transform: none;
+    white-space: nowrap;
+    direction: ltr;
+    font-feature-settings: "liga";
+    font-variation-settings: "FILL" 0, "wght" 500, "GRAD" 0, "opsz" 24;
+    transition: font-variation-settings var(--md-sys-motion-duration-default-effects) var(--md-sys-motion-spring-effects);
+}
+
+:focus-visible {
+    outline: 3px solid var(--md-sys-color-primary);
+    outline-offset: 2px;
+}
+
+/* ---------- Top app bar ---------- */
+header {
+    background: var(--md-sys-color-surface-container);
+    border-radius: var(--md-sys-shape-corner-extra-large);
+    padding: 16px 20px;
+    position: sticky;
+    top: 12px;
+    z-index: 10;
+    backdrop-filter: blur(12px);
+}
+
+.header-title > .material-icons-sharp {
+    display: inline-grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    border-radius: var(--md-sys-shape-corner-large);
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container) !important;
+    font-variation-settings: "FILL" 1, "wght" 600, "GRAD" 0, "opsz" 32;
+}
+
+/* ---------- Buttons: filled / tonal, shape-morph on press ---------- */
+.btn-swagger,
+.btn-swagger:link,
+.btn-swagger:visited,
+#refresh-interval {
+    min-height: 40px;
+    padding: 10px 20px;
+    border-radius: var(--md-sys-shape-corner-full);
+    font-family: var(--md-ref-typeface-plain);
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    background-color: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+    transition:
+        border-radius var(--md-sys-motion-duration-fast-spatial) var(--md-sys-motion-spring-fast-spatial),
+        transform var(--md-sys-motion-duration-fast-spatial) var(--md-sys-motion-spring-fast-spatial),
+        background-color var(--md-sys-motion-duration-fast-effects) var(--md-sys-motion-spring-effects);
+}
+
+#refresh-interval { padding-right: 36px; }
+
+.btn-swagger:hover,
+#refresh-interval:hover {
+    opacity: 1;
+    color: var(--md-sys-color-on-primary);
+    background-color: color-mix(in srgb, var(--md-sys-color-primary), var(--md-sys-color-on-primary) var(--md-sys-state-hover));
+}
+
+.btn-swagger:active,
+#refresh-interval:active {
+    border-radius: var(--md-sys-shape-corner-medium);
+    transform: scale(0.97);
+}
+
+.btn-download,
+.btn-download:link,
+.btn-download:visited {
+    background-color: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+}
+
+.btn-download:hover,
+.btn-download:active {
+    background-color: color-mix(in srgb, var(--md-sys-color-secondary-container), var(--md-sys-color-on-secondary-container) var(--md-sys-state-hover));
+    color: var(--md-sys-color-on-secondary-container);
+}
+
+.btn-swagger:hover .material-icons-sharp {
+    font-variation-settings: "FILL" 1, "wght" 600, "GRAD" 0, "opsz" 24;
+}
+
+/* ---------- Tabs as a connected button group ---------- */
+.tabs {
+    gap: 2px;
+    padding: 4px;
+    border: none;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-surface-container-high);
+    width: fit-content;
+    max-width: 100%;
+}
+
+.tab {
+    min-height: 40px;
+    border: none;
+    border-radius: var(--md-sys-shape-corner-small);
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant);
+    font-family: var(--md-ref-typeface-plain);
+    font-weight: 600;
+    transition:
+        border-radius var(--md-sys-motion-duration-fast-spatial) var(--md-sys-motion-spring-fast-spatial),
+        background-color var(--md-sys-motion-duration-fast-effects) var(--md-sys-motion-spring-effects),
+        color var(--md-sys-motion-duration-fast-effects) var(--md-sys-motion-spring-effects);
+}
+
+.tab:first-child { border-start-start-radius: var(--md-sys-shape-corner-full); border-end-start-radius: var(--md-sys-shape-corner-full); }
+.tab:last-child { border-start-end-radius: var(--md-sys-shape-corner-full); border-end-end-radius: var(--md-sys-shape-corner-full); }
+.tab:hover { background: color-mix(in srgb, transparent, var(--md-sys-color-on-surface) var(--md-sys-state-hover)); }
+
+.tab.active {
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+    border-bottom: none;
+}
+
+.tab.active .material-icons-sharp {
+    font-variation-settings: "FILL" 1, "wght" 600, "GRAD" 0, "opsz" 24;
+}
+
+/* ---------- Filter / time chips: segmented, shape-morph when selected ---------- */
+.btn-filter,
+.btn-time {
+    min-height: 32px;
+    border-radius: var(--md-sys-shape-corner-small);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant);
+    transition:
+        border-radius var(--md-sys-motion-duration-fast-spatial) var(--md-sys-motion-spring-fast-spatial),
+        background-color var(--md-sys-motion-duration-fast-effects) var(--md-sys-motion-spring-effects);
+}
+
+.btn-filter:hover,
+.btn-time:hover {
+    background: color-mix(in srgb, transparent, var(--md-sys-color-on-surface) var(--md-sys-state-hover));
+}
+
+.btn-filter.active-filter,
+.btn-time.active {
+    border-color: transparent;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+}
+
+/* ---------- Containers ---------- */
+.card {
+    border: none;
+    border-radius: var(--md-sys-shape-corner-extra-large);
+    background: var(--md-sys-color-surface-container-low);
+    transition: border-radius var(--md-sys-motion-duration-default-spatial) var(--md-sys-motion-spring-default-spatial);
+}
+
+.card:hover { border-radius: var(--md-sys-shape-corner-extra-large-increased); }
+
+.card-value,
+.stat-value,
+.hw-card-status {
+    font-family: var(--md-ref-typeface-brand);
+    font-weight: 650;
+    font-variation-settings: "wdth" 105;
+}
+
+.task-card,
+.history-card,
+.chart-card,
+.table-card {
+    border: none;
+    border-radius: var(--md-sys-shape-corner-extra-large);
+    background: var(--md-sys-color-surface-container-low);
+    transition:
+        transform var(--md-sys-motion-duration-default-spatial) var(--md-sys-motion-spring-default-spatial),
+        border-radius var(--md-sys-motion-duration-default-spatial) var(--md-sys-motion-spring-default-spatial);
+}
+
+.task-card:hover,
+.history-card:hover { transform: translateY(-2px); border-radius: var(--md-sys-shape-corner-extra-large-increased); }
+
+.task-card.queued {
+    background: color-mix(in srgb, var(--md-sys-color-surface-container-low), var(--md-sys-color-warning-container) 35%);
+}
+
+.stat-box,
+.hw-card,
+.list-item {
+    border: none;
+    border-radius: var(--md-sys-shape-corner-large);
+    background: var(--md-sys-color-surface-container);
+}
+
+.empty-state {
+    border-radius: var(--md-sys-shape-corner-extra-extra-large);
+    background: var(--md-sys-color-surface-container-low);
+}
+
+.empty-icon { color: var(--md-sys-color-outline); font-variation-settings: "FILL" 1, "wght" 300, "GRAD" 0, "opsz" 48; }
+
+.task-icon-container {
+    border-radius: var(--md-sys-shape-corner-large);
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+}
+
+.meta-tag {
+    border-radius: var(--md-sys-shape-corner-small);
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+}
+
+/* ---------- Badges: tonal containers ---------- */
+.badge { border: none; border-radius: var(--md-sys-shape-corner-full); letter-spacing: 0.04em; }
+
+.badge-active,
+.badge-loaded {
+    background: var(--md-sys-color-success-container);
+    color: var(--md-sys-color-success);
+}
+
+.badge-busy,
+.badge-queued {
+    border: none;
+    background: var(--md-sys-color-warning-container);
+    color: var(--md-sys-color-warning);
+}
+
+.badge-ready,
+.badge-initializing,
+.badge-initialized {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+}
+
+.badge-failed {
+    background: var(--md-sys-color-error-container);
+    color: var(--md-sys-color-on-error-container);
+}
+
+/* ---------- Progress indicator: thick rounded track, gap + stop indicator ---------- */
+.progress-container {
+    height: 8px;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-secondary-container);
+}
+
+.progress-bar {
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-primary);
+    transition: width var(--md-sys-motion-duration-default-spatial) var(--md-sys-motion-spring-default-spatial);
+}
+
+/* Wavy treatment for the "pulse" (busy) state, per the M3 Expressive wavy indicator */
+.progress-bar.pulse {
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='8' viewBox='0 0 24 8'%3E%3Cpath d='M0 4 Q6 0 12 4 T24 4' fill='none' stroke='black' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E");
+    mask-size: 24px 8px;
+    mask-repeat: repeat-x;
+    animation: m3e-wave 1s linear infinite;
+}
+
+@keyframes m3e-wave {
+    from { mask-position: 0 0; }
+    to { mask-position: 24px 0; }
+}
+
+/* ---------- Text fields, selects and sliders ---------- */
+input[type="password"],
+input[type="text"],
+select:not(#refresh-interval) {
+    min-height: 48px;
+    padding: 12px 16px !important;
+    border: 1px solid var(--md-sys-color-outline) !important;
+    border-radius: var(--md-sys-shape-corner-small) !important;
+    background: var(--md-sys-color-surface-container-highest) !important;
+    color: var(--md-sys-color-on-surface) !important;
+    font-family: var(--md-ref-typeface-plain) !important;
+    font-size: 14px !important;
+}
+
+input[type="password"]:focus,
+input[type="text"]:focus,
+select:not(#refresh-interval):focus {
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: -1px;
+}
+
+input[type="range"] {
+    accent-color: var(--md-sys-color-primary);
+    height: 16px;
+}
+
+/* ---------- Logs / code ---------- */
+.log-buffer {
+    border: none;
+    border-radius: var(--md-sys-shape-corner-large);
+    font-family: var(--md-ref-typeface-mono);
+}
+
+.json-buffer,
+.result-box {
+    border-radius: var(--md-sys-shape-corner-large);
+    background: var(--md-sys-color-inverse-surface);
+    color: var(--md-sys-color-inverse-on-surface);
+    border: none;
+}
+
+/* ---------- Responsive: compact window class shrinks shapes ---------- */
+@media (max-width: 600px) {
+    header { position: static; border-radius: var(--md-sys-shape-corner-large-increased); }
+    .card,
+    .task-card,
+    .history-card,
+    .chart-card,
+    .table-card { border-radius: var(--md-sys-shape-corner-large-increased); }
+    .tabs { width: 100%; }
+}
+
+/* ---------- Accessibility: honour reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+
+    .task-card:hover,
+    .history-card:hover { transform: none; }
+}
