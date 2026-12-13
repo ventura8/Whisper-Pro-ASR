@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from modules.core import engine_registry
+from modules.inference.engines import intel_window_pad
 from modules.inference.runtime import resumable_decode
 
 SR = 16000
@@ -284,4 +285,8 @@ class TestTheRealIntelEngine:
         assert [(seg["start"], seg["end"], seg["text"]) for seg in results] == expected
         assert [s["start"] for s in slices] == [5.5], "cut at the end of the last kept segment"
         resumed_audio = engine.pipeline.generate.call_args_list[-1][0][0]
-        assert len(resumed_audio) == int(4.5 * SR), "the resume heard only the rest of the file"
+        # INTEL chunks are zero-padded to whole 30 s windows before generate() (intel_window_pad),
+        # so the resume hears the 4.5 s tail of the file followed by silence only.
+        assert len(resumed_audio) == intel_window_pad.WINDOW_SAMPLES, "padded to one whole window"
+        tail_end = int(4.5 * SR)
+        assert not np.any(resumed_audio[tail_end:]), "the resume heard only the rest of the file"
