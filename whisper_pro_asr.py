@@ -92,7 +92,7 @@ if __name__ != "__mp_main__":
         error_reporting.set_runtime_context(
             engine=getattr(config, "ASR_ENGINE", ""),
             device=getattr(config, "DEVICE", ""),
-            build_target=os.environ.get("BUILD_TARGET", ""),
+            build_target=error_reporting.build_target(),
             cpu_count=os.cpu_count() or 0,
             **task_analytics.hardware_context(getattr(config, "HARDWARE_UNITS", [])),
         )
