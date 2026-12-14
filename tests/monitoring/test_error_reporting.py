@@ -17,7 +17,7 @@ def _reset_state(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(error_reporting._STATE, "sdk", None)
     monkeypatch.setitem(error_reporting._STATE, "tags", {})
     monkeypatch.setitem(error_reporting._STATE, "state_dir", "")
-    for name in ("SENTRY_DSN", "SENTRY_ENVIRONMENT", "SENTRY_TRACES_SAMPLE_RATE"):
+    for name in ("SENTRY_DSN", "SENTRY_ENVIRONMENT", "SENTRY_TRACES_SAMPLE_RATE", "SENTRY_PROFILES_SAMPLE_RATE"):
         monkeypatch.delenv(name, raising=False)
     # Reporting is on by default; only tests that install a fake SDK lift the opt-out.
     monkeypatch.setenv("SENTRY_ENABLED", "false")
