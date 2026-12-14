@@ -361,3 +361,18 @@ def _request_event_processor(event: dict, _hint: Any) -> dict:
         "env": {"REMOTE_ADDR": "203.0.113.7"},
     }
     return event
+
+
+def test_before_send_leaves_the_v1_6_1_task_and_hardware_tags_readable() -> None:
+    """Every tag is redacted, but 1.6.1's coarse task and hardware tags carry nothing to remove."""
+    tags = {
+        "hardware_units": "Intel(R) Arc(TM) A380 Graphics (dGPU)",
+        "unit_types": "GPU",
+        "unit_name": "Intel(R) Arc(TM) A380 Graphics (dGPU)",
+        "build_target": "intel",
+        "endpoint": "asr",
+        "language": "en",
+        "cpu_count": "8",
+        "speed": "0.09",
+    }
+    assert error_reporting.before_send({"tags": dict(tags)}, None)["tags"] == tags
