@@ -343,3 +343,12 @@ def test_an_empty_api_key_falls_back_to_whisper_api_key():
         assert security.verify_api_request(_create_mock_request({"X-API-Key": "wrong"})) is not None
     with mock.patch.dict("os.environ", {"API_KEY": "main", "WHISPER_API_KEY": "legacy"}, clear=True):
         assert security.get_api_key() == "main"
+
+
+def test_the_missing_api_key_warning_names_every_route_group_it_protects():
+    """Each protected path appears in the warning, directly or through its group (/system aliases, /v1/audio/*)."""
+    text = security.MISSING_API_KEY_WARNING
+    aliases = {"/system/stats": "/status", "/system/history": "/history", "/system/analytics": "/analytics"}
+    for path in security.API_KEY_PROTECTED_PATHS:
+        shown = "/v1/audio/*" if path.startswith("/v1/audio/") else aliases.get(path, path)
+        assert shown in text, path
