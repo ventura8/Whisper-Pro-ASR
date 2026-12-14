@@ -85,13 +85,21 @@ class TestIntelWhisperEngine:
             assert info.language == "en"
 
     def test_transcribe_vad_suppression(self):
-        """Test VAD suppression logic."""
+        """Test VAD suppression logic.
+
+        With INTEL_SEGMENT_TIMING off the detector is asked for padded regions directly, so the
+        mocked region is the mask itself. The setting-on path is covered in
+        test_intel_engine_timing.py.
+        """
         engine = intel_engine.IntelWhisperEngine("/path/to/model")
         audio = np.ones(16000, dtype=np.float32)
 
         msg = {"start": 0.0, "end": 0.5}
 
-        with mock.patch("modules.inference.pipeline.vad.get_speech_timestamps", return_value=[msg]) as mock_get_timestamps:
+        with (
+            mock.patch("modules.core.config_intel_timing.INTEL_SEGMENT_TIMING", False),
+            mock.patch("modules.inference.pipeline.vad.get_speech_timestamps", return_value=[msg]) as mock_get_timestamps,
+        ):
             mock_result = mock.MagicMock()
             mock_result.chunks = []
             engine.pipeline.generate.return_value = mock_result
@@ -166,7 +174,7 @@ class TestIntelWhisperEngine:
 
         engine.pipeline.generate.return_value = mock_result
 
-        segments, info = engine.transcribe(np.zeros(10))
+        segments, info = engine.transcribe(np.zeros(16000 * 2, dtype=np.float32))
         segments = list(segments)
 
         assert info.language == "fr"
@@ -295,6 +303,57 @@ def test_intel_detect_language_branches():
         engine.pipeline.generate.side_effect = RuntimeError("Detect Fail")
         lang, _, _ = engine.detect_language(np.zeros(16000))
         assert lang == "en"
+
+
+class TestDetectLanguageUsesOneWindow:
+    """detect_language must never hand WhisperPipeline more than one 30s window.
+
+    With max_new_tokens=1, OpenVINO GenAI's generate() on audio longer than 30s never
+    returns -- 30.0s answered in seconds, 31s spun indefinitely, on CPU and an Arc A310.
+    The full-file detection fallback passed whole files, so it hung the hardware unit and
+    every queued request behind it.
+    """
+
+    def _engine(self):
+        with mock.patch("importlib.import_module"):
+            engine = intel_engine.IntelWhisperEngine("path", "GPU")
+        engine.pipeline = mock.MagicMock()
+        engine.pipeline.generate.return_value = Namespace(language="es")
+        return engine
+
+    def _sent_audio(self, engine):
+        return engine.pipeline.generate.call_args.args[0]
+
+    def test_long_audio_is_cut_to_the_first_window(self):
+        """A 31s input reaches generate() as exactly its first 30s."""
+        engine = self._engine()
+        audio = np.arange(31 * 16000, dtype=np.float32)
+
+        lang, _, _ = engine.detect_language(audio)
+
+        sent = self._sent_audio(engine)
+        assert lang == "es"
+        assert len(sent) == 30 * 16000
+        assert np.array_equal(sent, audio[: 30 * 16000]), "the first window, not any other"
+
+    def test_short_audio_is_passed_through_unchanged(self):
+        """Input already inside one window is not padded or altered."""
+        engine = self._engine()
+        audio = np.ones(8000, dtype=np.float32)
+
+        engine.detect_language(audio)
+
+        assert np.array_equal(self._sent_audio(engine), audio)
+
+    def test_decoded_path_is_cut_too(self):
+        """A path is decoded first, then cut -- the gap-fill route."""
+        engine = self._engine()
+        decoded = np.zeros(120 * 16000, dtype=np.float32)
+
+        with mock.patch.object(intel_engine.vad, "decode_audio", return_value=decoded):
+            engine.detect_language("/tmp/long.wav")
+
+        assert len(self._sent_audio(engine)) == 30 * 16000
 
 
 class TestRepetitionPenaltyIsScopedToGreedy:

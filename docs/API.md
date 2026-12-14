@@ -115,6 +115,8 @@ local-path optimisation must then list their media roots explicitly.
 | `output` | string | `srt` | `srt`, `vtt`, `txt`, `tsv`, or `json`. `response_format` is accepted as an alias (OpenAI-compatible clients send this name); its `text` and `verbose_json` values map to `txt` and `json` respectively. |
 | `initial_prompt` | string | config | Context prompt to guide transcription. `prompt` is accepted as an alias (the field name OpenAI SDKs send); `initial_prompt` takes precedence if both are provided. |
 | `vad_filter` | bool | `true` | Enable Voice Activity Detection filtering |
+| `word_timestamps` | bool | `false` | Include word-level timestamps. On `INTEL-WHISPER` this needs `INTEL_WORD_TIMESTAMPS=true` on the server; without it the response carries segment timings only. An `INTEL-WHISPER` JSON answer that carries words also has a top-level `word_lead_corrected_sec`: the lead already added back to its word times (the configured `INTEL_WORD_LEAD_SEC`, the most any word moved, since a word near the end of its audio moves less; `0` when that correction is off), so a client that corrects word times itself doesn't do it twice. |
+| `vad_filter` | bool | `true` | Enable Voice Activity Detection filtering. On `INTEL-WHISPER`, segment times are corrected only when this is on, `INTEL_SEGMENT_TIMING` is on (the default), and VAD succeeded; otherwise they are the decoder's own. |
 | `word_timestamps` | bool | `false` | Include word-level timestamps |
 | `subtitle_highlight_words` | bool | `false` | Highlight active word in SRT/VTT (enables `word_timestamps` automatically) |
 | `diarize` | bool | `false` | Enable speaker diarization (WhisperX) |
@@ -270,6 +272,10 @@ The response contains structured cumulative and daily statistics. Each breakdown
   }
 }
 ```
+
+### `POST /system/client-error`
+
+Used by the dashboard to report its own uncaught JS errors. The body is JSON `{"kind", "message", "page"}` and may be at most 4 KB. The endpoint always returns `204`. When `SENTRY_DSN` is set, it sends a `dashboard.js_error` event to Sentry; otherwise it does nothing. See [OBSERVABILITY.md](OBSERVABILITY.md).
 
 ### `GET/POST /system/settings`
 

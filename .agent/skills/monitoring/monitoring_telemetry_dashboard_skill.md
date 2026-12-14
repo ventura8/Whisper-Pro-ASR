@@ -137,6 +137,21 @@ curl -s http://localhost:9000/status | jq '.tasks[] | {task_id, status, stage, s
 
 ## Frontend Rendering Alignment
 
+### Sentry crash reporting and analytics
+
+- `modules/monitoring/error_reporting.py` is opt-in (`SENTRY_DSN`). New analytics events MUST be added to `EVENTS` and `docs/OBSERVABILITY.md` -- `capture_event()` raises on unknown names.
+- Never put audio, transcripts, file names or keys in event properties; `before_send`/`before_breadcrumb` redact paths (including paths with spaces up to their extension), bare media/subtitle file names, IP addresses and `key=value` secrets (breadcrumbs, exception values, log messages, tags), and drop `[Security Audit]` breadcrumbs, but don't rely on it. INFO+ log lines become breadcrumbs, so log paths and file names at DEBUG only. The Sentry Logs channel stays off (`LoggingIntegration(level=None, ...)`); `uvicorn.access` is ignored for both Logs and events.
+- `sdk.init()` keywords must be valid for the pinned sentry-sdk 3.x (`data_collection`, `profile_session_sample_rate`; `send_default_pii`/`profiles_sample_rate` are rejected). `test_init_options_are_accepted_by_the_real_sdk` checks them against the real SDK; an init failure is logged and never stops startup.
+- `/system/client-error` forwards only an allowlisted `kind` (`error`/`unhandledrejection`) and a `page` mapped to `dashboard`/`analytics` (anything else becomes `other`); the message is never sent. It streams at most 4 KB and accepts 30 reports/minute server-side.
+- Dashboard JS errors go through `dashboard/core/error_reporter.js` -> `POST /system/client-error`; keep it first in both JS manifests.
+
+### Visual system: Material 3 Expressive
+
+- Styling is layered by `template_loader.load_page_html_and_css()`: `responsive_shared.css` -> page CSS -> `m3_expressive.css` (last, authoritative). Pinned by `tests/monitoring/test_template_loader_m3e.py`.
+- Put new colors, radii, motion and type in `m3_expressive.css` as `--md-sys-*` tokens; legacy variables (`--card-bg`, `--item-bg`, ...) are aliases onto M3 surface-container roles -- never hard-code hex values in page CSS or JS.
+- Spatial changes (radius, transform, width) use the spatial spring tokens; color/opacity use the effects spring (no overshoot). Keep the `prefers-reduced-motion` block intact.
+- `.material-icons-sharp` is rendered with Material Symbols Rounded; keep the class name (JS creates it).
+
 The frontend dashboard feature scripts (`dashboard/features/runtime.js` and `dashboard/features/speed_status.js`) MUST implement status rendering per these rules:
 
 1. **Badge Colors & Icons**:

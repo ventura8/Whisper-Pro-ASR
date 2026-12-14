@@ -64,6 +64,9 @@ services:
     container_name: whisper-pro-asr
     restart: unless-stopped
     user: "${USER_ID:-1000}:${GROUP_ID:-1000}"
+    # Published on all interfaces. Set BOTH API_KEY (history, transcription) and ADMIN_API_KEY
+    # (settings, logs, purge) when it is reachable from other machines; to keep it local, use
+    # "127.0.0.1:9000:9000".
     ports:
       - "9000:9000"
     healthcheck:
@@ -117,6 +120,13 @@ services:
       # Speaker diarization token (Hugging Face). Required for PyAnnote speaker segmentation.
       - DIARIZATION_HF_TOKEN=${DIARIZATION_HF_TOKEN:-}
 
+      # Both required when publishing beyond localhost (LAN / Bazarr on another host).
+      # Passed through from .env / the shell; empty means unset.
+      - API_KEY=${API_KEY:-}
+      - ADMIN_API_KEY=${ADMIN_API_KEY:-}
+      # Opt-in Sentry crash reporting + analytics events (docs/OBSERVABILITY.md).
+      - SENTRY_DSN=${SENTRY_DSN:-}
+
       # --- [ENGINE CONFIGURATION] ---
       # Hardware Target: AUTO (Resolves CUDA -> AMD -> Intel GPU -> Intel NPU -> CPU),
       # or explicit: CPU, CUDA, GPU, NPU, AMD
@@ -154,6 +164,12 @@ services:
       - HYBRID_ENGINES=${HYBRID_ENGINES:-false}
       # Intel Whisper long-media stability tuning (only used by INTEL-WHISPER)
       - INTEL_ASR_CHUNK_DURATION=300
+      # Word-level timestamps on INTEL-WHISPER (word_timestamps=true). Off by default: the
+      # word-timing pipeline decodes a little slower on every request, not only word requests.
+      - INTEL_WORD_TIMESTAMPS=${INTEL_WORD_TIMESTAMPS:-false}
+      - INTEL_WORD_LEAD_SEC=${INTEL_WORD_LEAD_SEC:-0.17}
+      # Correct INTEL-WHISPER segment times after decoding (transcripts unchanged; false = raw decoder times)
+      - INTEL_SEGMENT_TIMING=${INTEL_SEGMENT_TIMING:-true}
 
       # --- [SUBTITLE PROMO CARD] ---
       # Enable a promo subtitle card "Made with Whisper Pro ASR" for the first 3 seconds of SRT/VTT.

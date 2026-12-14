@@ -2,8 +2,11 @@
 System and Diagnostic Routes for Whisper Pro ASR
 """
 
+import json
 import logging
 import os
+import threading
+import time
 from typing import Optional
 
 import anyio
@@ -13,7 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from modules.api.support import security
 from modules.core import config, config_nemo, engine_registry, logging_setup, utils
 from modules.inference.runtime import model_manager
-from modules.monitoring import dashboard, history_manager, telemetry_manager
+from modules.monitoring import dashboard, error_reporting, history_manager, telemetry_manager
 
 router = APIRouter(tags=["System"])
 logger = logging.getLogger(__name__)
@@ -209,6 +212,79 @@ def render_dashboard():
     View the HTML monitoring dashboard.
     """
     return HTMLResponse(content=dashboard.get_dashboard_html())
+
+
+_CLIENT_ERROR_MAX_BYTES = 4096
+# Server-side cap on forwarded dashboard reports: the browser's own 10-per-page limit does
+# not bind a direct client. A fixed one-minute window, process-wide.
+_CLIENT_ERROR_PER_MINUTE = 30
+_client_error_window = {"start": 0.0, "count": 0}
+_client_error_lock = threading.Lock()
+# Only these values reach Sentry tags; anything else is reported as "other".
+_CLIENT_ERROR_KINDS = frozenset({"error", "unhandledrejection"})
+# Page paths map to plain identifiers: a slash-led tag value would be redacted as a path.
+_CLIENT_ERROR_PAGES = {"/": "dashboard", "/dashboard": "dashboard", "/analytics": "analytics"}
+
+
+def _allowed(value: object, allowed: frozenset) -> str:
+    return value if isinstance(value, str) and value in allowed else "other"
+
+
+def _page_id(value: object) -> str:
+    return _CLIENT_ERROR_PAGES.get(value, "other") if isinstance(value, str) else "other"
+
+
+async def _read_bounded(request: Request) -> Optional[bytes]:
+    """The request body, or None as soon as it exceeds the size cap (never buffered whole)."""
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > _CLIENT_ERROR_MAX_BYTES:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _parse_client_error(body: Optional[bytes]) -> Optional[dict]:
+    """Decode a dashboard error report; None when oversized, not JSON, too deep, or not an object."""
+    if body is None:
+        return None
+    try:
+        payload = json.loads(body or b"{}")
+    except (ValueError, RecursionError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _client_error_allowed() -> bool:
+    """Admit at most _CLIENT_ERROR_PER_MINUTE reports per minute."""
+    now = time.monotonic()
+    with _client_error_lock:
+        if now - _client_error_window["start"] >= 60.0:
+            _client_error_window.update(start=now, count=0)
+        _client_error_window["count"] += 1
+        return _client_error_window["count"] <= _CLIENT_ERROR_PER_MINUTE
+
+
+@router.post("/system/client-error", status_code=204)
+async def report_client_error(request: Request) -> Response:
+    """Forward an uncaught dashboard JS error to Sentry as ``dashboard.js_error``.
+
+    Only an allowlisted error kind and page are forwarded (anything else becomes "other") --
+    never the free-text message, which can quote anything. A no-op when Sentry is disabled; size-capped and rate-limited.
+    """
+    if not error_reporting.is_enabled() or not _client_error_allowed():
+        return Response(status_code=204)
+    payload = _parse_client_error(await _read_bounded(request))
+    if payload is not None:
+        error_reporting.capture_event(
+            "dashboard.js_error",
+            level="error",
+            kind=_allowed(payload.get("kind"), _CLIENT_ERROR_KINDS),
+            page=_page_id(payload.get("page")),
+        )
+    return Response(status_code=204)
 
 
 @router.get("/logs/download")

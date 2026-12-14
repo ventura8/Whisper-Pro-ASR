@@ -38,7 +38,10 @@ def _run_convert_to_wav(
             return None, ("FFmpeg conversion failed - invalid media format", 400)
         return clean_wav, None
     except (RuntimeError, ValueError, OSError) as exc:
-        logger.warning("[Prep] FFmpeg conversion failed for %s: %s", source_path, exc)
+        # The path and FFmpeg's message (which quotes the path) stay at DEBUG: INFO+ lines become
+        # Sentry breadcrumbs when SENTRY_DSN is set, and file names must never leave the process.
+        logger.warning("[Prep] FFmpeg conversion failed (%s)", type(exc).__name__)
+        logger.debug("[Prep] FFmpeg conversion failed for %s: %s", source_path, exc)
         return None, ("FFmpeg conversion failed - invalid media format", 400)
 
 
@@ -115,11 +118,12 @@ def _corrupt_file_error(source_path: str) -> tuple[None, ErrorInfo] | None:
 
 
 def _log_stream_alignment_probe_start(source_path: str, language: Optional[str]) -> None:
+    # The path stays at DEBUG: INFO+ lines become Sentry breadcrumbs when SENTRY_DSN is set.
+    logger.debug("[Prep] Stream-alignment probe source: %s", source_path)
     logger.info(
-        "[Prep] Server-side Bazarr replication: probing %s for audio-track selection "
+        "[Prep] Server-side Bazarr replication: probing the input for audio-track selection "
         "(target language=%s) and playback-delay correction, same as Bazarr's own "
         "client-side get_audio_delay/encode_audio_stream would do before uploading.",
-        source_path,
         language or "none",
     )
 

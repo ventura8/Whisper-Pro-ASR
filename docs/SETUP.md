@@ -1,5 +1,7 @@
 # Setup Guide
 
+> **Network exposure:** with `-p 9000:9000` / `"9000:9000"` the service is reachable from other machines. In that case set **both** `API_KEY` (protects `/status`, `/history` and transcription) and `ADMIN_API_KEY` (protects settings, purge and log download, which otherwise rely only on an Origin/Referer check). Startup logs a warning for each one that is missing. Publish `127.0.0.1:9000:9000` to keep the service local. The bundled `docker-compose.yml` passes `API_KEY`, `ADMIN_API_KEY` and `SENTRY_DSN` through from `.env` or the shell. If you use your own Compose file, list them under `environment:` too: a value in `.env` alone never reaches the container.
+
 ## Prerequisites
 
 - Intel Core Ultra (Meteor Lake/Lunar Lake) with NPU, OR NVIDIA GPU (CUDA), OR AMD GPU (native Linux ROCm), OR generic CPU

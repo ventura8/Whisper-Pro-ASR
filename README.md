@@ -34,6 +34,8 @@ services:
     image: ventura8/whisper-pro-asr:latest
     container_name: whisper-pro-asr
     ports:
+      # Reachable from other machines? Set BOTH API_KEY (history, transcription) and
+      # ADMIN_API_KEY (settings, logs, purge). Use "127.0.0.1:9000:9000" to keep it local.
       - "9000:9000"
     restart: unless-stopped
 
@@ -332,7 +334,8 @@ CodeRabbit review guidance is stored in [.coderabbit.yaml](.coderabbit.yaml) and
 - **Persistent History Dashboard**: Maintains a durable log of all ASR and Language Detection tasks, including the hardware unit used for each completed task. Completed transcriptions are stored indefinitely and can be downloaded as `.srt` files directly from the dashboard.
 - **Industrial Telemetry**: Real-time progress monitoring, including completion percentages (%), segment counts (`Seg 11 | 01:20 / 05:00`), active processing stages (e.g., UVR Preprocessing, Transcribing), and detailed hardware state reporting. NVIDIA usage is sourced from `nvidia-smi`; AMD GPU utilization is tracked by task and preprocessor activity inference (reporting `100%` when busy, `0%` when idle); Intel GPU and NPU utilization prefer native device counters before falling back to Windows performance counters or task/activity inference when needed.
 - **Granular Performance Auditing**: Every task provides a detailed breakdown of its execution phases, including exact time spent in **Queue**, **Vocal Isolation**, and **AI Inference**.
-- **Material Design Dashboard**: A comprehensive monitoring interface at `/dashboard` (or the root `/` when accessed via browser) featuring live task progress bars, system resource visualization, real-time auto-scrolling logs, and a **Live Refresh** toggle with fixed polling intervals (1s, 2s, 5s, 10s).
+- **Opt-in Sentry Crash Reporting & Analytics**: Set `SENTRY_DSN` to send crashes, dashboard JS errors and a fixed catalog of product events (`app.started`, `task.completed`, `task.failed`, `engine.init_failed`, `engine.device_unavailable`, `dashboard.js_error`) with PII scrubbed. Off by default; see [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md).
+- **Material 3 Expressive Dashboard**: `/dashboard` and `/analytics` share one Material 3 Expressive layer (`modules/monitoring/templates/m3_expressive.css`, merged last by `template_loader`): full M3 color roles with tonal surface containers, the expressive shape scale (up to 48px corners, shape-morph on press), spring-approximated motion via CSS `linear()` easing, Roboto Flex emphasized typography, Material Symbols Rounded icons with animated FILL, a connected button-group tab bar, wavy busy progress, and `prefers-reduced-motion` support. A comprehensive monitoring interface at `/dashboard` (or the root `/` when accessed via browser) featuring live task progress bars, system resource visualization, real-time auto-scrolling logs, and a **Live Refresh** toggle with fixed polling intervals (1s, 2s, 5s, 10s).
 - **Bazarr Optimized**: Purpose-built for high-volume subtitle automation with stable SRT, VTT, and verbose JSON output formats.
 
 ---
@@ -415,6 +418,9 @@ The service is highly tunable via environment variables in `docker-compose.yml`.
 | `VERIFY_RUNTIME` | `true` | Prove the NPU can execute before reporting it. It builds a Whisper pipeline happily and then fails every request, so this runs one warmup inference at startup and falls ASR back to the CPU when it fails. Set `false` only to skip that check -- an `ASR_DEVICE=NPU` host then serves 500s while the banner names a device nothing ran on. |
 | `MODEL_IDLE_TIMEOUT` | `300` | Seconds to keep models loaded after last task (0 = immediate offload). |
 | `INTEL_ASR_CHUNK_DURATION` | `300` | Chunk duration in seconds for Intel Whisper transcription. |
+| `INTEL_WORD_TIMESTAMPS` | `false` | `INTEL-WHISPER` only. Builds the OpenVINO pipeline with word-level timestamps, so `word_timestamps=true` (and `subtitle_highlight_words`) return a `words` list per segment, as the other engines do. Off by default: the word-timing pipeline runs a decomposed decoder cross-attention on every request, including ones that ask for no words. Requires `alignment_heads` in the model's `generation_config.json` (the default `OpenVINO/whisper-large-v3-fp16-ov` export has them); without them, or if the device cannot build that pipeline, it is logged at ERROR and the engine starts without word timings. |
+| `INTEL_WORD_LEAD_SEC` | `0.17` | `INTEL-WHISPER` with `INTEL_WORD_TIMESTAMPS` only. Up to this many seconds added to every word time; a word near the end of its audio moves only as far as that end. OpenVINO's word timings (the openai-whisper DTW method) run early by a steady amount, about 0.17 s at the start and 0.19 s at the end against Parakeet on a full film, inside phrases as well as after pauses; adding 0.17 s roughly halved the mean start error (0.20 s to 0.12 s). `0` turns it off; values outside 0–0.5 fall back to 0.17. A JSON answer with words reports the value applied as `word_lead_corrected_sec`. |
+| `INTEL_SEGMENT_TIMING` | `true` | `INTEL-WHISPER` only. Corrects segment times after decoding. A segment start that falls where VAD heard no speech (the audio the engine silenced before decoding) moves to the detector's speech start less 300 ms. Segments the decoder placed on a whole-second grid (a whole number of seconds long (at least 1 s, within 5 ms)) take their edges from their words, when they carry word timings. The audio the model hears is unchanged, so transcripts are identical either way; set `false` for the decoder's raw times. See [docs/TUNING.md](docs/TUNING.md#intel-segment-timing). |
 | `AGGRESSIVE_OFFLOAD` | `false` | Immediately unload models when idle (overridden by `MODEL_IDLE_TIMEOUT`). |
 | **Subtitle Promo** | | |
 | `SUBTITLE_PROMO_ENABLED` | `true` | Prepend a promo card "Made with Whisper Pro ASR" to SRT/VTT. |
@@ -539,7 +545,7 @@ The service supports multiple ASR backend engines to run inference. You can conf
     `ASR_DEVICE=CPU` always resolves `AUTO` to `FASTER-WHISPER`, even when
     Intel hardware is visible to the container.
 - **`FASTER-WHISPER`**: Uses the CTranslate2 engine, and is what `AUTO` resolves to everywhere. Extremely fast with a low memory footprint on NVIDIA CUDA and CPU. CTranslate2 has no ROCm or OpenVINO backend, so on AMD or Intel hosts it decodes on the CPU -- the startup banner says so rather than naming a device it cannot address.
-- **`INTEL-WHISPER`**: Uses the OpenVINO-based Intel Whisper engine (`IntelWhisperEngine`) on Intel Integrated/Arc GPUs, and is **the only engine that accelerates ASR on Intel** -- set `ASR_ENGINE=INTEL-WHISPER` to use it, as `AUTO` will not select it for you. Intel NPU is a vocal-isolation target, not an ASR target; without an Intel GPU, ASR falls back to CPU.
+- **`INTEL-WHISPER`**: Uses the OpenVINO-based Intel Whisper engine (`IntelWhisperEngine`) on Intel Integrated/Arc GPUs, and is **the only engine that accelerates ASR on Intel** -- set `ASR_ENGINE=INTEL-WHISPER` to use it, as `AUTO` will not select it for you. Intel NPU is a vocal-isolation target, not an ASR target; without an Intel GPU, ASR falls back to CPU. Word-level timestamps are opt-in on this engine (`INTEL_WORD_TIMESTAMPS=true`); without it, `word_timestamps=true` returns segment timings only and logs a warning once.
 - **`OPENAI-WHISPER`**: Uses the reference OpenAI Whisper Python backend.
 - **`WHISPERX`**: Uses the WhisperX backend, supporting batch inference.
 - **`PARAKEET`** / **`CANARY`** (opt-in): NVIDIA NeMo models -- Parakeet-TDT-0.6B-v3 and Canary-1B-v2 -- run through [onnx-asr](https://github.com/istupakov/onnx-asr) on the ONNX Runtime build every image already ships. Both cover **25 European languages** (bg, cs, da, de, el, en, es, et, fi, fr, hr, hu, it, lt, lv, mt, nl, pl, pt, ro, ru, sk, sl, sv, uk); the optional `NEMO_MODEL=nemo-parakeet-tdt-0.6b-v2` covers English only, and routing follows the selected model's set. Neither has a language-identification head, so each engine carries a **Whisper companion** (`ASR_MODEL`, on Faster-Whisper) that:
@@ -564,7 +570,7 @@ services:
     container_name: whisper-pro-asr
     restart: unless-stopped
     ports:
-      - "9000:9000"
+      - "9000:9000" # set API_KEY and ADMIN_API_KEY when reachable from other machines
  
     # --- [HARDWARE ACCELERATION] ---
     # The application performs automated detection of both Intel and NVIDIA hardware.
@@ -615,6 +621,9 @@ services:
       - NEMO_COMPANION_DEVICE=AUTO
       - NEMO_GPU_MEM_LIMIT_MB=0
       - INTEL_ASR_CHUNK_DURATION=300
+      - INTEL_WORD_TIMESTAMPS=false
+      - INTEL_WORD_LEAD_SEC=0.17
+      - INTEL_SEGMENT_TIMING=true
       # --- [INFERENCE PARAMETERS] ---
       # Generation Search Breadth (Higher = more accurate, lower = faster)
       - ASR_BEAM_SIZE=5

@@ -1,9 +1,4 @@
-"""
-Intel Whisper Engine using OpenVINO GenAI
-
-This module provides a Whisper engine implementation optimized for Intel hardware
-(NPU/GPU/CPU) using the OpenVINO GenAI pipeline.
-"""
+"""Intel Whisper Engine: Whisper on Intel hardware (NPU/GPU/CPU) via the OpenVINO GenAI pipeline."""
 
 import gc
 import importlib
@@ -15,6 +10,7 @@ from typing import Any, List, Optional, Tuple
 import numpy as np
 
 from modules.core import config, model_integrity, model_provisioning, utils
+from modules.inference.engines import intel_timing, intel_window_pad, intel_words
 from modules.inference.pipeline import vad
 
 logger = logging.getLogger(__name__)
@@ -24,12 +20,13 @@ _ANY_EXCEPTION: tuple[type[Exception], ...] = (Exception,)
 
 _VAD_FAILURE_SENTINEL = object()
 
+# One Whisper encoder window. Language ID reads the language token from a single window,
+# which is also what the faster-whisper and openai-whisper engines see.
+_LANGUAGE_ID_WINDOW_SAMPLES = 30 * 16000
+
 
 def find_split_points(audio_len_sec: float, speech_ts: List[dict], target_chunk_len: float = 300.0) -> List[float]:
-    """
-    Find optimal split points at silent intervals (gaps between speech segments)
-    closest to target_chunk_len to avoid splitting words.
-    """
+    """Find split points at silent gaps closest to target_chunk_len, so words are never split."""
     split_points = [0.0]
     gaps = _build_speech_gaps(audio_len_sec, speech_ts)
 
@@ -106,7 +103,7 @@ def _closest_midpoint(candidates: List[float], target_end: float) -> float:
 
 def _init_intel_pipeline(model_path: str, device: str):
     ov_genai = importlib.import_module("openvino_genai")
-    return ov_genai.WhisperPipeline(model_path, device)
+    return intel_words.build_pipeline(ov_genai, model_path, device)
 
 
 def _vad_tuning(kwargs: dict) -> tuple[float, int, int]:
@@ -128,9 +125,12 @@ def _vad_tuning(kwargs: dict) -> tuple[float, int, int]:
 
 
 class IntelWhisperEngine:
-    """
-    ASR Engine using OpenVINO GenAI for Intel hardware acceleration.
-    """
+    """ASR Engine using OpenVINO GenAI for Intel hardware acceleration."""
+
+    engine_type = "INTEL-WHISPER"
+
+    #: engine_registry.ENGINE_INTEL_WHISPER (pinned by a test), for callers holding only the model.
+    engine_type = "INTEL-WHISPER"
 
     def __init__(self, model_path: str, device: str = "NPU"):
         self.device = device
@@ -257,9 +257,9 @@ class IntelWhisperEngine:
 
         audio_data = self._prepare_transcription_audio(audio_data)
         total_duration = len(audio_data) / 16000.0
-        speech_ts = self._get_speech_ts_safe(audio_data, **kwargs)
+        unpadded, speech_ts = self._get_speech_ts_safe(audio_data, **kwargs)
         speech_ts_for_split = [] if speech_ts is _VAD_FAILURE_SENTINEL else speech_ts
-        audio_data = self._apply_vad_filter_if_requested(audio_data, speech_ts, **kwargs)
+        audio_data = self._apply_vad_filter_if_requested(audio_data, speech_ts_for_split, **kwargs)
         empty_result = self._empty_result_if_no_vad_speech(kwargs, speech_ts, language)
         if empty_result is not None:
             return empty_result
@@ -277,7 +277,7 @@ class IntelWhisperEngine:
             language=language,
             **kwargs,
         )
-        return generator, info
+        return intel_timing.corrected(generator, unpadded, vad_filter=kwargs.get("vad_filter", False), padded=speech_ts_for_split), info
 
     def _empty_result_if_no_vad_speech(self, kwargs, speech_ts, language):
         if not _should_return_empty_vad_result(kwargs, speech_ts):
@@ -290,18 +290,15 @@ class IntelWhisperEngine:
             audio_data = vad.decode_audio(audio_data)
         return IntelWhisperEngine.sanitize_audio(self, audio_data)
 
-    def _get_speech_ts_safe(self, audio_data, **kwargs) -> list:
+    def _get_speech_ts_safe(self, audio_data, **kwargs) -> tuple:
+        """``(unpadded, padded)`` speech regions (see intel_timing), or ``(None, sentinel)`` on failure."""
         try:
             threshold, min_silence, pad = _vad_tuning(kwargs)
-            return vad.get_speech_timestamps(
-                audio_data,
-                threshold=threshold,
-                min_silence_duration_ms=min_silence,
-                speech_pad_ms=pad,
-            )
+            detect = vad.get_speech_timestamps
+            return intel_timing.speech_regions(detect, audio_data, threshold=threshold, min_silence_ms=min_silence, pad_ms=pad)
         except (RuntimeError, ValueError) as e:
             logger.warning("[Intel] VAD detection failed: %s", e)
-            return _VAD_FAILURE_SENTINEL
+            return None, _VAD_FAILURE_SENTINEL
 
     def _apply_vad_filter_if_requested(self, audio_data, speech_ts, **kwargs):
         if kwargs.get("vad_filter", False) and speech_ts:
@@ -350,14 +347,14 @@ class IntelWhisperEngine:
 
         try:
             logger.info("[Intel] Detecting: Beam: %d, Timestamps: True", gen_config.num_beams)
-            result = self.pipeline.generate(chunk_audio, gen_config)
+            result = intel_window_pad.generate(self.pipeline, chunk_audio, gen_config)
             res_segments, res_info = self._parse_response(result, info.language)
 
             if lock_language:
                 self._lock_first_chunk_language(res_info.language, gen_config, info)
 
-            for seg in res_segments:
-                yield Namespace(text=seg.text, start=seg.start + chunk_start, end=seg.end + chunk_start)
+            words = intel_words.words_from_result(result, ends=(len(chunk_audio) / 16000.0,))
+            yield from intel_words.on_timeline(res_segments, words, chunk_start)
         except (RuntimeError, ValueError) as e:
             logger.exception("[Intel] Chunk transcription failed: %s", e)
             raise
@@ -367,15 +364,7 @@ class IntelWhisperEngine:
 
         Returns a new masked audio array, leaving the original audio_data unchanged.
         """
-        # Work on a copy to avoid mutating the caller's buffer
-        masked_audio = np.copy(audio_data)
-        mask = np.zeros_like(audio_data, dtype=bool)
-        for ts in speech_ts:
-            start_idx = int(ts["start"] * 16000)
-            end_idx = int(ts["end"] * 16000)
-            mask[start_idx:end_idx] = True
-        masked_audio[~mask] = 0.0
-        return masked_audio
+        return intel_timing.mask_audio(audio_data, speech_ts)
 
     def apply_vad(self, audio_data: np.ndarray, **kwargs: Any) -> np.ndarray:
         """Apply Voice Activity Detection to suppress silence."""
@@ -403,6 +392,7 @@ class IntelWhisperEngine:
         self._resolve_generation_task(gen_config, task)
         self._resolve_generation_language(gen_config, language)
         self._apply_generation_quality_params(gen_config, **kwargs)
+        intel_words.apply_word_timestamps(gen_config, kwargs.get("word_timestamps", False))
         self._apply_initial_prompt(gen_config, kwargs.get("initial_prompt", config.INITIAL_PROMPT))
         return gen_config
 
@@ -541,12 +531,20 @@ class IntelWhisperEngine:
         # Ensure sanitized numpy array
         audio_data = self.sanitize_audio(audio_data)
 
+        # Only the first 30s window. With max_new_tokens=1, WhisperPipeline.generate() on
+        # anything longer never returns (reproduced on CPU and an Arc A310 GPU with
+        # openvino-genai 2026.3.1: 30.0s answers in seconds, 31s spins indefinitely). Every
+        # full-file detection fallback therefore hung the unit and starved the queue behind it.
+        # The first window is what faster-whisper and openai-whisper (pad_or_trim) detect on.
+        audio_data = audio_data[:_LANGUAGE_ID_WINDOW_SAMPLES]
+
         # Detect language using the pipeline
         # OpenVINO GenAI WhisperPipeline.generate with a specific config can be used
         # to just get the language token.
         gen_config = self.pipeline.get_generation_config()
         gen_config.max_new_tokens = 1  # Only get the language token
         gen_config.return_timestamps = False
+        intel_words.apply_word_timestamps(gen_config, False)
 
         try:
             result = self.pipeline.generate(audio_data, gen_config)

@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from modules.core import config, model_integrity
+from modules.core import config, engine_registry, model_integrity
 from modules.inference.engines.base import BaseASREngine
 
 logger = logging.getLogger(__name__)
@@ -45,6 +45,9 @@ def _init_whisper_model(model_id: str, options: LoadOptions):
 
 class FasterWhisperEngine(BaseASREngine):
     """CTranslate2 faster-whisper engine."""
+
+    #: Which engine this is, for a caller holding only the model (resume_tail).
+    engine_type = engine_registry.ENGINE_FASTER_WHISPER
 
     def __init__(
         self,

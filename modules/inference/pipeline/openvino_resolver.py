@@ -8,6 +8,7 @@ import sys
 import threading
 
 from modules.core import utils
+from modules.monitoring import error_reporting
 
 logger = logging.getLogger(__name__)
 
@@ -320,6 +321,7 @@ def mark_openvino_family_unavailable(device_type: str) -> None:
         return
     with _OPENVINO_DISABLED_LOCK:
         _OPENVINO_DISABLED_FAMILIES.add(family)
+    error_reporting.capture_event("engine.device_unavailable", level="warning", family=family)
 
 
 def is_openvino_family_disabled(device_type: str) -> bool:

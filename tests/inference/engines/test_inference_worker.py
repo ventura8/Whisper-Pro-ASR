@@ -223,6 +223,25 @@ class TestTranscribeStream:
         assert events[0]["info"]["language"] == "en"
         assert [e["segment"]["text"] for e in events[1:]] == ["one", "two"]
 
+    def test_a_language_settled_while_decoding_is_forwarded_once(self):
+        """INTEL-WHISPER reports "en" up front and settles "fr" on its first chunk: forward it."""
+        info = SimpleNamespace(language="en", language_probability=0.0, duration=8.0)
+
+        def settling():
+            info.language, info.language_probability = "fr", 0.9
+            yield SimpleNamespace(start=0.0, end=1.0, text="un", words=None)
+            yield SimpleNamespace(start=1.0, end=2.0, text="deux", words=None)
+
+        engine = FakeEngine(info=info)
+        engine.transcribe = lambda audio_path, **kw: (settling(), info)
+        inference_worker._ENGINES["u"] = engine
+
+        events = list(inference_worker._transcribe("u", "/clip.wav"))
+
+        assert [e["event"] for e in events] == ["info", "info", "segment", "segment"]
+        assert events[0]["info"]["language"] == "en"
+        assert events[1]["info"]["language"] == "fr", "the update precedes the first segment"
+
     def test_decode_params_are_forwarded_to_the_engine_untouched(self):
         """Decode params are forwarded to the engine untouched."""
         engine = FakeEngine()

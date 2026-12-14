@@ -165,6 +165,23 @@ Whisper Pro implements a **Zero-Wait Detection** system that allows high-priorit
 >   waits in the ordinary flow, and then issues a new call for what is left -- the clips
 >   past the last consumed segment, or the VAD's speech after that point for a whole-file
 >   call. Gap-fill slices are consumed whole; their check runs between gaps.
+> - Clips are handed only to engines that decode them (`engine_registry.CLIP_TIMESTAMP_ENGINES`:
+>   FASTER-WHISPER, PARAKEET, CANARY). A whole-file decode -- a call that started without
+>   clips -- on any other engine resumes on a slice of the file instead (`resume_tail`); a
+>   call that started with clips keeps the clip resume. Only clip engines should get such a
+>   call, but the check that decides it (`speech_clips._clipping_applies`) still reads
+>   `ASR_ENGINE`, so on a `HYBRID_ENGINES` host the Intel units can be handed clips there; that
+>   gap is outside the resume and not closed by it. The engine is the one serving the unit, read
+>   from the model's `engine_type`, not `ASR_ENGINE`: with `HYBRID_ENGINES` an Intel unit runs
+>   INTEL-WHISPER whatever `ASR_ENGINE` says. The slice is the audio from the end of the last kept segment
+>   to the end of the file, decoded with the original call -- the request's own `vad_filter`,
+>   and the language the first call already settled on -- with every segment and word time
+>   moved back onto the file's timeline before it is consumed. The slice is removed once its
+>   stream is consumed or abandoned, before any wait. Before this, the resume sent those
+>   engines clips with `vad_filter=False`: INTEL-WHISPER and OPENAI-WHISPER ignored the clips
+>   and decoded the whole file again from 0 s without VAD (on an Arc A380, 2026-12-03, a pause
+>   at 604.5 s of a 37-minute episode returned 571 segments for 438, the first ten minutes
+>   twice), and WHISPERX, which refuses clips, failed the request.
 > - The isolated *preprocessing* worker has the same shape and got the same treatment: a
 >   pause requested during a UVR pass (the transcription's own language-detection montage,
 >   or a full-file isolation) used to block inside the separation stream with the
@@ -174,7 +191,8 @@ Whisper Pro implements a **Zero-Wait Detection** system that allows high-priorit
 >   channel, the ordinary wait runs, and the separation is started again
 >   (`resumable_decode.separate`). An in-process manager keeps its blocking yield.
 > - Nothing already consumed is decoded twice, and the priority task's own detection runs
->   on a free channel. `tests/inference/runtime/test_resumable_decode.py` pins the invariant.
+>   on a free channel. `tests/inference/runtime/test_resumable_decode.py` pins the invariant;
+>   `test_resumable_decode_tail.py` and `test_resume_tail.py` pin the slice resume.
 
 ---
 

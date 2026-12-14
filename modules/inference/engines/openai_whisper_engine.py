@@ -4,6 +4,7 @@ import importlib
 import logging
 from typing import Any, Optional
 
+from modules.core import engine_registry
 from modules.inference.engines.base import BaseASREngine, build_inference_info, iter_segment_wrappers
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,9 @@ def _is_multi_candidate(beam_size: Any, best_of: Any) -> bool:
 
 class OpenaiWhisperEngine(BaseASREngine):
     """Standard PyTorch openai-whisper engine."""
+
+    #: Which engine this is, for a caller holding only the model (resume_tail).
+    engine_type = engine_registry.ENGINE_OPENAI_WHISPER
 
     def __init__(self, model_id: str, device: str):
         self.whisper = importlib.import_module("whisper")

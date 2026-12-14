@@ -128,7 +128,9 @@ def handle_upload(audio_file):
         return None, None, None
 
     original_filename = getattr(audio_file, "filename", "uploaded_file") or "uploaded_file"
-    logger.info("[System] Ingesting remote data: %s", original_filename)
+    # The caller's file name stays at DEBUG: INFO+ lines become Sentry breadcrumbs when SENTRY_DSN is set.
+    logger.info("[System] Ingesting remote data")
+    logger.debug("[System] Uploaded file name: %s", original_filename)
     tmp_path = None
     try:
         tmp_path = _build_upload_tmp_path(original_filename)
@@ -184,7 +186,8 @@ def _finish_pre_materialized_upload(
     resolved_p: str, display_name: Optional[str], original_filename: Optional[str], video_file: Optional[str]
 ) -> tuple:
     resolved_name = _resolve_upload_display_name(display_name, original_filename, video_file, os.path.basename(resolved_p))
-    logger.info("[System] Using pre-materialized upload: %s", os.path.basename(resolved_p))
+    logger.info("[System] Using pre-materialized upload")
+    logger.debug("[System] Pre-materialized upload path: %s", resolved_p)
     return resolved_p, resolved_p, resolved_name
 
 

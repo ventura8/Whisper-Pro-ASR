@@ -29,7 +29,7 @@ All core runtime modules are consolidated under `modules/core/` for improved org
 
 | Component | Responsibility |
 | :--- | :--- |
-| `modules/inference/` | Inference stack grouped by concern: `runtime/` (`model_manager`, `concurrency`, segment consumption), `scheduler/` (nesting-safe locking via non-locking "_direct" sub-stage entry points, state/order/task helpers), `pipeline/` (`preprocessing/` package with orchestrator in `__init__.py` plus `helpers.py`, `provider.py`, `execution.py`, alongside `vad`, `language_detection`, `diarization`, `post_processing`), and `engines/` (`base`, `engine_factory`, `faster_whisper_engine`, `openai_whisper_engine`, `whisperx_engine`, `intel_engine`, and the `nemo_*` modules behind `PARAKEET`/`CANARY`). |
+| `modules/inference/` | Inference stack grouped by concern: `runtime/` (`model_manager`, `concurrency`, segment consumption), `scheduler/` (nesting-safe locking via non-locking "_direct" sub-stage entry points, state/order/task helpers), `pipeline/` (`preprocessing/` package with orchestrator in `__init__.py` plus `helpers.py`, `provider.py`, `execution.py`, alongside `vad`, `language_detection`, `diarization`, `post_processing`), and `engines/` (`base`, `engine_factory`, `faster_whisper_engine`, `openai_whisper_engine`, `whisperx_engine`, `intel_engine` with `intel_words`, and the `nemo_*` modules behind `PARAKEET`/`CANARY`). |
 | `modules/api/` | FastAPI application layer grouped by concern: `routes/` (`asr`, `detect`, `system`) and `support/` (`request_utils`, `upload_extraction`, `local_path`, `security`) for shared request/materialization/path-approval/security logic. |
 | `modules/monitoring/` | `dashboard` & `dashboard_ui` (Material Design UI renderer loading manifest-ordered modules from `templates/dashboard_js_files.txt`), `analytics_ui` (analytics dashboard loaded from `templates/analytics_js_files.txt`), `telemetry` & `telemetry_manager` (persistent telemetry history), `history_manager` (task history with dual-tier storage), and `metrics_discovery` (hardware metrics). |
 
@@ -166,6 +166,8 @@ This prevents deadlocks where a task might release a unit between stages and be 
 
 The system utilizes a **Cooperative Yielding** pattern combined with an automated `release_priority` cleanup. High-priority tasks (like `/detect-language`) can signal active transcriptions to pause. Priority tasks are not globally serialized and may run in parallel across multiple available/borrowed units, while same-priority FIFO ordering is preserved at acquisition boundaries. Once a priority task completes, the context manager automatically triggers unit-scoped resumption signaling, ensuring paused tasks continue exactly where they left off.
 
+A paused decode resumes from the end of its last kept segment (`resumable_decode`). A call that already carries clips keeps resuming on clips. A whole-file call resumes on clips on engines that decode `clip_timestamps` (FASTER-WHISPER, PARAKEET, CANARY); on INTEL-WHISPER, OPENAI-WHISPER and WHISPERX (judged by the engine serving the unit, so `HYBRID_ENGINES` is respected) it resumes on a slice of the file from that point, decoded with the original call and language and shifted back onto the file's timeline (`resume_tail`). Whether a call carries clips in the first place is decided by `speech_clips._clipping_applies`, which still reads `ASR_ENGINE` (a known gap under `HYBRID_ENGINES`). See docs/CONCURRENCY.md.
+
 - **Standard Task Yielding**: Standard tasks yield resource acquisition and loop-sleep instead of blocking on the model lock semaphore whenever priority tasks are present in the registry, preventing priority starvation.
 - **Priority Preemption Bypass**: Running priority tasks ignore preemption requests, preventing them from pausing themselves if multiple priority tasks are queued.
 - **Preemption Visibility**: Preempted tasks temporarily transition to `"queued"` status with a `"Paused for Priority Task"` stage, ensuring they display in the dashboard queue.
@@ -219,7 +221,7 @@ The system features a thread-aware logging and telemetry engine designed for ind
 
 ### 5. Long-Movie Processing & Audio Chunking
 
-- **Intel ASR Chunking & Streaming**: Refactored OpenVINO engine transcription (`IntelWhisperEngine`) to split long media files dynamically into structured chunks (configured via `INTEL_ASR_CHUNK_DURATION`, default 300 seconds), guided by speech VAD timestamps (`find_split_points()`), and auto-detecting/locking the language on the first chunk to ensure stability on very long movies.
+- **Intel ASR Chunking & Streaming**: Refactored OpenVINO engine transcription (`IntelWhisperEngine`) to split long media files dynamically into structured chunks (configured via `INTEL_ASR_CHUNK_DURATION`, default 300 seconds), guided by speech VAD timestamps (`find_split_points()`), and auto-detecting/locking the language on the first chunk to ensure stability on very long movies. Standalone language detection on the Intel engine reads only the first 30-second window: OpenVINO GenAI's `generate()` with `max_new_tokens=1` never returns on longer audio, so the engine cuts its input to one encoder window, matching the faster-whisper and openai-whisper engines.
 - **UVR Chunk Progress Tracking**: Patches the UVR vocal separation process dynamically on the scheduler to compute and emit real-time chunk progress status according to `UVR_CHUNK_DURATION` (default 600 seconds) to prevent visual hangs. Duration probing utilizes native container probe precedence in `modules.core.pcm_helpers` so video containers (`.mkv`, `.mp4`) and high-sample-rate stereo WAV files are accurately measured without inflation from raw-PCM input flags.
 - **Graceful Temp-Storage Fallback**: Establishes a 2GB minimum free space threshold and 1.5x file-size headroom multiplier to fallback gracefully to persistent storage (`PERSISTENT_TEMP_DIR`) when tmpfs runs low on space.
 
@@ -302,6 +304,8 @@ graph TD
 │   │   ├── engine_registry.py # AUTO default engine + device ordering, NeMo engine tables
 │   │   ├── nemo_catalog.py  # Pinned NeMo ONNX models (Parakeet/Canary) and their files
 │   │   ├── config_nemo.py   # NEMO_* settings
+│   │   ├── config_intel.py  # INTEL_WORD_TIMESTAMPS, INTEL_WORD_LEAD_SEC
+│   │   ├── config_intel_timing.py # INTEL_SEGMENT_TIMING
 │   │   ├── logging_setup.py # Task-specific logging
 │   │   ├── process_exec.py  # Subprocess execution helpers
 │   │   ├── subtitles.py     # Subtitle formatting (SRT/VTT wrapping, promo card)
@@ -345,6 +349,8 @@ graph TD
 │   │       ├── faster_whisper_engine.py
 │   │       ├── openai_whisper_engine.py
 │   │       ├── intel_engine.py
+│   │       ├── intel_words.py       # OpenVINO word timings -> words per segment (INTEL_WORD_TIMESTAMPS)
+│   │       ├── intel_timing.py      # INTEL speech mask + segment times corrected after decoding
 │   │       ├── whisperx_engine.py
 │   │       ├── whisperx_worker.py         # Isolated child-process entrypoint (spawn)
 │   │       ├── whisperx_worker_client.py  # Parent-side client that owns the worker
@@ -355,11 +361,14 @@ graph TD
 │   │       └── nemo_runtime.py      # ONNX Runtime provider choice, warm-up, CPU fallback
 │   └── monitoring/          # Dashboard, Telemetry & Metrics
 │       ├── dashboard.py     # Dashboard entry point
+│       ├── error_reporting.py # Opt-in Sentry crashes + analytics event catalog (SENTRY_DSN)
 │       ├── dashboard_ui.py  # Material Design dashboard renderer (loads from templates)
 │       ├── analytics_ui.py  # Dynamic loader for analytics UI (loads from templates)
 │       ├── templates/       # HTML, CSS, and JS dashboard/analytics templates
 │       │   ├── dashboard.html
 │       │   ├── dashboard.css
+│       │   ├── responsive_shared.css   # breakpoints, loaded first
+│       │   ├── m3_expressive.css       # Material 3 Expressive tokens + components, loaded last
 │       │   ├── dashboard_js_files.txt
 │       │   ├── dashboard/
 │       │   │   ├── core/

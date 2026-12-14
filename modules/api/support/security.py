@@ -200,6 +200,25 @@ def verify_api_request(request: Request) -> Optional[tuple[str, int]]:
     return None
 
 
+MISSING_API_KEY_WARNING = (
+    "[Security] API_KEY is not set: /status, /history and the transcription routes are "
+    "reachable without authentication. Set API_KEY before publishing the service beyond localhost."
+)
+MISSING_ADMIN_KEY_WARNING = (
+    "[Security] ADMIN_API_KEY is not set: settings, purge and log-download routes are guarded "
+    "only by an Origin/Referer check, which is not authentication. Set ADMIN_API_KEY before "
+    "publishing the service beyond localhost."
+)
+
+
+def log_unauthenticated_exposure_warning() -> None:
+    """Warn at startup for each optional key that is unset, naming the routes it leaves open."""
+    if not get_api_key():
+        logger.warning(MISSING_API_KEY_WARNING)
+    if not get_admin_api_key():
+        logger.warning(MISSING_ADMIN_KEY_WARNING)
+
+
 API_KEY_PROTECTED_PATHS = frozenset(
     {
         "/status",

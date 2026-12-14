@@ -149,3 +149,8 @@ docker run --rm whisper-pro-asr-test
 - Containerized test image passes.
 - No device-mapping or cache-path regressions.
 - Startup logs reflect expected hardware selection.
+
+
+## Unauthenticated Exposure Warning (v1.6.0)
+
+- `docker-compose.yml` keeps publishing `"9000:9000"` (the localhost-only default proposed in PR #25 was deliberately not adopted: it would break Bazarr on another host). Startup logs `security.MISSING_API_KEY_WARNING` and/or `security.MISSING_ADMIN_KEY_WARNING` for each unset key. Docs tell LAN deployments to set both `API_KEY` and `ADMIN_API_KEY`: `API_KEY` alone leaves the admin routes on the Origin/Referer check.

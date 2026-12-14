@@ -662,6 +662,11 @@ jobs:
 
   publish-images:
     name: Push ${{ matrix.target }} Image
+    # Docker Hub credentials live in the `release` environment, which only main,
+    # release/* and v* tags can deploy to (tag/branch creation for those refs is
+    # admin-only via repository rulesets). A collaborator's feature branch therefore
+    # never sees DOCKERHUB_TOKEN, even with an edited workflow.
+    environment: release
     needs:
       - build-image
       - build-targets
@@ -797,6 +802,11 @@ jobs:
 
   publish:
     name: Publish & Release
+    # Docker Hub credentials live in the `release` environment, which only main,
+    # release/* and v* tags can deploy to (tag/branch creation for those refs is
+    # admin-only via repository rulesets). A collaborator's feature branch therefore
+    # never sees DOCKERHUB_TOKEN, even with an edited workflow.
+    environment: release
     needs:
       - build-image
       - lint-and-security

@@ -436,7 +436,8 @@ def _detect_lang_if_needed(lang: Optional[str], path: str) -> Optional[str]:
     if not lang:
         _check_preemption()
         model_manager.update_task_progress(0, "Language Detection")
-        logger.info("[LD] Running language detection on post-FFmpeg audio: %s", os.path.basename(path))
+        logger.info("[LD] Running language detection on post-FFmpeg audio")
+        logger.debug("[LD] Post-FFmpeg audio: %s", path)
         res = language_detection.run_voting_detection(path, model_manager)
         loggable = {k: v for k, v in res.items() if k != "logs"}
         logger.info("LD Response JSON: %s", json.dumps(loggable, ensure_ascii=False, indent=None))

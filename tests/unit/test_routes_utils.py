@@ -10,6 +10,7 @@ from fastapi import UploadFile
 
 from modules.api.routes.asr import _apply_prompt_and_format_flags
 from modules.api.support import request_utils as routes_utils
+from modules.api.support import source_resolution
 from modules.core import config
 
 
@@ -423,3 +424,21 @@ def test_extract_ext_input_flags_and_candidates():
     # Overlength candidate extension (> 6 chars) rejected and falls back
     assert extract_ext("file.toolongextension", None) == ".tmp"
     assert extract_ext("file.toolongextension", "file.wav") == ".wav"
+
+
+def test_handle_upload_keeps_the_file_name_out_of_info_logs(caplog: pytest.LogCaptureFixture) -> None:
+    """INFO+ lines become Sentry breadcrumbs: a name with spaces must appear at DEBUG only."""
+    upload = mock.MagicMock()
+    upload.filename = "private interview.wav"
+    upload.file.read.side_effect = [b"a" * 2048, b""]
+    with (
+        mock.patch("modules.api.support.source_resolution.config") as cfg,
+        mock.patch("os.path.getsize", return_value=2048),
+        mock.patch("builtins.open", mock.mock_open()),
+        mock.patch("os.path.exists", return_value=True),
+        caplog.at_level("DEBUG", logger="modules.api.support.source_resolution"),
+    ):
+        cfg.get_temp_dir.return_value = "/tmp/whisper"
+        source_resolution.handle_upload(upload)
+    named = [record for record in caplog.records if "interview" in record.getMessage()]
+    assert named and all(record.levelname == "DEBUG" for record in named)
