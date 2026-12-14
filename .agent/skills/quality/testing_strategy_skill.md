@@ -24,6 +24,7 @@ e.g. `tests/js/*.test.js`), unless marked Python-only below:
 
 - **Global state cleanup**: Any test that mutates global state (e.g. `scheduler.STATE.task_registry`) MUST restore it in a `try/finally` block so a mid-test assertion failure does not leak dirty state into subsequent tests.
 - **Bounded thread joins**: Prefer the shared helpers in `tests/thread_join_helpers.py` (`join_scenario_threads`, `join_if_started`, …) for preemption scenarios that start worker threads, so unstarted/straggler joins stay consistent across priority-stage and e2e preemption modules.
+- **Heartbeat and progress streams**: Assert that the result arrives, last, with only heartbeat or progress events before it, not an exact count of ticks. With a 1 ms heartbeat a loaded runner can emit another tick between release and result.
 - **Workload-relative timing thresholds**: Use `baseline_duration * N + fixed_overhead` bounds instead of fixed absolute second values for elapsed-time assertions. Fixed bounds are fragile on slow CI runners; relative bounds absorb runner variance while still catching real regressions.
 
 The following patterns are Python-only (they rely on Python-specific language semantics with
