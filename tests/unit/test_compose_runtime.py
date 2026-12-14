@@ -106,3 +106,16 @@ def test_the_cpu_target_honours_the_requested_engine():
     """docker-compose.cpu.yml hardcoded AUTO, so --engine PARAKEET never reached a CPU run."""
     override = yaml.safe_load((COMPOSE_PATH.parent / "docker-compose.cpu.yml").read_text(encoding="utf-8"))
     assert "ASR_ENGINE=${ASR_ENGINE:-AUTO}" in override["services"]["whisper-pro-asr"]["environment"]
+
+
+def test_documented_settings_are_forwarded_with_the_code_defaults():
+    """Settings the README documents reach the container; a value in .env alone never does."""
+    env = _env()
+    assert env["CORS_ORIGINS"] == "${CORS_ORIGINS:-}"
+    assert env["CORS_ALLOW_ALL"] == "${CORS_ALLOW_ALL:-false}"
+    assert env["ALLOWED_MODELS"] == "${ALLOWED_MODELS:-}"
+    assert env["VERIFY_RUNTIME"] == "${VERIFY_RUNTIME:-true}"
+    assert env["LD_VAD_THRESHOLD"] == "${LD_VAD_THRESHOLD:-0.3}"
+    assert env["UVR_CHUNK_DURATION"] == "${UVR_CHUNK_DURATION:-600}"
+    assert env["HALLUCINATION_REPETITION_THRESHOLD"] == "${HALLUCINATION_REPETITION_THRESHOLD:-15}"
+    assert "BUILD_TARGET" not in env, "the image's own edition fills the build_target tag (v1.6.2)"
