@@ -1,9 +1,12 @@
-"""Opt-in Sentry crash reporting and product analytics events.
+"""Sentry crash reporting and product analytics events, on by default with an opt-out.
 
-Disabled unless ``SENTRY_DSN`` is set. ``sentry-sdk`` is imported lazily, so the
-service runs unchanged when the package or the DSN is absent. No request bodies,
-audio, transcripts, file names, IPs or API keys are ever sent
-(``send_default_pii=False`` and a ``before_send`` scrubber).
+Events go to the project's own Sentry DSN (:data:`DEFAULT_DSN`) unless the operator
+opts out: ``SENTRY_ENABLED=false`` in the environment (which also locks the dashboard
+switch), or the dashboard Settings switch (persisted in ``STATE_DIR``). ``SENTRY_DSN``
+points reporting at a different Sentry project. ``sentry-sdk`` is imported lazily, so
+the service runs unchanged when the package is absent. No request bodies, audio,
+transcripts, file names, IPs or API keys are ever sent (``data_collection`` options
+and the ``before_send`` / ``before_breadcrumb`` scrubbers).
 
 Every analytics event the service can emit is declared in :data:`EVENTS`; the same
 list is documented in ``docs/OBSERVABILITY.md``. Emitting a name that is not in the
@@ -11,9 +14,12 @@ catalog is rejected so the catalog stays complete.
 """
 
 import importlib
+import json
 import logging
 import os
 import re
+import tempfile
+import threading
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
@@ -21,7 +27,8 @@ logger = logging.getLogger(__name__)
 #: Event name -> what it means. Keep docs/OBSERVABILITY.md in sync.
 EVENTS: dict[str, str] = {
     "app.started": "Service finished startup (version, engine, device).",
-    "task.completed": "An ASR or language-detection task finished successfully.",
+    "task.completed": "An ASR or language-detection task finished successfully (endpoint, hardware, timings, speed, language).",
+    "task.preempted": "A running task was paused so a priority language-detection task could use its unit.",
     "task.failed": "A task ended in the failed state (error class, status code, context).",
     "engine.init_failed": "An ASR engine failed to load on a hardware unit.",
     "engine.device_unavailable": "An OpenVINO device family was marked unavailable and work fell back.",
@@ -53,7 +60,21 @@ _IP_RE = re.compile(
 _SAFE_HEADERS = frozenset({"accept", "content-type", "content-length"})
 _SECRET_RE = re.compile(r"(?i)\b(api[_-]?key|admin[_-]?api[_-]?key|token|authorization|password|secret|dsn)\b\s*[=:]\s*\S+")
 
-_STATE: dict[str, Any] = {"sdk": None}
+#: The project's own Sentry DSN. A DSN is a public client key (it only allows sending
+#: events, never reading them), so it is safe to ship in the image.
+DEFAULT_DSN = "https://3791d0776b78a2fc1069682edaf5f291@o4506992967352320.ingest.us.sentry.io/4512600002854912"
+_PREFERENCE_FILE = "sentry_preference.json"
+_FALSE_VALUES = frozenset({"0", "false", "no", "off"})
+
+_STATE: dict[str, Any] = {"sdk": None, "version": "", "state_dir": "", "tags": {}}
+# Serialises the dashboard switch: saving the preference and starting/stopping the SDK
+# form one transaction, so concurrent settings calls cannot leave them out of sync.
+_SWITCH_LOCK = threading.Lock()
+
+
+class ReportingSwitchError(RuntimeError):
+    """The dashboard switch could not be applied; the settings route reports it as an error."""
+
 
 # Deliberately broad handlers catch through this name: pylint flags a bare `except Exception` and inline disables are banned.
 _ANY_EXCEPTION: tuple[type[Exception], ...] = (Exception,)
@@ -61,6 +82,11 @@ _ANY_EXCEPTION: tuple[type[Exception], ...] = (Exception,)
 
 def _env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
+
+
+def build_target() -> str:
+    """The image's build target: BUILD_TARGET if set, else the edition every published image bakes in."""
+    return _env("BUILD_TARGET") or _env("WHISPER_IMAGE_EDITION")
 
 
 def is_enabled() -> bool:
@@ -157,6 +183,10 @@ def _init_options(dsn: str, version: str, sentry_logging: Any) -> dict[str, Any]
     return {
         "dsn": dsn,
         "release": f"whisper-pro-asr@{version}",
+        # The host name can identify a person's machine (host networking exposes it); report the build target instead.
+        "server_name": build_target() or "whisper-pro-asr",
+        # Group and highlight frames from this service, not from libraries.
+        "in_app_include": ["modules", "whisper_pro_asr"],
         "environment": _env("SENTRY_ENVIRONMENT", "production"),
         # No user/IP info, request bodies or local variables in stack frames.
         "data_collection": {"user_info": False, "http_bodies": [], "stack_frame_variables": False},
@@ -173,19 +203,71 @@ def _init_options(dsn: str, version: str, sentry_logging: Any) -> dict[str, Any]
     }
 
 
-def init(version: str) -> bool:
-    """Configure Sentry when SENTRY_DSN is set. Returns True when reporting is active."""
-    dsn = _env("SENTRY_DSN")
-    if not dsn:
+def locked_off() -> bool:
+    """True when the environment opts out (SENTRY_ENABLED=false); the dashboard cannot override it."""
+    return _env("SENTRY_ENABLED").lower() in _FALSE_VALUES
+
+
+def _preference_path() -> str:
+    return os.path.join(_STATE["state_dir"], _PREFERENCE_FILE) if _STATE["state_dir"] else ""
+
+
+def _read_preference() -> bool:
+    """The dashboard switch; True (reporting on) when it was never saved or cannot be read."""
+    path = _preference_path()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle).get("enabled", True) is not False
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def _write_preference(enabled: bool) -> None:
+    """Save the switch atomically: a failed write leaves any earlier choice (e.g. an opt-out) intact.
+
+    Raises OSError when it cannot be saved, so the caller does not report success.
+    """
+    path = _preference_path()
+    if not path:
+        return
+    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=os.path.dirname(path), suffix=".tmp", delete=False)
+    try:
+        with handle:
+            json.dump({"enabled": enabled}, handle)
+        os.replace(handle.name, path)
+    finally:
+        if os.path.exists(handle.name):
+            os.remove(handle.name)
+
+
+def wanted() -> bool:
+    """Whether reporting should be on: not opted out by environment or by the dashboard."""
+    return not locked_off() and _read_preference()
+
+
+def settings() -> dict[str, bool]:
+    """Dashboard view of the switch."""
+    return {"enabled": is_enabled(), "locked": locked_off()}
+
+
+def init(version: str, state_dir: str = "") -> bool:
+    """Start Sentry unless opted out. Returns True when reporting is active."""
+    _STATE["version"], _STATE["state_dir"] = version, state_dir
+    if not wanted():
+        logger.info("[Sentry] Crash reporting is turned off (opted out)")
         return False
+    return _start(_env("SENTRY_DSN") or DEFAULT_DSN)
+
+
+def _start(dsn: str) -> bool:
     try:
         sdk = importlib.import_module("sentry_sdk")
     except ImportError:
-        logger.warning("[Sentry] SENTRY_DSN is set but sentry-sdk is not installed; crash reporting disabled")
+        logger.warning("[Sentry] sentry-sdk is not installed; crash reporting disabled")
         return False
     sentry_logging = importlib.import_module("sentry_sdk.integrations.logging")
     try:
-        sdk.init(**_init_options(dsn, version, sentry_logging))
+        sdk.init(**_init_options(dsn, _STATE["version"], sentry_logging))
     except _ANY_EXCEPTION as exc:  # a reporting misconfiguration must never stop the service
         logger.error("[Sentry] Initialisation failed; crash reporting disabled: %s", exc)
         return False
@@ -193,8 +275,47 @@ def init(version: str) -> bool:
     sentry_logging.ignore_logger("uvicorn.access")  # Sentry Logs channel
     sentry_logging.ignore_logger_for_events("uvicorn.access")  # breadcrumbs and events
     _STATE["sdk"] = sdk
-    logger.info("[Sentry] Crash reporting and analytics events enabled")
+    _apply_tags(sdk, _STATE["tags"])  # restore runtime tags after a dashboard re-enable
+    logger.info("[Sentry] Crash reporting and analytics events enabled (opt out with SENTRY_ENABLED=false or the dashboard)")
     return True
+
+
+def _stop() -> None:
+    sdk = _STATE["sdk"]
+    _STATE["sdk"] = None
+    try:
+        sdk.get_client().close(timeout=2)
+    except _ANY_EXCEPTION as exc:  # closing the client must never break the settings call
+        logger.debug("[Sentry] Client close failed: %s", exc)
+    logger.info("[Sentry] Crash reporting turned off from the dashboard")
+
+
+def set_enabled(enabled: bool) -> None:
+    """Dashboard switch: persist the choice and start or stop reporting now.
+
+    Raises ReportingSwitchError (environment lock, SDK start failure) or OSError (the choice
+    could not be saved). Turning reporting off always takes effect, even if saving fails.
+    """
+    with _SWITCH_LOCK:
+        if enabled and locked_off():
+            raise ReportingSwitchError("Crash reporting is turned off by SENTRY_ENABLED=false")
+        try:
+            _write_preference(enabled)
+        finally:
+            if not enabled:
+                _disable_now()
+        if enabled:
+            _enable_now()
+
+
+def _disable_now() -> None:
+    if is_enabled():
+        _stop()
+
+
+def _enable_now() -> None:
+    if not is_enabled() and not _start(_env("SENTRY_DSN") or DEFAULT_DSN):
+        raise ReportingSwitchError("Crash reporting could not be started; see the server log")
 
 
 def set_runtime_context(**tags: Any) -> None:
@@ -203,11 +324,18 @@ def set_runtime_context(**tags: Any) -> None:
     Hardware context is what turns a crash report into something reproducible:
     most failures in this service are accelerator-path specific.
     """
-    sdk = _STATE["sdk"]
-    if sdk is None:
-        return
+    cleaned = {key: redact(value)[:200] for key, value in tags.items()}
+    _STATE["tags"].update(cleaned)  # kept so a later dashboard re-enable restores them
+    if _STATE["sdk"] is not None:
+        _apply_tags(_STATE["sdk"], cleaned)
+
+
+def _apply_tags(sdk: Any, tags: dict[str, str]) -> None:
+    # Global scope: a dashboard re-enable runs inside a request, whose isolation scope is
+    # discarded when the request ends, so sdk.set_tag would drop the tags from later events.
+    scope = sdk.get_global_scope() if hasattr(sdk, "get_global_scope") else sdk
     for key, value in tags.items():
-        sdk.set_tag(key, redact(value)[:200])
+        scope.set_tag(key, value)
 
 
 def capture_event(name: str, level: str = "info", **properties: Any) -> None:

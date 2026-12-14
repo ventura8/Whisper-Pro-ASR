@@ -124,8 +124,12 @@ services:
       # Passed through from .env / the shell; empty means unset.
       - API_KEY=${API_KEY:-}
       - ADMIN_API_KEY=${ADMIN_API_KEY:-}
-      # Opt-in Sentry crash reporting + analytics events (docs/OBSERVABILITY.md).
+      # Sentry crash reporting + analytics events are ON by default (docs/OBSERVABILITY.md).
+      # Opt out with SENTRY_ENABLED=false (or the dashboard Settings switch).
+      - SENTRY_ENABLED=${SENTRY_ENABLED:-true}
+      # Optional: report to your own Sentry project instead of the project's.
       - SENTRY_DSN=${SENTRY_DSN:-}
+      - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
 
       # --- [ENGINE CONFIGURATION] ---
       # Hardware Target: AUTO (Resolves CUDA -> AMD -> Intel GPU -> Intel NPU -> CPU),

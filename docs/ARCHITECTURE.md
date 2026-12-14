@@ -408,7 +408,8 @@ graph TD
 │   │       └── nemo_runtime.py      # ONNX Runtime provider choice, warm-up, CPU fallback
 │   └── monitoring/          # Dashboard, Telemetry & Metrics
 │       ├── dashboard.py     # Dashboard entry point
-│       ├── error_reporting.py # Opt-in Sentry crashes + analytics event catalog (SENTRY_DSN)
+│       ├── error_reporting.py # Sentry crashes + analytics event catalog (on by default; opt out via SENTRY_ENABLED=false or dashboard)
+│       ├── task_analytics.py  # task.completed / task.preempted properties and startup hardware tags for Sentry
 │       ├── dashboard_ui.py  # Material Design dashboard renderer (loads from templates)
 │       ├── analytics_ui.py  # Dynamic loader for analytics UI (loads from templates)
 │       ├── templates/       # HTML, CSS, and JS dashboard/analytics templates

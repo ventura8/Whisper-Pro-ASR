@@ -280,13 +280,13 @@ The response contains structured cumulative and daily statistics. Each breakdown
 
 ### `POST /system/client-error`
 
-Used by the dashboard to report its own uncaught JS errors. The body is JSON `{"kind", "message", "page"}` and may be at most 4 KB. The endpoint always returns `204`. When `SENTRY_DSN` is set, it sends a `dashboard.js_error` event to Sentry; otherwise it does nothing. See [OBSERVABILITY.md](OBSERVABILITY.md).
+Used by the dashboard to report its own uncaught JS errors. The body is JSON `{"kind", "message", "page"}` and may be at most 4 KB. The endpoint always returns `204`. When crash reporting is on (the default), it sends a `dashboard.js_error` event to Sentry with only `kind` and `page`; when it is turned off, it does nothing. See [OBSERVABILITY.md](OBSERVABILITY.md).
 
 ### `GET/POST /system/settings`
 
 View or update service settings at runtime.
 
-**GET**: Returns current configuration values (`ASR_MODEL`, `ASR_DEVICE`, `ASR_ENGINE`, `TELEMETRY_RETENTION_HOURS`, `LOG_RETENTION_DAYS`).
+**GET**: Returns current configuration values (`ASR_MODEL`, `ASR_DEVICE`, `ASR_ENGINE`, `TELEMETRY_RETENTION_HOURS`, `LOG_RETENTION_DAYS`, and `CRASH_REPORTING` as `{"enabled": bool, "locked": bool}`; `locked` is true when `SENTRY_ENABLED=false` forces it off).
 
 **POST** (JSON body):
 
@@ -296,6 +296,7 @@ View or update service settings at runtime.
 | `ASR_DEVICE` | string | Update inference target |
 | `telemetry_retention_hours` | int | Telemetry history retention |
 | `log_retention_days` | int | Log file retention period |
+| `crash_reporting_enabled` | bool | Turn Sentry crash reporting on or off now; saved across restarts. `400` if not a boolean, `409` when enabling while `SENTRY_ENABLED=false`, `500` when the choice cannot be saved (turning it off still takes effect) or reporting cannot start |
 
 ```bash
 # View settings
