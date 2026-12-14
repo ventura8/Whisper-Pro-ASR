@@ -23,13 +23,19 @@ sudo chmod -R u+rwX data model_cache
 
 (`sudo` is required since your own user normally doesn't own files as UID 65534. The explicit `chmod` guarantees write access for that UID even if the directories pre-existed with restrictive permissions -- ownership alone doesn't grant write access if the owner-write bit was already cleared.)
 
-The commands below publish port 9000 on every interface, so they pass both keys from your shell. Set them first, for example `export API_KEY="$(openssl rand -hex 24)" ADMIN_API_KEY="$(openssl rand -hex 24)"`. To keep the service local instead, publish `127.0.0.1:9000:9000`.
+The commands below publish port 9000 on every interface, so they pass both keys from your shell, and refuse to start if either is unset. Set them first, for example:
+
+```bash
+API_KEY="$(openssl rand -hex 24)" && ADMIN_API_KEY="$(openssl rand -hex 24)" && export API_KEY ADMIN_API_KEY
+```
+
+If `openssl` fails, nothing is exported and the `docker run` below stops with "API_KEY: set it first" instead of starting without keys. To keep the service local instead, publish `127.0.0.1:9000:9000` and leave out the two `-e` options.
 
 CPU-only (works on any host; the service auto-detects hardware and falls back to CPU when no accelerator device is mapped):
 
 ```bash
 docker run -d --name whisper-pro-asr -p 9000:9000 \
-  -e API_KEY="$API_KEY" -e ADMIN_API_KEY="$ADMIN_API_KEY" \
+  -e API_KEY="${API_KEY:?set it first}" -e ADMIN_API_KEY="${ADMIN_API_KEY:?set it first}" \
   --tmpfs /tmp/whisper:size=2G --tmpfs /tmp/numba-cache:size=128M \
   -v "$(pwd)/data:/app/data" -v "$(pwd)/model_cache:/app/model_cache" \
   ventura8/whisper-pro-asr
@@ -41,7 +47,7 @@ Intel iGPU/Arc hosts (GPU-only, no NPU) — only if `/dev/dri` and at least one 
 
 ```bash
 docker run -d --name whisper-pro-asr -p 9000:9000 --device /dev/dri --user 65534:65534 \
-  -e API_KEY="$API_KEY" -e ADMIN_API_KEY="$ADMIN_API_KEY" \
+  -e API_KEY="${API_KEY:?set it first}" -e ADMIN_API_KEY="${ADMIN_API_KEY:?set it first}" \
   --group-add "$(stat -c '%g' /dev/dri/renderD* 2>/dev/null | head -n 1)" \
   --tmpfs /tmp/whisper:size=2G --tmpfs /tmp/numba-cache:size=128M \
   -v "$(pwd)/data:/app/data" -v "$(pwd)/model_cache:/app/model_cache" \
@@ -52,7 +58,7 @@ Intel NPU hosts — only if `/dev/dri`, `/dev/accel`, and at least one `/dev/dri
 
 ```bash
 docker run -d --name whisper-pro-asr -p 9000:9000 --device /dev/accel --device /dev/dri --user 65534:65534 \
-  -e API_KEY="$API_KEY" -e ADMIN_API_KEY="$ADMIN_API_KEY" \
+  -e API_KEY="${API_KEY:?set it first}" -e ADMIN_API_KEY="${ADMIN_API_KEY:?set it first}" \
   --group-add "$(stat -c '%g' /dev/dri/renderD* 2>/dev/null | head -n 1)" \
   --tmpfs /tmp/whisper:size=2G --tmpfs /tmp/numba-cache:size=128M \
   -v "$(pwd)/data:/app/data" -v "$(pwd)/model_cache:/app/model_cache" \

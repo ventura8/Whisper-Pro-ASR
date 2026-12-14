@@ -123,6 +123,8 @@ services:
       # Both required when publishing beyond localhost (LAN / Bazarr on another host).
       # Passed through from .env / the shell; empty means unset.
       - API_KEY=${API_KEY:-}
+      # Older name for API_KEY, used when API_KEY is empty (security.get_api_key).
+      - WHISPER_API_KEY=${WHISPER_API_KEY:-}
       - ADMIN_API_KEY=${ADMIN_API_KEY:-}
       # Opt-in Sentry crash reporting + analytics events (docs/OBSERVABILITY.md).
       - SENTRY_DSN=${SENTRY_DSN:-}

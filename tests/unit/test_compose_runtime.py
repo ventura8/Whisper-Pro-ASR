@@ -106,3 +106,11 @@ def test_the_cpu_target_honours_the_requested_engine():
     """docker-compose.cpu.yml hardcoded AUTO, so --engine PARAKEET never reached a CPU run."""
     override = yaml.safe_load((COMPOSE_PATH.parent / "docker-compose.cpu.yml").read_text(encoding="utf-8"))
     assert "ASR_ENGINE=${ASR_ENGINE:-AUTO}" in override["services"]["whisper-pro-asr"]["environment"]
+
+
+def test_both_api_key_names_reach_the_container():
+    """WHISPER_API_KEY is forwarded too, so the documented fallback works under compose."""
+    env = _env()
+    assert env["API_KEY"] == "${API_KEY:-}"
+    assert env["WHISPER_API_KEY"] == "${WHISPER_API_KEY:-}"
+    assert env["ADMIN_API_KEY"] == "${ADMIN_API_KEY:-}"

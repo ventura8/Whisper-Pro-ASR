@@ -79,6 +79,7 @@ services:
     environment:
       # --- [AUTHENTICATION] --- set both in .env when the port is reachable from other machines
       - API_KEY=${API_KEY:-}
+      - WHISPER_API_KEY=${WHISPER_API_KEY:-}  # older name for API_KEY, used when API_KEY is empty
       - ADMIN_API_KEY=${ADMIN_API_KEY:-}
       # --- [SSD WRITE PROTECTION] ---
       - WHISPER_TEMP_DIR=/tmp/whisper
