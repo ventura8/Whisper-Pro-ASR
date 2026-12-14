@@ -6,8 +6,8 @@ from unittest import mock
 import pytest
 
 from modules.core import engine_registry
-from modules.inference.engines import cloud_whisper_engine
-from modules.monitoring import telemetry
+from modules.inference.engines import cloud_provider_state, cloud_whisper_engine
+from modules.monitoring import cloud_telemetry, telemetry
 
 GPU_UNIT = {"id": "GPU", "type": "GPU", "name": "Intel Arc A310"}
 CPU_UNIT = {"id": "CPU", "type": "CPU", "name": "CPU"}
@@ -15,13 +15,15 @@ CPU_UNIT = {"id": "CPU", "type": "CPU", "name": "CPU"}
 
 @pytest.fixture(autouse=True)
 def _cloud_env(monkeypatch):
-    for key in telemetry._CLOUD_PROBE_ENV:
+    for key in cloud_telemetry.CLOUD_PROBE_ENV:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("GROQ_API_KEY", "g")
     monkeypatch.setenv("NVIDIA_API_KEY", "n")
-    telemetry._cached_cloud_probe.cache_clear()
+    cloud_telemetry.cached_cloud_probe.cache_clear()
+    cloud_provider_state.reset()
     yield
-    telemetry._cached_cloud_probe.cache_clear()
+    cloud_telemetry.cached_cloud_probe.cache_clear()
+    cloud_provider_state.reset()
 
 
 def _active_task(unit_id="GPU", stage="Transcribing"):
@@ -75,9 +77,9 @@ def test_single_provider_engine_shows_only_its_provider():
 
 def test_in_process_engine_reports_exact_provider_and_cooldown():
     engine = cloud_whisper_engine.CloudWhisperEngine("m", device="GPU")
-    engine._cooldowns["groq"] = 10**12  # benched
-    engine.active_provider = "nvidia-nim"
-    cards = _build(_active_task(), engine_type="CLOUD-WHISPER", pool={"GPU": engine})
+    cloud_provider_state.set_cooldown("groq", 10**6)  # benched
+    with cloud_provider_state.serving("GPU", "nvidia-nim"):
+        cards = _build(_active_task(), engine_type="CLOUD-WHISPER", pool={"GPU": engine})
     by_id = {c["id"]: c for c in cards}
     assert by_id["cloud:groq"]["whisper_status"] == "cooling down"
     assert by_id["cloud:nvidia-nim"]["whisper_status"] == "busy"
@@ -86,9 +88,9 @@ def test_in_process_engine_reports_exact_provider_and_cooldown():
 
 def test_gpu_busy_only_when_actually_fell_back():
     engine = cloud_whisper_engine.CloudWhisperEngine("m", device="GPU")
-    engine.local_fallback_active = True
     engine._fallback_engine = object()
-    cards = _build(_active_task(), engine_type="CLOUD-WHISPER", pool={"GPU": engine})
+    with cloud_provider_state.local_fallback("GPU"):
+        cards = _build(_active_task(), engine_type="CLOUD-WHISPER", pool={"GPU": engine})
     by_id = {c["id"]: c for c in cards}
     assert by_id["GPU"]["whisper_status"] == "busy"
     assert all(c["whisper_status"] != "busy" for c in cards if c.get("is_cloud"))
@@ -96,7 +98,8 @@ def test_gpu_busy_only_when_actually_fell_back():
 
 def test_all_providers_benched_attributes_to_local_gpu():
     engine = cloud_whisper_engine.CloudWhisperEngine("m", device="GPU")
-    engine._cooldowns.update({p: 10**12 for p in engine.order})
+    for provider in engine.order:
+        cloud_provider_state.set_cooldown(provider, 10**6)
     cards = _build(_active_task(), engine_type="CLOUD-WHISPER", pool={"GPU": engine})
     assert {c["id"]: c["whisper_status"] for c in cards}["GPU"] == "busy"
 
@@ -113,7 +116,7 @@ def test_uvr_stage_keeps_uvr_busy_and_cloud_idle():
 def test_no_configured_provider_means_no_cloud_cards(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY")
     monkeypatch.delenv("NVIDIA_API_KEY")
-    telemetry._cached_cloud_probe.cache_clear()
+    cloud_telemetry.cached_cloud_probe.cache_clear()
     cards = _build(_active_task(), engine_type="CLOUD-WHISPER")
     assert _ids(cards) == ["GPU"]
     assert cards[0]["whisper_status"] == "busy"  # ran on the local fallback

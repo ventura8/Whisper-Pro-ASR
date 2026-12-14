@@ -233,6 +233,7 @@ The service supports a configurable **Model Idle Timeout** as an alternative to 
 | Variable | Default | Behavior |
 | :--- | :--- | :--- |
 | `AGGRESSIVE_OFFLOAD` | `false` | Immediately unload all models when active sessions reach zero. |
+| `CLOUD_DETECT_MAX_CONCURRENCY` | `2` | Process-wide semaphore bounding concurrent cloud language-detection calls (one HTTP/gRPC call per holder, each with a finite timeout, so waiters always progress). Deferred cloud-first priority tokens are not counted in `priority_requests` until the task falls back to local hardware. |
 | `MODEL_IDLE_TIMEOUT` | `300` | A deferred `threading.Timer` is started after the last task completes. Models are only purged after the configured number of seconds with zero active sessions. New incoming tasks cancel and reschedule the timer. |
 
 When `MODEL_IDLE_TIMEOUT > 0` (or defaults to `300`), it takes precedence over `AGGRESSIVE_OFFLOAD`. This allows models to remain warm in memory for rapid response to subsequent requests within the timeout window. If a new task arrives while the cleanup routine is actively executing (not just waiting for the timer), the system allows the cleanup to complete and re-initializes models on demand for the new task.

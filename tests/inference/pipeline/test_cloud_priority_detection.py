@@ -14,6 +14,7 @@ import pytest
 from modules.api.routes import detect
 from modules.core import utils
 from modules.inference import scheduler
+from modules.inference.engines import cloud_provider_state
 from modules.inference.engines import cloud_whisper_engine as cwe
 from modules.inference.pipeline import cloud_detection, language_detection
 
@@ -23,11 +24,13 @@ SR = 16000
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     for key in ("CLOUD_WHISPER_ORDER", "GROQ_API_KEY", "NVIDIA_API_KEY", "CLOUDFLARE_API_KEY",
-                "CLOUDFLARE_ACCOUNT_ID", "HF_TOKEN"):
+                "CLOUDFLARE_ACCOUNT_ID", "HF_TOKEN", "PRIVACY_MODE"):
         monkeypatch.delenv(key, raising=False)
     cloud_detection.reset_engines()
+    cloud_provider_state.reset()
     yield
     cloud_detection.reset_engines()
+    cloud_provider_state.reset()
 
 
 @pytest.fixture

@@ -4,11 +4,15 @@ Providers are tried in ``CLOUD_WHISPER_ORDER`` (default: Groq whisper-large-v3, 
 NIM whisper-large-v3, then Groq turbo, Cloudflare and HF Inference). A provider that is not
 configured is skipped; one that fails is put on cooldown and the next one is tried. When
 every cloud provider is exhausted the request runs locally -- IntelWhisperEngine on an Intel
-GPU/NPU unit, Faster-Whisper on the CPU otherwise.
+GPU/NPU unit, the unit's GPU engine on CUDA/AMD, Faster-Whisper on the CPU otherwise (routing
+in ``cloud_local_fallback``).
 
-The engine records what it is doing right now (``active_provider`` / ``local_fallback_active``)
-so the dashboard can attribute a running task to the cloud provider rather than to the local
-card whose scheduler slot the task occupies.
+Cooldowns and live activity (``active_provider`` / ``local_fallback_active``) live in the
+process-wide ``cloud_provider_state`` registry, shared by every engine instance -- pooled
+per-unit engines, the cloud-only priority detector and the dashboard probes -- and, with
+``ASR_ISOLATE_ENGINES``, published across worker processes. One instance is safe to use from
+several threads at once: registry updates are locked and refcounted, each thread gets its own
+HTTP session, and lazily-built shared resources are created under the engine lock.
 """
 
 import base64
@@ -23,8 +27,24 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import numpy as np
 import requests
 
-from modules.inference.engines import nemo_chunking
+from modules.inference.engines import cloud_local_fallback, cloud_request_policy, nemo_chunking
+from modules.inference.engines import cloud_provider_state as shared_state
 from modules.inference.engines.base import BaseASREngine, InferenceInfo, SegmentWrapper
+from modules.inference.engines.cloud_language import normalize_language
+from modules.inference.engines.nim_client import DEFAULT_NIM_FUNCTION_ID, DEFAULT_NIM_URI, NIM_MODEL_NAME, NimClient
+
+#: Re-exported: callers and tests import these from this module.
+__all__ = [
+    "CloudProvidersUnavailable",
+    "CloudWhisperEngine",
+    "DEFAULT_NIM_FUNCTION_ID",
+    "DEFAULT_NIM_URI",
+    "NIM_MODEL_NAME",
+    "NimClient",
+    "build_local_fallback",
+    "normalize_language",
+    "parse_order",
+]
 
 log = logging.getLogger(__name__)
 
@@ -45,10 +65,9 @@ GROQ_MAX_CHUNK_SEC = 600.0
 #: Whisper's native window, the safe bound for every other provider.
 DEFAULT_MAX_CHUNK_SEC = 28.0
 HTTP_TIMEOUT_SEC = 120
-
-DEFAULT_NIM_URI = "grpc.nvcf.nvidia.com:443"
-DEFAULT_NIM_FUNCTION_ID = "b702f636-f60c-4a3d-a6f4-f3568c13bd7d"
-NIM_MODEL_NAME = "whisper-large-v3"
+#: A loaded local fallback engine is released after this long unused once the cloud serves
+#: again, so a short provider outage does not pin a GPU model until the global idle purge.
+DEFAULT_FALLBACK_IDLE_SEC = 300.0
 
 _GROQ_BASE_URL = "https://api.groq.com/openai/v1/audio"
 
@@ -64,6 +83,9 @@ class CloudProvidersUnavailable(Exception):
     signal must instead escape to the caller so it can schedule the local fallback on a
     properly acquired hardware unit.
     """
+
+    #: Recognised by language_detection_core without an import (that would close a cycle).
+    IS_CLOUD_UNAVAILABLE = True
 
 
 def _env_float(name: str, default: float, minimum: float = 0.0) -> float:
@@ -91,37 +113,6 @@ def _encode_wav_bytes(samples: np.ndarray, sample_rate: int = nemo_chunking.SAMP
     return buf.getvalue()
 
 
-#: OpenAI-compatible verbose_json (Groq) reports the language by name ("english"); the
-#: pipeline expects ISO codes. Covers the common set; openai-whisper's table is used if present.
-_LANGUAGE_NAME_TO_CODE = {
-    "english": "en", "chinese": "zh", "german": "de", "spanish": "es", "russian": "ru", "korean": "ko",
-    "french": "fr", "japanese": "ja", "portuguese": "pt", "turkish": "tr", "polish": "pl", "catalan": "ca",
-    "dutch": "nl", "arabic": "ar", "swedish": "sv", "italian": "it", "indonesian": "id", "hindi": "hi",
-    "finnish": "fi", "vietnamese": "vi", "hebrew": "he", "ukrainian": "uk", "greek": "el", "malay": "ms",
-    "czech": "cs", "romanian": "ro", "danish": "da", "hungarian": "hu", "tamil": "ta", "norwegian": "no",
-    "thai": "th", "urdu": "ur", "croatian": "hr", "bulgarian": "bg", "lithuanian": "lt", "latin": "la",
-    "slovak": "sk", "persian": "fa", "latvian": "lv", "bengali": "bn", "serbian": "sr", "slovenian": "sl",
-    "estonian": "et", "tagalog": "tl", "filipino": "tl",
-}
-
-
-def normalize_language(lang: Optional[str]) -> str:
-    """ISO-639-1 code for ``lang``, whether given as a code or a Whisper language name."""
-    value = str(lang or "").strip().lower().replace("_", "-")
-    if "-" in value and len(value.split("-", 1)[0]) in (2, 3):  # BCP-47 from NIM, e.g. "en-US"
-        value = value.split("-", 1)[0]
-    if len(value) <= 3:
-        return value
-    if value in _LANGUAGE_NAME_TO_CODE:
-        return _LANGUAGE_NAME_TO_CODE[value]
-    try:
-        from whisper.tokenizer import TO_LANGUAGE_CODE  # optional dependency
-
-        return TO_LANGUAGE_CODE.get(value, value)
-    except ImportError:
-        return value
-
-
 def parse_order(raw: Optional[str]) -> List[str]:
     """Normalise a comma-separated provider list: lower-cased, de-duplicated, unknowns dropped."""
     order: List[str] = []
@@ -137,71 +128,8 @@ def parse_order(raw: Optional[str]) -> List[str]:
 
 
 def build_local_fallback(model_id: str, device: Any) -> BaseASREngine:
-    """The local engine a cloud engine degrades to: Intel on GPU/NPU units, Faster-Whisper CPU otherwise."""
-    if str(device).upper().startswith(("GPU", "NPU")):
-        from modules.inference.engines.intel_engine import IntelWhisperEngine
-
-        log.info("[CloudWhisper] Cloud providers unavailable; loading IntelWhisperEngine on %s.", device)
-        return IntelWhisperEngine(model_id, device=device)
-    from modules.inference.engines.faster_whisper_engine import FasterWhisperEngine
-
-    log.info("[CloudWhisper] Cloud providers unavailable; loading FasterWhisperEngine on CPU.")
-    return FasterWhisperEngine(model_id, device="cpu", compute_type="int8")
-
-
-class NimClient:
-    """Lazily-connected NVIDIA NIM (Riva gRPC) Whisper client. One channel, reused; ``close`` frees it."""
-
-    def __init__(self, api_key: str, uri: str = DEFAULT_NIM_URI, function_id: str = DEFAULT_NIM_FUNCTION_ID) -> None:
-        self.api_key = api_key
-        self.uri = uri
-        self.function_id = function_id
-        self._auth: Any = None
-        self._service: Any = None
-        self._lock = threading.Lock()
-
-    def _connect(self) -> Any:
-        with self._lock:
-            if self._service is None:
-                try:
-                    import riva.client
-                except ImportError as exc:
-                    raise RuntimeError("riva.client (nvidia-riva-client) is required for NVIDIA NIM") from exc
-                self._auth = riva.client.Auth(
-                    uri=self.uri,
-                    use_ssl=True,
-                    metadata_args=[["function-id", self.function_id], ["authorization", f"Bearer {self.api_key}"]],
-                )
-                self._service = riva.client.ASRService(self._auth)
-            return self._service
-
-    def recognize(self, wav_bytes: bytes, *, language: Optional[str], task: str) -> Tuple[str, str]:
-        """(transcript, language_code) for one WAV chunk; empty strings when NIM returns nothing."""
-        service = self._connect()
-        import riva.client
-
-        config = riva.client.RecognitionConfig(
-            language_code=(language or "multi"),
-            max_alternatives=1,
-            enable_automatic_punctuation=True,
-            custom_configuration=("task:translate" if task == "translate" else ""),
-        )
-        resp = service.offline_recognize(wav_bytes, config)
-        if not resp or not resp.results or not resp.results[0].alternatives:
-            return "", ""
-        alt = resp.results[0].alternatives[0]
-        return (alt.transcript or "").strip(), str(getattr(alt, "language_code", "") or "")
-
-    def close(self) -> None:
-        with self._lock:
-            channel = getattr(self._auth, "channel", None)
-            self._service = None
-            self._auth = None
-        if channel is not None:
-            try:
-                channel.close()
-            except Exception as exc:  # noqa: BLE001 -- best-effort release
-                log.debug("NIM channel close failed: %s", exc)
+    """The local engine a cloud engine degrades to on the unit ``device`` (see cloud_local_fallback)."""
+    return cloud_local_fallback.build_local_fallback(model_id, device)
 
 
 class CloudWhisperEngine(BaseASREngine):
@@ -235,17 +163,43 @@ class CloudWhisperEngine(BaseASREngine):
         self.cooldown_sec = _env_float("CLOUD_WHISPER_COOLDOWN_SEC", DEFAULT_COOLDOWN_SEC)
         self.max_chunk_sec = _env_float("CLOUD_WHISPER_MAX_CHUNK_SEC", DEFAULT_MAX_CHUNK_SEC, minimum=1.0)
         self.groq_max_chunk_sec = _env_float("GROQ_MAX_CHUNK_SEC", GROQ_MAX_CHUNK_SEC, minimum=1.0)
-        # Monotonic deadline per provider; absent means ready (zero watermark).
-        self._cooldowns: Dict[str, float] = {}
+        self.fallback_idle_sec = _env_float("CLOUD_FALLBACK_IDLE_SEC", DEFAULT_FALLBACK_IDLE_SEC)
+        #: Key this engine's live activity is recorded under in the shared registry: the unit
+        #: id for pooled engines; cloud_detection overrides it so detection is not attributed
+        #: to a unit's transcription slot.
+        self.activity_key: str = str(device)
 
-        #: Provider currently serving a request, or None. Read by the dashboard.
-        self.active_provider: Optional[str] = None
-        #: True while a request is being served by the local fallback engine.
-        self.local_fallback_active = False
-
+        # Guards lazily-built resources (fallback engine, NIM client, session list) and the
+        # fallback bookkeeping; never held across a network call or a model decode.
+        self._lock = threading.Lock()
         self._fallback_engine: Optional[BaseASREngine] = None
+        self._fallback_inflight = 0
+        self._fallback_last_used = 0.0
         self._nim: Optional[NimClient] = None
-        self._session: Optional[requests.Session] = None
+        # requests.Session is not documented as thread-safe: one per calling thread.
+        self._thread_local = threading.local()
+        self._sessions: List[requests.Session] = []
+
+    # ------------------------------------------------------------------ live state
+    @property
+    def active_provider(self) -> Optional[str]:
+        """Provider serving a request on this engine's unit right now (busiest first), or None."""
+        providers = shared_state.active_providers(self.activity_key)
+        return providers[0] if providers else None
+
+    @property
+    def local_fallback_active(self) -> bool:
+        """True while any request on this engine's unit is served by the local fallback engine."""
+        return shared_state.fallback_active(self.activity_key)
+
+    def cloud_state(self) -> Dict[str, Any]:
+        """Live cloud state for telemetry: active providers, cooldowns, local fallback."""
+        return {
+            "active_providers": shared_state.active_providers(self.activity_key),
+            "cooldowns": {p: round(self.cooldown_remaining(p), 1) for p in self.order},
+            "local_fallback": self.local_fallback_active,
+            "fallback_loaded": self._fallback_engine is not None,
+        }
 
     # ------------------------------------------------------------------ readiness
     def _is_configured(self, provider: str) -> bool:
@@ -267,10 +221,11 @@ class CloudWhisperEngine(BaseASREngine):
     def _is_ready(self, provider: str) -> bool:
         if not self._is_configured(provider):
             return False
-        return time.monotonic() >= self._cooldowns.get(provider, 0.0)
+        return not shared_state.is_cooling(provider)
 
-    def cooldown_remaining(self, provider: str) -> float:
-        return max(0.0, self._cooldowns.get(provider, 0.0) - time.monotonic())
+    @staticmethod
+    def cooldown_remaining(provider: str) -> float:
+        return shared_state.cooldown_remaining(provider)
 
     def provider_model(self, provider: str) -> str:
         return {
@@ -291,28 +246,40 @@ class CloudWhisperEngine(BaseASREngine):
                 delay = max(delay, float(retry_after))
             except (TypeError, ValueError):
                 pass
-        self._cooldowns[provider] = time.monotonic() + delay
+        shared_state.set_cooldown(provider, delay)
         log.warning("Cloud provider %s failed during %s (%s); cooling down for %.1fs.", provider, what, exc, delay)
 
     def _ready_providers(self, task: str) -> List[str]:
+        # PRIVACY_MODE or a per-request local_only: no provider is "ready", so every path
+        # takes the local fallback and the audio never leaves the host.
+        if cloud_request_policy.is_local_only():
+            return []
         return [p for p in self.order if self._is_ready(p) and self._supports_task(p, task)]
 
     # ------------------------------------------------------------------ shared resources
     def _get_fallback(self) -> BaseASREngine:
-        if self._fallback_engine is None:
-            self._fallback_engine = build_local_fallback(self.model_id, self.device)
-        return self._fallback_engine
+        # Built under the lock so two threads falling back together load one model, not two.
+        with self._lock:
+            if self._fallback_engine is None:
+                self._fallback_engine = build_local_fallback(self.model_id, self.device)
+                shared_state.set_fallback_loaded(self.activity_key, True)
+            return self._fallback_engine
 
     def _http(self) -> requests.Session:
-        """One pooled HTTPS session per engine (keep-alive across chunks and requests)."""
-        if self._session is None:
-            self._session = requests.Session()
-        return self._session
+        """A pooled HTTPS session for the calling thread (keep-alive across its chunks)."""
+        session = getattr(self._thread_local, "session", None)
+        if session is None:
+            session = requests.Session()
+            self._thread_local.session = session
+            with self._lock:
+                self._sessions.append(session)
+        return session
 
     def _nim_client(self) -> NimClient:
-        if self._nim is None:
-            self._nim = NimClient(self.nvidia_api_key, self.nim_uri, self.nim_function_id)
-        return self._nim
+        with self._lock:
+            if self._nim is None:
+                self._nim = NimClient(self.nvidia_api_key, self.nim_uri, self.nim_function_id)
+            return self._nim
 
     # ------------------------------------------------------------------ providers
     @staticmethod
@@ -353,7 +320,8 @@ class CloudWhisperEngine(BaseASREngine):
         return self._transcribe_groq_model(self.groq_turbo_model, wav_bytes, language, task, offset, chunk_dur)
 
     def _transcribe_nvidia_nim(self, wav_bytes, *, language, task, offset, chunk_dur):
-        text, detected = self._nim_client().recognize(wav_bytes, language=language, task=task)
+        # NIM wants a BCP-47-ish code or "multi"; a malformed caller language must not reach it.
+        text, detected = self._nim_client().recognize(wav_bytes, language=normalize_language(language), task=task)
         segments = [SegmentWrapper(start=offset, end=offset + chunk_dur, text=text)] if text else []
         return segments, (language or detected or "")
 
@@ -436,11 +404,32 @@ class CloudWhisperEngine(BaseASREngine):
         return segments, detected
 
     def _run_local(self, method: str, *args, **kwargs):
-        self.local_fallback_active = True
+        with self._lock:
+            self._fallback_inflight += 1
         try:
-            return getattr(self._get_fallback(), method)(*args, **kwargs)
+            with shared_state.local_fallback(self.activity_key):
+                return getattr(self._get_fallback(), method)(*args, **kwargs)
         finally:
-            self.local_fallback_active = False
+            with self._lock:
+                self._fallback_inflight -= 1
+                self._fallback_last_used = time.monotonic()
+
+    def release_idle_fallback(self) -> bool:
+        """Unload the local fallback engine once it has sat unused for ``fallback_idle_sec``.
+
+        Called after the cloud serves a request again. Never while a fallback request is in
+        flight; the global MODEL_IDLE_TIMEOUT purge still unloads it via :meth:`unload`.
+        """
+        with self._lock:
+            fallback = self._fallback_engine
+            idle = time.monotonic() - self._fallback_last_used
+            if fallback is None or self._fallback_inflight or idle < self.fallback_idle_sec:
+                return False
+            self._fallback_engine = None
+        shared_state.set_fallback_loaded(self.activity_key, False)
+        log.info("[CloudWhisper] Releasing idle local fallback engine on %s (%.0fs unused).", self.device, idle)
+        fallback.unload()
+        return True
 
     def transcribe(
         self,
@@ -454,30 +443,9 @@ class CloudWhisperEngine(BaseASREngine):
         **kwargs,
     ) -> Tuple[Iterable[SegmentWrapper], InferenceInfo]:
         providers = self._ready_providers(task)
-        if providers:
-            audio = nemo_chunking.decode(audio_path)
-            duration = len(audio) / nemo_chunking.SAMPLE_RATE
-            for provider in providers:
-                self.active_provider = provider
-                try:
-                    segments, detected = self._transcribe_with(
-                        provider, audio, language=language, task=task, vad_filter=vad_filter, kwargs=kwargs
-                    )
-                except Exception as exc:  # noqa: BLE001 -- any provider failure moves the cascade on
-                    self._cool_down(provider, exc, "transcription")
-                    continue
-                finally:
-                    self.active_provider = None
-                final_lang = detected or language or ""
-                log.info("[CloudWhisper] Transcribed via %s (%d segments).", provider, len(segments))
-                info = InferenceInfo(
-                    language=final_lang,
-                    language_probability=1.0,
-                    duration=duration,
-                    all_language_probs=[(final_lang, 1.0)],
-                )
-                return iter(segments), info
-
+        result = self._transcribe_cloud(providers, audio_path, language, task, vad_filter, kwargs) if providers else None
+        if result is not None:
+            return result
         return self._run_local(
             "transcribe",
             audio_path,
@@ -489,37 +457,70 @@ class CloudWhisperEngine(BaseASREngine):
             **kwargs,
         )
 
+    def _transcribe_cloud(self, providers, audio_path, language, task, vad_filter, kwargs):
+        """Cascade over ``providers``; ``(segments, info)`` from the first that succeeds, else None."""
+        audio = nemo_chunking.decode(audio_path)
+        duration = len(audio) / nemo_chunking.SAMPLE_RATE
+        for provider in providers:
+            try:
+                with shared_state.serving(self.activity_key, provider):
+                    segments, detected = self._transcribe_with(
+                        provider, audio, language=language, task=task, vad_filter=vad_filter, kwargs=kwargs
+                    )
+            except _ANY_EXCEPTION as exc:  # any provider failure moves the cascade on
+                self._cool_down(provider, exc, "transcription")
+                continue
+            self.release_idle_fallback()
+            final_lang = detected or language or ""
+            log.info("[CloudWhisper] Transcribed via %s (%d segments).", provider, len(segments))
+            info = InferenceInfo(
+                language=final_lang,
+                language_probability=1.0,
+                duration=duration,
+                all_language_probs=[(final_lang, 1.0)],
+            )
+            return iter(segments), info
+        return None
+
     def has_ready_provider(self, task: str = "transcribe") -> bool:
         """Whether at least one configured, non-cooling provider can serve ``task`` right now."""
         return bool(self._ready_providers(task))
 
     def _detect_via_cloud(self, audio) -> Optional[Tuple[str, float, List[Tuple[str, float]]]]:
-        """Cascade detection over ready providers on the first <=28 s; None when none answered."""
+        """Cascade detection over ready providers on the first <=28 s.
+
+        Returns the detected language, ``("", 0.0, [])`` when a provider answered but found no
+        recognisable language (silence/music: an answer, not an outage), or None when no
+        provider could answer at all.
+        """
         providers = self._ready_providers("transcribe")
         if not providers:
             return None
         head = nemo_chunking.decode(audio)[: int(DEFAULT_MAX_CHUNK_SEC * nemo_chunking.SAMPLE_RATE)]
         if not head.size:
-            return None
-        wav_bytes = _encode_wav_bytes(head, nemo_chunking.SAMPLE_RATE)
-        chunk_dur = head.size / nemo_chunking.SAMPLE_RATE
+            return "", 0.0, []
+        return self._detect_cascade(providers, _encode_wav_bytes(head, nemo_chunking.SAMPLE_RATE), head.size / nemo_chunking.SAMPLE_RATE)
+
+    def _detect_cascade(self, providers, wav_bytes: bytes, chunk_dur: float):
+        answered = False
         for provider in providers:
             lang = self._detect_with(provider, wav_bytes, chunk_dur)
             if lang:
                 return lang, 1.0, [(lang, 1.0)]
-        return None
+            answered = answered or lang is not None
+        return ("", 0.0, []) if answered else None
 
-    def _detect_with(self, provider: str, wav_bytes: bytes, chunk_dur: float) -> str:
-        """One provider's language answer; "" (and a cooldown) when it fails."""
-        self.active_provider = provider
+    def _detect_with(self, provider: str, wav_bytes: bytes, chunk_dur: float) -> Optional[str]:
+        """One provider's language: a code, "" when it answered without one, None (+ cooldown) on failure."""
         try:
-            _, lang = self._call(provider, wav_bytes, language=None, task="transcribe", offset=0.0, chunk_dur=chunk_dur)
-            return lang
+            # Bounded concurrency: montage voting fires one call per segment, and several
+            # priority requests at once used to burst a provider into 429s.
+            with shared_state.detection_slot(), shared_state.serving(self.activity_key, provider):
+                _, lang = self._call(provider, wav_bytes, language=None, task="transcribe", offset=0.0, chunk_dur=chunk_dur)
+            return lang or ""
         except _ANY_EXCEPTION as exc:  # any provider failure moves the cascade on
             self._cool_down(provider, exc, "language detection")
-            return ""
-        finally:
-            self.active_provider = None
+            return None
 
     def detect_language(self, audio) -> Tuple[str, float, List[Tuple[str, float]]]:
         """Detect language on the first <=28 s via the first ready provider, else locally."""
@@ -540,12 +541,17 @@ class CloudWhisperEngine(BaseASREngine):
         return result
 
     def unload(self) -> None:
-        nim, self._nim = self._nim, None
-        session, self._session = self._session, None
-        fallback, self._fallback_engine = self._fallback_engine, None
+        with self._lock:
+            nim, self._nim = self._nim, None
+            sessions, self._sessions = self._sessions, []
+            fallback, self._fallback_engine = self._fallback_engine, None
+        # Threads' cached references are dropped by replacing the holder: a closed session
+        # must never be reused by a later request on the same thread.
+        self._thread_local = threading.local()
         if nim is not None:
             nim.close()
-        if session is not None:
+        for session in sessions:
             session.close()
         if fallback is not None:
+            shared_state.set_fallback_loaded(self.activity_key, False)
             fallback.unload()

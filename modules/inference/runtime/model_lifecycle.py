@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import gc
+import importlib
 import logging
 from typing import Any
 
@@ -64,7 +65,18 @@ def _clear_whisper_models(model_pool: dict[str, Any]) -> int:
                 logger.debug("[Engine] Error unloading model %s: %s", unit_id, exc)
             del model
         model_pool.clear()
+    _reset_cloud_detection_engines()
     return whisper_count
+
+
+def _reset_cloud_detection_engines() -> None:
+    """Unload the cloud-only detection engines too, so their sessions (and any local
+    fallback they hold) take part in the idle purge like the pooled engines do."""
+    try:
+        cloud_detection = importlib.import_module("modules.inference.pipeline.cloud_detection")
+        cloud_detection.reset_engines()
+    except _ANY_EXCEPTION as exc:
+        logger.debug("[Engine] Cloud detection engine reset failed: %s", exc)
 
 
 def _clear_uvr_models(preprocessor_pool: dict[str, Any]) -> int:

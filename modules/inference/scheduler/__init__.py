@@ -64,34 +64,37 @@ def _wait_for_pause_confirmation(target_unit_id, expected_generation):
 def wait_for_priority(preempt: bool = True):
     """Handles priority task synchronization (Request pause from others).
 
-    ``preempt=False`` registers the priority token -- so standard tasks still yield at
-    acquisition time -- without pausing any running task. Used when the priority work is
-    served off-host (a cloud ASR provider) and needs no local unit; the caller requests
-    preemption later through :func:`request_priority_preemption` only if it falls back to
-    local hardware.
+    ``preempt=False`` (off-host cloud work) neither counts the task in priority_requests nor
+    pauses anything: counting it made standard tasks yield at acquisition for a task that never
+    wanted a unit. :func:`request_priority_preemption` counts and preempts on local fallback.
     """
     utils.THREAD_CONTEXT.is_priority = True
-
-    with STATE.priority_lock:
-        STATE.priority_requests += 1
-
-    utils.THREAD_CONTEXT.priority_preemption_deferred = not preempt
+    # True only while a deferred token is uncounted; absent/False means counted (safe default).
+    utils.THREAD_CONTEXT.priority_preemption_deferred = utils.THREAD_CONTEXT.priority_request_uncounted = not preempt
     if preempt:
+        _count_priority_request()
         _preempt_for_priority()
 
 
-def request_priority_preemption():
-    """Run the preemption a ``wait_for_priority(preempt=False)`` call deferred.
+def _count_priority_request():
+    """Count this task in priority_requests; release_priority undoes it."""
+    with STATE.priority_lock:
+        STATE.priority_requests += 1
+    utils.THREAD_CONTEXT.priority_request_uncounted = False
 
-    One-shot: only a task that actually deferred preemption is affected, and the flag is
-    consumed, so the unit_priority_requests counter released by release_priority stays
-    balanced and tasks registered the normal way keep their original single evaluation.
+
+def request_priority_preemption():
+    """Count and run the preemption a ``wait_for_priority(preempt=False)`` call deferred.
+
+    One-shot: only a task that actually deferred is affected and the flag is consumed, so the
+    counters release_priority undoes stay balanced.
     """
-    if not getattr(utils.THREAD_CONTEXT, "is_priority", False):
-        return
-    if not getattr(utils.THREAD_CONTEXT, "priority_preemption_deferred", False):
+    ctx = utils.THREAD_CONTEXT
+    if not (getattr(ctx, "is_priority", False) and getattr(ctx, "priority_preemption_deferred", False)):
         return
     utils.THREAD_CONTEXT.priority_preemption_deferred = False
+    if getattr(ctx, "priority_request_uncounted", False):
+        _count_priority_request()
     _preempt_for_priority()
 
 
@@ -237,16 +240,18 @@ def release_priority():
     if not getattr(utils.THREAD_CONTEXT, "is_priority", False):
         return
 
-    # Reset thread-local priority flags to avoid double-release.
+    # Reset thread-local flags to avoid double-release; an uncounted deferred task must not decrement.
+    counted = not getattr(utils.THREAD_CONTEXT, "priority_request_uncounted", False)
     utils.THREAD_CONTEXT.is_priority = False
-    utils.THREAD_CONTEXT.priority_preemption_deferred = False
+    utils.THREAD_CONTEXT.priority_preemption_deferred = utils.THREAD_CONTEXT.priority_request_uncounted = False
 
     with STATE.priority_lock:
         queued_priority_count = scheduler_state_helpers.get_queued_priority_count(
             STATE,
             exclude_task_id=getattr(utils.THREAD_CONTEXT, "task_id", None),
         )
-        STATE.priority_requests = max(0, STATE.priority_requests - 1)
+        if counted:
+            STATE.priority_requests = max(0, STATE.priority_requests - 1)
         keep_pause_for_backlog = queued_priority_count >= STATE.accel_limit
 
         with STATE.cond:

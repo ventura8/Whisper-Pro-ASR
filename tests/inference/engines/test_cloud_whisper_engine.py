@@ -7,6 +7,7 @@ from unittest import mock
 import numpy as np
 import pytest
 
+from modules.inference.engines import cloud_provider_state
 from modules.inference.engines import cloud_whisper_engine as cwe
 from modules.inference.engines import engine_factory, nvidia_nim_engine
 from modules.inference.engines.base import InferenceInfo, SegmentWrapper
@@ -17,8 +18,12 @@ SR = 16000
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     for key in ("CLOUD_WHISPER_ORDER", "GROQ_API_KEY", "NVIDIA_API_KEY", "CLOUDFLARE_API_KEY",
-                "CLOUDFLARE_ACCOUNT_ID", "HF_TOKEN", "NVIDIA_NIM_COOLDOWN_SEC", "NVIDIA_NIM_MAX_CHUNK_SEC"):
+                "CLOUDFLARE_ACCOUNT_ID", "HF_TOKEN", "NVIDIA_NIM_COOLDOWN_SEC", "NVIDIA_NIM_MAX_CHUNK_SEC",
+                "PRIVACY_MODE", cloud_provider_state.STATE_DIR_ENV):
         monkeypatch.delenv(key, raising=False)
+    cloud_provider_state.reset()
+    yield
+    cloud_provider_state.reset()
 
 
 def _audio(seconds=2.0):
@@ -129,7 +134,7 @@ def test_cascade_reuses_one_http_session_and_cools_down(monkeypatch, chunking):
 def test_detect_language_falls_back_when_all_benched(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "g")
     eng = cwe.CloudWhisperEngine("m", device="CPU", provider="groq")
-    eng._cooldowns["groq"] = 10**12
+    cloud_provider_state.set_cooldown("groq", 10**6)
     fb = _FakeFallback()
     eng._fallback_engine = fb
     assert eng.detect_language("a.wav")[0] == "de"

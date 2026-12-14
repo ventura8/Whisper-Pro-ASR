@@ -105,12 +105,21 @@ def _sampling_density_buckets() -> list[tuple[int, int]]:
 # --- [VOTING CONCURRENCY] ---
 
 
-def run_voting_detection(audio_path, model_manager, start_time=None):
+#: Sentinel for "the caller did not decide the cloud engine": resolve it here.
+_RESOLVE_CLOUD_ENGINE = object()
+
+
+def run_voting_detection(audio_path, model_manager, start_time=None, cloud_engine=_RESOLVE_CLOUD_ENGINE):
     """
     High-level entry point for high-performance batch language voting.
 
     Uses a 'Montage' strategy: concatenates all sampling targets into one file,
     performs a single UVR pass, and then runs batch inference.
+
+    ``cloud_engine`` is the cloud detection engine the caller already resolved (None for
+    "local hardware"). The priority route checks cloud readiness once to decide whether to
+    defer preemption, and passes that answer here: re-checking could flip to "not ready"
+    in between and pause a running task although this one never needed its unit.
     """
     duration = utils.get_audio_duration(audio_path) or 300
     scans = _get_sampling_target(duration)
@@ -119,7 +128,7 @@ def run_voting_detection(audio_path, model_manager, start_time=None):
     logger.info("[LD] Duration: %s | Density: %d segments", utils.format_duration(duration), scans)
     offsets = _generate_sampling_tasks(audio_path, duration, scans)
 
-    cloud_res = _try_cloud_scan(audio_path, offsets, model_manager, scans, start_time)
+    cloud_res = _try_cloud_scan(audio_path, offsets, model_manager, scans, start_time, cloud_engine)
     if cloud_res is not None:
         return cloud_res
 
@@ -129,13 +138,14 @@ def run_voting_detection(audio_path, model_manager, start_time=None):
     return _execute_batch_scan(audio_path, offsets, model_manager, scans, start_time)
 
 
-def _try_cloud_scan(audio_path, offsets, model_manager, scans, start_time=None):
+def _try_cloud_scan(audio_path, offsets, model_manager, scans, start_time=None, engine=_RESOLVE_CLOUD_ENGINE):
     """Montage voting on the cloud cascade without a hardware unit, UVR or local fallback.
 
     Returns None when the engine is local or every cloud provider is unavailable; the
     caller then takes the unit-scoped path, where local hardware is the last resort.
     """
-    engine = cloud_detection.cloud_detection_engine()
+    if engine is _RESOLVE_CLOUD_ENGINE:
+        engine = cloud_detection.cloud_detection_engine()
     if engine is None:
         return None
     try:
@@ -144,10 +154,22 @@ def _try_cloud_scan(audio_path, offsets, model_manager, scans, start_time=None):
         logger.info("[LD] Cloud providers unavailable (%s); falling back to local hardware.", e)
     except (OSError, ValueError, RuntimeError, ImportError, TypeError) as e:
         logger.exception("[LD] Cloud-first detection failed: %s", e)
-    # Back to waiting: the unit-scoped path marks the task active again once it holds a unit.
+    _mark_waiting_for_local_slot()
+    return None
+
+
+def _mark_waiting_for_local_slot():
+    """Back to waiting after a failed cloud scan -- for a priority /detect-language task only.
+
+    A standard /asr auto-detection is not a priority task: labelling it "Waiting for Priority
+    Slot" misreported it on the dashboard. Its status is left alone; model_lock_ctx marks it
+    queued ("Waiting for Hardware") only if it actually has to wait for a unit.
+    """
+    if not getattr(utils.THREAD_CONTEXT, "is_priority", False):
+        return
+    # The unit-scoped path marks the task active again once it holds a unit.
     scheduler.update_task_metadata(status="queued")
     scheduler.update_task_progress(None, "Waiting for Priority Slot")
-    return None
 
 
 def _run_cloud_scan(engine, audio_path, offsets, model_manager, scans, start_time):

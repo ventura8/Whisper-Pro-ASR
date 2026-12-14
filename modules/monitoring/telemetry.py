@@ -2,10 +2,8 @@
 Telemetry and Statistics Collection for Whisper Pro ASR
 """
 
-import functools
 import logging
 import math
-import os
 import threading
 import time
 from collections import deque
@@ -14,7 +12,7 @@ from typing import Any
 from modules.core import config, logging_setup, model_provisioning, utils
 from modules.inference import scheduler
 from modules.inference.runtime import model_manager, preprocessor_pool
-from modules.monitoring import execution_status, history_manager, metrics_discovery
+from modules.monitoring import cloud_telemetry, execution_status, history_manager, metrics_discovery
 
 logger = logging.getLogger(__name__)
 SERVICE_START_TIME: float = time.time()
@@ -451,183 +449,12 @@ def _build_hardware_unit_statuses(tasks: list[dict[str, Any]]) -> list[dict[str,
         unit_copy["uvr_execution"] = execution_status.uvr_execution(
             unit, preprocessor_pool.observed_preprocessor_for_unit(model_manager.PREPROCESSOR_POOL, unit_id)
         )
-        slot = _cloud_slot_for_unit(tasks, unit)
+        slot = cloud_telemetry.cloud_slot_for_unit(unit, _is_whisper_unit_active(tasks, unit_id))
         if slot is not None:
             cloud_slots.append(slot)
-            _apply_cloud_offload_status(unit_copy, slot)
+            cloud_telemetry.apply_cloud_offload_status(unit_copy, slot)
         units.append(unit_copy)
-
-    if not cloud_slots:
-        return units
-    # Cloud providers are display-only cards; config.HARDWARE_UNITS (and so scheduling) is
-    # untouched. They go first because they are tried first; local hardware is the fallback.
-    ordered = _build_cloud_provider_statuses(cloud_slots) + units
-    for rank, card in enumerate(ordered, start=1):
-        card["cascade_rank"] = rank
-    return ordered
-
-
-#: Human labels for CloudWhisperEngine provider ids.
-_CLOUD_PROVIDER_LABELS = {
-    "groq": "Groq",
-    "nvidia-nim": "NVIDIA NIM",
-    "groq-turbo": "Groq Turbo",
-    "cloudflare": "Cloudflare Workers AI",
-    "hf-inference": "HF Inference",
-}
-
-#: Environment that shapes a CloudWhisperEngine's provider list/models; the probe cache key.
-_CLOUD_PROBE_ENV = (
-    "CLOUD_WHISPER_ORDER",
-    "GROQ_API_KEY",
-    "GROQ_WHISPER_MODEL",
-    "GROQ_TURBO_WHISPER_MODEL",
-    "NVIDIA_API_KEY",
-    "CLOUDFLARE_API_KEY",
-    "CLOUDFLARE_ACCOUNT_ID",
-    "CLOUDFLARE_WHISPER_MODEL",
-    "HF_TOKEN",
-    "HF_WHISPER_MODEL",
-)
-
-
-def _unit_engine_type(unit: dict[str, Any], engine: Any) -> str:
-    """The ASR engine serving ``unit``: the loaded one (IsolatedEngine carries its type), else config."""
-    loaded = getattr(engine, "engine_type", None)
-    if loaded:
-        return str(loaded).upper()
-    try:
-        return str(config.engine_for_unit(unit) or "").upper()
-    except (AttributeError, KeyError, TypeError):
-        return str(getattr(config, "ASR_ENGINE", "") or "").upper()
-
-
-def _is_in_process_cloud_engine(engine: Any) -> bool:
-    """Duck-typed CloudWhisperEngine check; an IsolatedEngine proxy keeps its state in a worker."""
-    return isinstance(getattr(engine, "order", None), list) and isinstance(getattr(engine, "_cooldowns", None), dict)
-
-
-@functools.lru_cache(maxsize=16)
-def _cached_cloud_probe(engine_type: str, _env_key: tuple) -> Any:
-    try:
-        from modules.inference.engines import engine_factory
-
-        # Construction only reads environment variables: no network, no model load.
-        return engine_factory._create_cloud_engine(engine_type, "", {"id": "CPU", "name": "probe"})
-    except Exception as exc:  # optional deps missing, etc. -- never break the dashboard
-        logger.debug("Cloud provider probe unavailable for %s: %s", engine_type, exc)
-        return None
-
-
-def _cloud_probe_engine(engine_type: str) -> Any:
-    """An env-derived CloudWhisperEngine for ``engine_type``, used when none is loaded in-process."""
-    return _cached_cloud_probe(engine_type, tuple(os.environ.get(k, "") for k in _CLOUD_PROBE_ENV))
-
-
-def _cloud_slot_for_unit(tasks: list[dict[str, Any]], unit: dict[str, Any]) -> dict[str, Any] | None:
-    """Cloud dispatch state for ``unit`` or None when it runs a local engine."""
-    from modules.core import engine_registry
-
-    engine = model_manager.MODEL_POOL.get(unit["id"])
-    engine_type = _unit_engine_type(unit, engine)
-    if not engine_registry.is_cloud_engine(engine_type):
-        return None
-    live = engine if _is_in_process_cloud_engine(engine) else None
-    view = live or _cloud_probe_engine(engine_type)
-    if view is None:
-        return None
-    configured = [p for p in view.order if _safe_call(view._is_configured, p)]
-    busy_provider, fell_back = None, False
-    if _is_whisper_unit_active(tasks, unit["id"]):
-        busy_provider, fell_back = _attribute_cloud_task(live, view, configured)
-    return {
-        "unit_id": unit["id"],
-        "engine_type": engine_type,
-        "live": live,
-        "view": view,
-        "configured": configured,
-        "busy_provider": busy_provider,
-        "local_fallback": fell_back,
-        "fallback_loaded": getattr(live, "_fallback_engine", None) is not None,
-    }
-
-
-def _safe_call(func: Any, *args: Any) -> bool:
-    try:
-        return bool(func(*args))
-    except Exception:
-        return False
-
-
-def _attribute_cloud_task(live: Any, view: Any, configured: list[str]) -> tuple[str | None, bool]:
-    """(provider serving the active ASR task, whether it fell back to local hardware).
-
-    An in-process engine reports exactly; otherwise (isolated worker, or between chunks) the
-    first ready provider in its cascade -- the one it would try first -- is taken.
-    """
-    if live is not None:
-        if getattr(live, "local_fallback_active", False):
-            return None, True
-        if getattr(live, "active_provider", None):
-            return live.active_provider, False
-    for provider in configured:
-        if _safe_call(view._is_ready, provider):
-            return provider, False
-    return None, True
-
-
-def _apply_cloud_offload_status(unit_copy: dict[str, Any], slot: dict[str, Any]) -> None:
-    """The local card of a cloud unit is the fallback: busy only when ASR actually ran on it."""
-    unit_copy["cloud_offloaded"] = True
-    unit_copy["asr_engine"] = slot["engine_type"]
-    if slot["local_fallback"]:
-        unit_copy["whisper_status"] = "busy"
-        return
-    if unit_copy.get("whisper_status") in ("busy", "loaded"):
-        unit_copy["whisper_status"] = "loaded" if slot["fallback_loaded"] else "ready"
-
-
-def _build_cloud_provider_statuses(slots: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Resource cards for configured cloud ASR providers (API key present), in cascade order."""
-    order: list[str] = []
-    for slot in slots:
-        order.extend(p for p in slot["configured"] if p not in order)
-
-    now = time.monotonic()
-    busy = {slot["busy_provider"] for slot in slots if slot["busy_provider"]}
-    measured = any(slot["live"] is not None for slot in slots)
-    view = slots[0]["view"]
-    cards = []
-    for provider in order:
-        deadline = max((float(s["live"]._cooldowns.get(provider, 0.0)) for s in slots if s["live"] is not None), default=0.0)
-        remaining = max(0.0, deadline - now)
-        if provider in busy:
-            status = "busy"
-        elif remaining > 0:
-            status = "cooling down"
-        else:
-            status = "ready"
-        label = _CLOUD_PROVIDER_LABELS.get(provider, provider)
-        model = str(view.provider_model(provider) or "") if hasattr(view, "provider_model") else ""
-        cards.append(
-            {
-                "id": f"cloud:{provider}",
-                "type": "CLOUD",
-                "name": f"{label} · {model}" if model else label,
-                "is_cloud": True,
-                "provider": provider,
-                "provider_label": label,
-                "model": model,
-                "cloud_status": status,
-                "cooldown_remaining_sec": round(remaining, 1),
-                "whisper_status": status,
-                "uvr_status": "n/a",
-                # Shape matches execution_status so the existing chip renders it.
-                "asr_execution": {"device": label, "measured": measured, "fallback": False},
-                "uvr_execution": None,
-            }
-        )
-    return cards
+    return cloud_telemetry.order_with_cloud_cards(units, cloud_slots)
 
 
 def _resolve_whisper_unit_status(tasks: list[dict[str, Any]], unit_id: Any) -> str:

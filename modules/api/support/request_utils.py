@@ -344,6 +344,22 @@ def apply_worker_context_from_dict(worker_context: dict) -> None:
     utils.THREAD_CONTEXT.caller_info = worker_context["caller_info"]
     utils.THREAD_CONTEXT.input_flags = worker_context.get("input_flags")
     utils.THREAD_CONTEXT.audio_source_mode = worker_context.get("audio_source_mode")
+    utils.THREAD_CONTEXT.local_only = bool(worker_context.get("local_only"))
+
+
+_TRUTHY = ("true", "1", "yes", "on")
+
+
+def parse_local_only(query_params, form_data) -> bool:
+    """The per-request ``local_only`` opt-out of cloud ASR providers (query or form field).
+
+    True forces the whole request -- detection and transcription -- onto local hardware even
+    when a cloud engine is configured; PRIVACY_MODE forces the same deployment-wide.
+    """
+    value = query_params.get("local_only")
+    if value in (None, ""):
+        value = form_data.get("local_only")
+    return str(value or "").strip().lower() in _TRUTHY
 
 
 def log_audio_source_mode(worker_context: dict) -> None:

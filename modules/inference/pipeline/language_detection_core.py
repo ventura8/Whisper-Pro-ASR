@@ -96,7 +96,12 @@ def _detect_segments(model, model_manager, full_audio, segment_count) -> list:
             break
         end = min(start + segment_len, len(full_audio))
         chunk = full_audio[start:end].copy()
-        results.append(model_manager.run_language_detection_core(model, chunk, skip_vad=False))
+        try:
+            results.append(model_manager.run_language_detection_core(model, chunk, skip_vad=False))
+        except _ANY_EXCEPTION as exc:
+            if not _keep_partial_votes(exc, results, i):
+                raise
+            break
 
         # Granular progress for voting (Maps 60% -> 95%)
         progress = 60 + int(((i + 1) / segment_count) * 35)
@@ -104,6 +109,21 @@ def _detect_segments(model, model_manager, full_audio, segment_count) -> list:
         logger.info("[Engine] %s...", stage)
         scheduler.update_task_progress(progress, stage)
     return results
+
+
+def _keep_partial_votes(exc: BaseException, results: list, index: int) -> bool:
+    """Whether to stop at a failed segment and keep the votes already collected.
+
+    Only for the cloud cascade's "no provider available" signal, recognised by a class
+    marker (importing the cloud module here would close an import cycle), and only when at
+    least one segment already answered: those votes are valid, and throwing them away sent a
+    priority detection to a full local UVR pass. With no votes yet the signal propagates, so
+    the caller still schedules the local fallback. Anything else always propagates.
+    """
+    if not getattr(type(exc), "IS_CLOUD_UNAVAILABLE", False) or not results:
+        return False
+    logger.info("[Engine] Cloud providers exhausted at segment %d; keeping %d collected vote(s).", index + 1, len(results))
+    return True
 
 
 def _cleanup_batch_detection(full_audio):
@@ -249,6 +269,11 @@ def _no_speech_detection_result() -> dict:
 
 def _detect_language_primary(model, audio_input, speech_sec: float) -> dict:
     lang_code, lang_prob, all_probs_list = model.detect_language(audio_input)
+    if not lang_code:
+        # An engine that answered without a language (a cloud provider on silence or music)
+        # is the no-speech case, not a vote for "" -- and not a reason to fall back locally.
+        logger.info("[Engine] Detector returned no language; treating the window as no speech.")
+        return {**_no_speech_detection_result(), "speech_duration": round(speech_sec, 3)}
     logger.info("[Engine] Identified: %s (%.1f%%)", lang_code, lang_prob * 100)
     all_probs = dict(all_probs_list) if all_probs_list else {lang_code: lang_prob}
     return {

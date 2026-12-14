@@ -58,7 +58,7 @@ async def detect_language(
 
         start_time = time.time()
         filename = routes_utils.get_display_name_early(resolved_local_path, uploaded_file, video_file)
-        dedupe_key = detect_coalescing.build_dedupe_key(resolved_local_path, uploaded_file) if config.ENABLE_LD_REQUEST_COALESCING else None
+        dedupe_key = _dedupe_key(resolved_local_path, uploaded_file, worker_context)
 
         if dedupe_key:
             return await detect_coalescing.handle_coalesced_detect(
@@ -77,6 +77,14 @@ async def detect_language(
         return JSONResponse(content={"error": msg}, status_code=code)
 
 
+def _dedupe_key(resolved_local_path, uploaded_file, worker_context: dict) -> Optional[str]:
+    """Coalescing key; a local_only request never shares a result computed in the cloud."""
+    if not config.ENABLE_LD_REQUEST_COALESCING:
+        return None
+    key = detect_coalescing.build_dedupe_key(resolved_local_path, uploaded_file)
+    return f"{key}|local_only" if key and worker_context.get("local_only") else key
+
+
 def _build_detect_worker_context(
     request: Request,
     form_data: dict,
@@ -93,6 +101,7 @@ def _build_detect_worker_context(
         "input_flags": getattr(utils.THREAD_CONTEXT, "input_flags", None),
         "audio_source_mode": getattr(utils.THREAD_CONTEXT, "audio_source_mode", None),
         "video_file": video_file,
+        "local_only": routes_utils.parse_local_only(request.query_params, form_data),
     }
 
 
@@ -196,12 +205,16 @@ def _perform_detect_language_task(
         # With a cloud ASR engine and a ready provider, detection runs on the cloud cascade
         # without a local unit, so pausing a running task (often a cloud transcription that
         # is not using the card either) is deferred until local hardware is actually needed.
+        # Resolved ONCE and handed to the pipeline: a second readiness check there could
+        # disagree and pause a running task although this one never needed its unit.
+        # PRIVACY_MODE / local_only make it None (cloud_detection consults the policy).
+        cloud_engine = cloud_detection.cloud_detection_engine()
         source_path, _, err = routes_utils.initialize_task_context(
             resolved_local_path,
             uploaded_file,
             True,
             video_file=worker_context.get("video_file"),
-            preempt=cloud_detection.cloud_detection_engine() is None,
+            preempt=cloud_engine is None,
         )
         if err:
             msg, code = err
@@ -211,7 +224,7 @@ def _perform_detect_language_task(
         model_manager.update_task_progress(None, "Analyzing Stream")
 
         try:
-            result = language_detection.run_voting_detection(source_path, model_manager, start_time)
+            result = language_detection.run_voting_detection(source_path, model_manager, start_time, cloud_engine=cloud_engine)
         except _ANY_EXCEPTION as e:
             msg, code = routes_utils.handle_error(e, "LD")
             model_manager.record_task_failure(msg, code, context="LD")

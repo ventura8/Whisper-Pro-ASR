@@ -20,6 +20,7 @@ import threading
 from typing import Any, Optional
 
 from modules.core import config, engine_registry
+from modules.inference.engines import cloud_request_policy
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,12 @@ _CLOUD_ENGINE_MODULE = "modules.inference.engines.cloud_whisper_engine"
 #: One detection engine per cloud engine type, created lazily. Separate from MODEL_POOL on
 #: purpose: a pooled engine may live behind an isolated worker (no cloud-only RPC), and its
 #: ``active_provider`` attributes the *transcription* on that unit for the dashboard.
+#: Provider cooldowns are NOT per engine: every CloudWhisperEngine reads and writes the shared
+#: cloud_provider_state registry, so a provider benched here is benched for the pool too.
 _ENGINES: dict[str, Any] = {}
+
+#: Activity key detection calls are recorded under (cloud_telemetry.DETECTION_ACTIVITY_KEY).
+DETECTION_ACTIVITY_KEY = "cloud-detection"
 _ENGINES_LOCK = threading.Lock()
 
 
@@ -51,6 +57,8 @@ def _get_engine(engine_type: str) -> Any:
                 device=config.HARDWARE_UNITS[0]["id"],
                 provider=engine_registry.CLOUD_ENGINE_PROVIDERS[engine_type],
             )
+            # Not the unit id: detection holds no unit and must not show as its transcription.
+            engine.activity_key = DETECTION_ACTIVITY_KEY
             _ENGINES[engine_type] = engine
         return engine
 
@@ -58,9 +66,12 @@ def _get_engine(engine_type: str) -> Any:
 def cloud_detection_engine() -> Optional[Any]:
     """The cloud engine to detect with, or None when detection must use local hardware.
 
-    None when the deployment runs a local engine, or when no provider of the cascade is
+    None when the deployment runs a local engine, when PRIVACY_MODE or the request's
+    ``local_only`` forbids external providers, or when no provider of the cascade is
     configured and out of cooldown right now.
     """
+    if cloud_request_policy.is_local_only():
+        return None
     engine_type = _cloud_engine_type()
     if engine_type is None:
         return None
