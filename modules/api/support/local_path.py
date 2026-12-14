@@ -57,7 +57,9 @@ def log_local_path_optimization(logger: logging.Logger, normalized_path: str):
 
     already_logged = getattr(utils.THREAD_CONTEXT, "optimized_local_path_logged", None)
     if already_logged != normalized_path:
-        logger.info("[System] Optimization: Using Local Path -> %s", normalized_path)
+        # The path stays at DEBUG: INFO+ lines become Sentry breadcrumbs when SENTRY_DSN is set.
+        logger.info("[System] Optimization: Using Local Path")
+        logger.debug("[System] Local path: %s", normalized_path)
         utils.THREAD_CONTEXT.optimized_local_path_logged = normalized_path
 
 
