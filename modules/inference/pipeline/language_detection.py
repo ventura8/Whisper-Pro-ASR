@@ -19,6 +19,7 @@ import numpy as np
 
 from modules.core import config, process_exec, utils
 from modules.inference import scheduler
+from modules.inference.pipeline import cloud_detection
 
 # Lazy load containers
 _LIBS = {"sf": None}
@@ -118,7 +119,59 @@ def run_voting_detection(audio_path, model_manager, start_time=None):
     logger.info("[LD] Duration: %s | Density: %d segments", utils.format_duration(duration), scans)
     offsets = _generate_sampling_tasks(audio_path, duration, scans)
 
+    cloud_res = _try_cloud_scan(audio_path, offsets, model_manager, scans, start_time)
+    if cloud_res is not None:
+        return cloud_res
+
+    # Cloud cascade unavailable (or a local engine): this is where local hardware becomes
+    # necessary, so the preemption a cloud-first priority task deferred is requested now.
+    scheduler.request_priority_preemption()
     return _execute_batch_scan(audio_path, offsets, model_manager, scans, start_time)
+
+
+def _try_cloud_scan(audio_path, offsets, model_manager, scans, start_time=None):
+    """Montage voting on the cloud cascade without a hardware unit, UVR or local fallback.
+
+    Returns None when the engine is local or every cloud provider is unavailable; the
+    caller then takes the unit-scoped path, where local hardware is the last resort.
+    """
+    engine = cloud_detection.cloud_detection_engine()
+    if engine is None:
+        return None
+    try:
+        return _run_cloud_scan(engine, audio_path, offsets, model_manager, scans, start_time)
+    except cloud_detection.unavailable_error() as e:
+        logger.info("[LD] Cloud providers unavailable (%s); falling back to local hardware.", e)
+    except (OSError, ValueError, RuntimeError, ImportError, TypeError) as e:
+        logger.exception("[LD] Cloud-first detection failed: %s", e)
+    # Back to waiting: the unit-scoped path marks the task active again once it holds a unit.
+    scheduler.update_task_metadata(status="queued")
+    scheduler.update_task_progress(None, "Waiting for Priority Slot")
+    return None
+
+
+def _run_cloud_scan(engine, audio_path, offsets, model_manager, scans, start_time):
+    detector = cloud_detection.CloudOnlyDetector(engine)
+    perf = {"start_queue": start_time or time.time(), "dur_queue": 0.0, "dur_iso": 0.0}
+    montage_path = None
+    # Active without a unit: the work runs on the cloud provider, not on local hardware.
+    scheduler.update_task_metadata(status="active", start_active=time.time())
+    try:
+        montage_path = _step_create_montage(audio_path, offsets, scans, perf)
+        logger.info("[LD] Cloud-first detection via %s (no local unit, no vocal isolation).", ",".join(engine.order))
+        res = _step_run_inference((detector, model_manager), montage_path or audio_path, scans, perf)
+        return res if res is not None else _cloud_single_detection(detector, model_manager, audio_path)
+    finally:
+        _cleanup_batch_assets(montage_path, None)
+
+
+def _cloud_single_detection(detector, model_manager, audio_path):
+    """Whole-file cloud detection when the montage votes were inconclusive."""
+    logger.info("[Engine] No high-confidence voting details found, falling back to full file detection.")
+    res = model_manager.run_language_detection_core(detector, audio_path)
+    res["segments_processed"] = 1
+    model_manager.update_task_metadata(result=res)
+    return res
 
 
 def _execute_batch_scan(audio_path, offsets, model_manager, scans, start_time=None):

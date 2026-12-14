@@ -385,8 +385,13 @@ def handle_error(err, context="ASR"):
     return msg, status_code
 
 
-def initialize_task_context(local_path=None, audio_file=None, is_priority=False, video_file=None):
-    """Shared initialization logic for transcription and detection tasks."""
+def initialize_task_context(local_path=None, audio_file=None, is_priority=False, video_file=None, preempt=True):
+    """Shared initialization logic for transcription and detection tasks.
+
+    ``preempt=False`` registers a priority task without pausing a running one; the
+    pipeline requests the deferred preemption only if it ends up needing local hardware
+    (cloud-first language detection).
+    """
     source_path, upload_temp, display_name = prepare_source_path(local_path, audio_file, video_file)
     if display_name:
         utils.THREAD_CONTEXT.filename = display_name
@@ -403,7 +408,7 @@ def initialize_task_context(local_path=None, audio_file=None, is_priority=False,
     model_manager.update_task_metadata(video_duration=duration)
 
     if is_priority:
-        model_manager.wait_for_priority()
+        model_manager.wait_for_priority(preempt=preempt)
     return source_path, upload_temp, None
 
 

@@ -11,6 +11,7 @@ Preserve the intended policy:
 3. Paused ASR does not resume while queued priority work still exists.
 4. Priority execution can use available parallel unit capacity.
 5. Detect-language tasks are not globally serialized for their full lifetime; only hardware acquisition order remains FIFO-aware.
+6. Cloud ASR engines (CLOUD-WHISPER etc.) detect cloud-first: with a ready provider the detect route calls `initialize_task_context(..., preempt=False)`, `run_voting_detection` votes through `cloud_detection.CloudOnlyDetector` without a unit, UVR, or preemption, and only `CloudProvidersUnavailable` triggers `scheduler.request_priority_preemption()` (one-shot, consumes `THREAD_CONTEXT.priority_preemption_deferred`) plus the unit-scoped local path. Never let the cloud-only detector reach `CloudWhisperEngine.transcribe`/`_run_local` -- the task holds no unit.
 
 ## Behavioral Scenarios to Validate
 
@@ -20,6 +21,7 @@ Preserve the intended policy:
 4. Mixed bursts (ASR, many detect, ASR): no stuck waiting-hardware states.
 5. Priority backlog drain: resume only after queued priority tasks are exhausted.
 6. ASR stage checkpoints: ASR invokes cooperative yield before vocal separation and again immediately before inference starts.
+7. CLOUD-WHISPER + active cloud transcription + priority detect: no `Priority task targeting unit` log, no UVR, no local engine load; with all providers down the deferred preemption fires once and the local path runs (`tests/inference/pipeline/test_cloud_priority_detection.py`).
 
 ## Validation Commands
 

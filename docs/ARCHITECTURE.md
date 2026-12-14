@@ -147,6 +147,18 @@ graph TD
     end
 ```
 
+**Cloud-first detection (CLOUD-WHISPER, GROQ, NVIDIA-NIM, CLOUDFLARE, HF-INFERENCE).** When the
+unit's engine is a cloud engine and a provider of `CLOUD_WHISPER_ORDER` is configured and out of
+cooldown, the priority task registers its priority token *without* preempting
+(`wait_for_priority(preempt=False)`), builds the montage (CPU FFmpeg), and votes on it through
+`CloudOnlyDetector` (`modules/inference/pipeline/cloud_detection.py`) -- no hardware unit is
+acquired, UVR is skipped, and the running transcription (typically itself a cloud task that is
+not using the card) is not paused. The task shows `status=active` with no `unit_id` while the
+provider works. Only when every provider is unavailable (`CloudProvidersUnavailable`) does the
+pipeline call `scheduler.request_priority_preemption()` (one-shot, deferred) and fall through
+to the unit-scoped path above: preemption, UVR, then the engine's local fallback -- local
+hardware is the last step of the cascade, never the first.
+
 ---
 
 ## 🔒 Granular Resource Orchestration

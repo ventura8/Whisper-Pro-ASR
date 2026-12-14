@@ -52,6 +52,19 @@ NIM_MODEL_NAME = "whisper-large-v3"
 
 _GROQ_BASE_URL = "https://api.groq.com/openai/v1/audio"
 
+# Deliberately broad handlers catch through this name: inline lint disables are banned.
+_ANY_EXCEPTION: Tuple[type, ...] = (Exception,)
+
+
+class CloudProvidersUnavailable(Exception):
+    """Every cloud provider is unconfigured, cooling down, or failed for this request.
+
+    Deliberately a direct Exception subclass, not RuntimeError: pipeline code catches
+    RuntimeError/OSError/ValueError to degrade gracefully *on the same engine*, and this
+    signal must instead escape to the caller so it can schedule the local fallback on a
+    properly acquired hardware unit.
+    """
+
 
 def _env_float(name: str, default: float, minimum: float = 0.0) -> float:
     """``float(env[name])`` clamped to ``minimum``; a malformed value logs and uses ``default``."""
@@ -476,27 +489,55 @@ class CloudWhisperEngine(BaseASREngine):
             **kwargs,
         )
 
+    def has_ready_provider(self, task: str = "transcribe") -> bool:
+        """Whether at least one configured, non-cooling provider can serve ``task`` right now."""
+        return bool(self._ready_providers(task))
+
+    def _detect_via_cloud(self, audio) -> Optional[Tuple[str, float, List[Tuple[str, float]]]]:
+        """Cascade detection over ready providers on the first <=28 s; None when none answered."""
+        providers = self._ready_providers("transcribe")
+        if not providers:
+            return None
+        head = nemo_chunking.decode(audio)[: int(DEFAULT_MAX_CHUNK_SEC * nemo_chunking.SAMPLE_RATE)]
+        if not head.size:
+            return None
+        wav_bytes = _encode_wav_bytes(head, nemo_chunking.SAMPLE_RATE)
+        chunk_dur = head.size / nemo_chunking.SAMPLE_RATE
+        for provider in providers:
+            lang = self._detect_with(provider, wav_bytes, chunk_dur)
+            if lang:
+                return lang, 1.0, [(lang, 1.0)]
+        return None
+
+    def _detect_with(self, provider: str, wav_bytes: bytes, chunk_dur: float) -> str:
+        """One provider's language answer; "" (and a cooldown) when it fails."""
+        self.active_provider = provider
+        try:
+            _, lang = self._call(provider, wav_bytes, language=None, task="transcribe", offset=0.0, chunk_dur=chunk_dur)
+            return lang
+        except _ANY_EXCEPTION as exc:  # any provider failure moves the cascade on
+            self._cool_down(provider, exc, "language detection")
+            return ""
+        finally:
+            self.active_provider = None
+
     def detect_language(self, audio) -> Tuple[str, float, List[Tuple[str, float]]]:
         """Detect language on the first <=28 s via the first ready provider, else locally."""
-        providers = self._ready_providers("transcribe")
-        if providers:
-            samples = nemo_chunking.decode(audio)
-            head = samples[: int(DEFAULT_MAX_CHUNK_SEC * nemo_chunking.SAMPLE_RATE)]
-            if head.size:
-                wav_bytes = _encode_wav_bytes(head, nemo_chunking.SAMPLE_RATE)
-                chunk_dur = head.size / nemo_chunking.SAMPLE_RATE
-                for provider in providers:
-                    self.active_provider = provider
-                    try:
-                        _, lang = self._call(provider, wav_bytes, language=None, task="transcribe", offset=0.0, chunk_dur=chunk_dur)
-                    except Exception as exc:  # noqa: BLE001
-                        self._cool_down(provider, exc, "language detection")
-                        continue
-                    finally:
-                        self.active_provider = None
-                    if lang:
-                        return lang, 1.0, [(lang, 1.0)]
+        result = self._detect_via_cloud(audio)
+        if result is not None:
+            return result
         return self._run_local("detect_language", audio)
+
+    def detect_language_cloud_only(self, audio) -> Tuple[str, float, List[Tuple[str, float]]]:
+        """Cloud cascade only: raises CloudProvidersUnavailable instead of touching local hardware.
+
+        Used by priority language detection, which runs without holding a scheduler unit and
+        must therefore never load the local fallback engine on the GPU/NPU/CPU itself.
+        """
+        result = self._detect_via_cloud(audio)
+        if result is None:
+            raise CloudProvidersUnavailable("No cloud Whisper provider could detect the language.")
+        return result
 
     def unload(self) -> None:
         nim, self._nim = self._nim, None

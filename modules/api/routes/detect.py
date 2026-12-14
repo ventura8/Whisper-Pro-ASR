@@ -17,7 +17,7 @@ from modules.api.routes.detect_coalescing import CoalescedDetectResult, DetectRe
 from modules.api.support import request_utils as routes_utils
 from modules.api.support.local_path import normalize_bazarr_request_params
 from modules.core import config, utils
-from modules.inference.pipeline import language_detection
+from modules.inference.pipeline import cloud_detection, language_detection
 from modules.inference.runtime import model_manager
 
 router = APIRouter(tags=["Identification"])
@@ -193,8 +193,15 @@ def _perform_detect_language_task(
     routes_utils.apply_worker_context_from_dict(worker_context)
     with model_manager.early_task_registration(task_type="Language Detection", filename=filename, is_priority=True):
         routes_utils.log_audio_source_mode(worker_context)
+        # With a cloud ASR engine and a ready provider, detection runs on the cloud cascade
+        # without a local unit, so pausing a running task (often a cloud transcription that
+        # is not using the card either) is deferred until local hardware is actually needed.
         source_path, _, err = routes_utils.initialize_task_context(
-            resolved_local_path, uploaded_file, True, video_file=worker_context.get("video_file")
+            resolved_local_path,
+            uploaded_file,
+            True,
+            video_file=worker_context.get("video_file"),
+            preempt=cloud_detection.cloud_detection_engine() is None,
         )
         if err:
             msg, code = err

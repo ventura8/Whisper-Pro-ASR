@@ -61,13 +61,42 @@ def _wait_for_pause_confirmation(target_unit_id, expected_generation):
     return scheduler_state_helpers.wait_for_pause_confirmation(STATE, target_unit_id, expected_generation)
 
 
-def wait_for_priority():
-    """Handles priority task synchronization (Request pause from others)."""
+def wait_for_priority(preempt: bool = True):
+    """Handles priority task synchronization (Request pause from others).
+
+    ``preempt=False`` registers the priority token -- so standard tasks still yield at
+    acquisition time -- without pausing any running task. Used when the priority work is
+    served off-host (a cloud ASR provider) and needs no local unit; the caller requests
+    preemption later through :func:`request_priority_preemption` only if it falls back to
+    local hardware.
+    """
     utils.THREAD_CONTEXT.is_priority = True
 
     with STATE.priority_lock:
         STATE.priority_requests += 1
 
+    utils.THREAD_CONTEXT.priority_preemption_deferred = not preempt
+    if preempt:
+        _preempt_for_priority()
+
+
+def request_priority_preemption():
+    """Run the preemption a ``wait_for_priority(preempt=False)`` call deferred.
+
+    One-shot: only a task that actually deferred preemption is affected, and the flag is
+    consumed, so the unit_priority_requests counter released by release_priority stays
+    balanced and tasks registered the normal way keep their original single evaluation.
+    """
+    if not getattr(utils.THREAD_CONTEXT, "is_priority", False):
+        return
+    if not getattr(utils.THREAD_CONTEXT, "priority_preemption_deferred", False):
+        return
+    utils.THREAD_CONTEXT.priority_preemption_deferred = False
+    _preempt_for_priority()
+
+
+def _preempt_for_priority():
+    """Pause one standard task's unit for the current priority task, if saturation requires it."""
     task_id = getattr(utils.THREAD_CONTEXT, "task_id", None)
     thread_id = getattr(utils.THREAD_CONTEXT, "registration_thread_id", None) or threading.get_ident()
 
@@ -208,8 +237,9 @@ def release_priority():
     if not getattr(utils.THREAD_CONTEXT, "is_priority", False):
         return
 
-    # Reset thread-local priority flag to avoid double-release.
+    # Reset thread-local priority flags to avoid double-release.
     utils.THREAD_CONTEXT.is_priority = False
+    utils.THREAD_CONTEXT.priority_preemption_deferred = False
 
     with STATE.priority_lock:
         queued_priority_count = scheduler_state_helpers.get_queued_priority_count(

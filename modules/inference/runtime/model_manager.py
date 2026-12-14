@@ -577,9 +577,14 @@ def decrement_active_session():
             unload_models()
 
 
-def wait_for_priority():
-    """Handles priority task synchronization."""
-    scheduler.wait_for_priority()
+def wait_for_priority(preempt: bool = True):
+    """Handles priority task synchronization; ``preempt=False`` defers unit preemption."""
+    scheduler.wait_for_priority(preempt=preempt)
+
+
+def request_priority_preemption():
+    """Preempt a unit for the current priority task now (deferred-preemption fallback)."""
+    scheduler.request_priority_preemption()
 
 
 def check_preemption():
