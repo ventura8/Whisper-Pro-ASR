@@ -84,6 +84,11 @@ def _env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
 
 
+def build_target() -> str:
+    """The image's build target: BUILD_TARGET if set, else the edition every published image bakes in."""
+    return _env("BUILD_TARGET") or _env("WHISPER_IMAGE_EDITION")
+
+
 def is_enabled() -> bool:
     """True once init() has configured the SDK."""
     return _STATE["sdk"] is not None
@@ -179,7 +184,7 @@ def _init_options(dsn: str, version: str, sentry_logging: Any) -> dict[str, Any]
         "dsn": dsn,
         "release": f"whisper-pro-asr@{version}",
         # The host name can identify a person's machine (host networking exposes it); report the build target instead.
-        "server_name": _env("BUILD_TARGET", "whisper-pro-asr"),
+        "server_name": build_target() or "whisper-pro-asr",
         # Group and highlight frames from this service, not from libraries.
         "in_app_include": ["modules", "whisper_pro_asr"],
         "environment": _env("SENTRY_ENVIRONMENT", "production"),

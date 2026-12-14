@@ -154,3 +154,10 @@ def test_init_options_hide_the_host_name(monkeypatch: pytest.MonkeyPatch) -> Non
     options = error_reporting._init_options("dsn", "1.6.1", type("L", (), {"LoggingIntegration": staticmethod(lambda **kw: kw)}))
     assert options["server_name"] == "nvidia"
     assert options["in_app_include"] == ["modules", "whisper_pro_asr"]
+
+
+def test_init_options_fall_back_to_the_image_edition(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("BUILD_TARGET", raising=False)
+    monkeypatch.setenv("WHISPER_IMAGE_EDITION", "cpu")
+    options = error_reporting._init_options("dsn", "1.6.2", type("L", (), {"LoggingIntegration": staticmethod(lambda **kw: kw)}))
+    assert options["server_name"] == "cpu"

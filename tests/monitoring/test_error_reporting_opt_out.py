@@ -249,3 +249,15 @@ def test_runtime_tags_go_to_the_global_scope(monkeypatch):
     monkeypatch.setitem(error_reporting._STATE, "sdk", sdk)
     error_reporting.set_runtime_context(engine="FASTER-WHISPER")
     assert global_tags == {"engine": "FASTER-WHISPER"}
+
+
+def test_build_target_falls_back_to_the_image_edition(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Published images set WHISPER_IMAGE_EDITION, not BUILD_TARGET (a compose build arg)."""
+    monkeypatch.delenv("BUILD_TARGET", raising=False)
+    monkeypatch.setenv("WHISPER_IMAGE_EDITION", "cpu")
+    assert error_reporting.build_target() == "cpu"
+    monkeypatch.setenv("BUILD_TARGET", "nvidia")
+    assert error_reporting.build_target() == "nvidia"
+    monkeypatch.delenv("BUILD_TARGET")
+    monkeypatch.delenv("WHISPER_IMAGE_EDITION")
+    assert error_reporting.build_target() == ""
