@@ -144,7 +144,7 @@ When using vocal isolation (UVR/WhisperX prep), the request parameter precedence
 3. `enable_vocal_separation` (legacy alias)
 4. `ENABLE_VOCAL_SEPARATION` (runtime default when no request params are provided)
 
-This precedence only controls whether the vocal isolation/prep stage runs; it does not change the `encode` raw-PCM behavior.
+This precedence only controls whether the vocal isolation/prep stage runs; it does not change the `encode` raw-PCM behavior. A request that turns isolation on runs it even when `ENABLE_VOCAL_SEPARATION=false`: the transcription path forces the isolation it decided on, as language detection already did.
 
 **Speaker Diarization**:
 When `diarize=true`, the service runs the WhisperX post-processing pipeline:
