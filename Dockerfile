@@ -186,10 +186,10 @@ RUN --mount=type=cache,target=/root/.cache \
   PYTHONDONTWRITEBYTECODE=1 poetry install --without dev --with ml && \
   # NVIDIA NIM client, pinned. 2.20.0 is the newest release that caps neither websockets
   # (2.24+ require <16; the lock ships 16.x for uvicorn) nor protobuf (2.26/2.27 pin 6.33.5;
-  # the lock ships 7.x). The already-installed grpcio/protobuf/websockets/setuptools are passed
+  # the lock ships 7.x). The already-installed grpcio/protobuf/websockets are passed
   # as constraints, so an incompatible pin fails this build loudly instead of pip silently
   # re-resolving the runtime's gRPC/protobuf stack.
-  (python3 -m pip freeze | grep -iE '^(grpcio|grpcio-tools|protobuf|websockets|setuptools)==' > /tmp/riva-constraints.txt || true) &&   PYTHONDONTWRITEBYTECODE=1 python3 -m pip install --no-cache-dir -c /tmp/riva-constraints.txt "nvidia-riva-client==${NVIDIA_RIVA_CLIENT_VERSION}" &&   rm -f /tmp/riva-constraints.txt && \
+  (python3 -m pip freeze | grep -iE '^(grpcio|grpcio-tools|protobuf|websockets)==' > /tmp/riva-constraints.txt || true) &&   PYTHONDONTWRITEBYTECODE=1 python3 -m pip install --no-cache-dir -c /tmp/riva-constraints.txt "nvidia-riva-client==${NVIDIA_RIVA_CLIENT_VERSION}" &&   rm -f /tmp/riva-constraints.txt && \
   # Remove ambiguous global ONNX Runtime installs pulled transitively. Every target
   # gets its runtime from /app/libs/<vendor> instead.
   (python3 -m pip uninstall -y onnxruntime onnxruntime-openvino onnxruntime-gpu || true) && \
@@ -217,7 +217,7 @@ RUN --mount=type=cache,target=/root/.cache \
   poetry config installer.max-workers 2 && \
   PYTHONDONTWRITEBYTECODE=1 poetry install --without dev --with ml && \
   # NVIDIA NIM client, pinned and constrained exactly as in deps-cuda (see there).
-  (python3 -m pip freeze | grep -iE '^(grpcio|grpcio-tools|protobuf|websockets|setuptools)==' > /tmp/riva-constraints.txt || true) &&   PYTHONDONTWRITEBYTECODE=1 python3 -m pip install --no-cache-dir -c /tmp/riva-constraints.txt "nvidia-riva-client==${NVIDIA_RIVA_CLIENT_VERSION}" &&   rm -f /tmp/riva-constraints.txt && \
+  (python3 -m pip freeze | grep -iE '^(grpcio|grpcio-tools|protobuf|websockets)==' > /tmp/riva-constraints.txt || true) &&   PYTHONDONTWRITEBYTECODE=1 python3 -m pip install --no-cache-dir -c /tmp/riva-constraints.txt "nvidia-riva-client==${NVIDIA_RIVA_CLIENT_VERSION}" &&   rm -f /tmp/riva-constraints.txt && \
   (python3 -m pip uninstall -y onnxruntime onnxruntime-openvino onnxruntime-gpu || true) && \
   # Swap the CUDA-bundling torch for the CPU build, in this same layer.
   # Versions come from the installed distributions, not from parsing pyproject.toml. That
