@@ -1,14 +1,13 @@
 // Forwards uncaught UI errors to POST /system/client-error, which relays them to
 // Sentry as the `dashboard.js_error` event (a no-op server-side when SENTRY_DSN is
-// unset). Only the kind, a short message and the page path are sent -- never task
-// data, transcripts or keys. Rate-limited so a render loop cannot flood the server.
+// unset). Only the kind and the page path are sent -- never the message, task data,
+// transcripts or keys; the server also allowlists both values. Rate-limited so a render loop cannot flood the server.
 const ERROR_REPORT_LIMIT = 10;
 let errorReportsSent = 0;
 
 function buildErrorReport(kind, message, page) {
   return {
     kind: String(kind || "error").slice(0, 32),
-    message: String(message || "").slice(0, 200),
     page: String(page || "").slice(0, 64),
   };
 }

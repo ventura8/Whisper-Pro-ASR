@@ -220,6 +220,18 @@ _CLIENT_ERROR_MAX_BYTES = 4096
 _CLIENT_ERROR_PER_MINUTE = 30
 _client_error_window = {"start": 0.0, "count": 0}
 _client_error_lock = threading.Lock()
+# Only these values reach Sentry tags; anything else is reported as "other".
+_CLIENT_ERROR_KINDS = frozenset({"error", "unhandledrejection"})
+# Page paths map to plain identifiers: a slash-led tag value would be redacted as a path.
+_CLIENT_ERROR_PAGES = {"/": "dashboard", "/dashboard": "dashboard", "/analytics": "analytics"}
+
+
+def _allowed(value: object, allowed: frozenset) -> str:
+    return value if isinstance(value, str) and value in allowed else "other"
+
+
+def _page_id(value: object) -> str:
+    return _CLIENT_ERROR_PAGES.get(value, "other") if isinstance(value, str) else "other"
 
 
 async def _read_bounded(request: Request) -> Optional[bytes]:
@@ -259,8 +271,8 @@ def _client_error_allowed() -> bool:
 async def report_client_error(request: Request) -> Response:
     """Forward an uncaught dashboard JS error to Sentry as ``dashboard.js_error``.
 
-    Only a short error kind and the page are forwarded -- never the free-text message, which
-    can quote anything. A no-op when Sentry is disabled; size-capped and rate-limited.
+    Only an allowlisted error kind and page are forwarded (anything else becomes "other") --
+    never the free-text message, which can quote anything. A no-op when Sentry is disabled; size-capped and rate-limited.
     """
     if not error_reporting.is_enabled() or not _client_error_allowed():
         return Response(status_code=204)
@@ -269,8 +281,8 @@ async def report_client_error(request: Request) -> Response:
         error_reporting.capture_event(
             "dashboard.js_error",
             level="error",
-            kind=str(payload.get("kind", "error"))[:32],
-            page=str(payload.get("page", ""))[:64],
+            kind=_allowed(payload.get("kind"), _CLIENT_ERROR_KINDS),
+            page=_page_id(payload.get("page")),
         )
     return Response(status_code=204)
 

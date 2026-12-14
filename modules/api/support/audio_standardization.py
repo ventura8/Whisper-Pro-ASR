@@ -118,11 +118,12 @@ def _corrupt_file_error(source_path: str) -> tuple[None, ErrorInfo] | None:
 
 
 def _log_stream_alignment_probe_start(source_path: str, language: Optional[str]) -> None:
+    # The path stays at DEBUG: INFO+ lines become Sentry breadcrumbs when SENTRY_DSN is set.
+    logger.debug("[Prep] Stream-alignment probe source: %s", source_path)
     logger.info(
-        "[Prep] Server-side Bazarr replication: probing %s for audio-track selection "
+        "[Prep] Server-side Bazarr replication: probing the input for audio-track selection "
         "(target language=%s) and playback-delay correction, same as Bazarr's own "
         "client-side get_audio_delay/encode_audio_stream would do before uploading.",
-        source_path,
         language or "none",
     )
 

@@ -216,6 +216,21 @@ class TestTranscribeStreamFraming:
         assert [s.text for s in segments] == ["un", "deux"]
         assert (info.language, info.language_probability) == ("fr", 0.9)
 
+    def test_a_pause_after_the_first_segment_already_sees_the_settled_language(self):
+        """The worker sends the update before the segment, so stopping after one segment suffices."""
+        channel = FakeChannel(
+            events=[
+                {"event": "info", "info": {"language": "en", "language_probability": 0.0, "duration": 9.0}},
+                {"event": "info", "info": {"language": "fr", "language_probability": 0.9, "duration": 9.0}},
+                {"event": "segment", "segment": {"start": 0.0, "end": 1.0, "text": "un"}},
+                {"event": "segment", "segment": {"start": 1.0, "end": 2.0, "text": "deux"}},
+            ]
+        )
+        segments, info = _engine(channel).transcribe("/clip.wav")
+        assert next(segments).text == "un"
+        assert info.language == "fr"
+        segments.close()
+
     def test_events_that_are_not_segments_are_ignored_by_the_segment_iterator(self):
         """Events that are not segments are ignored by the segment iterator."""
         channel = FakeChannel(

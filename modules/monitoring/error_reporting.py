@@ -14,7 +14,7 @@ import importlib
 import logging
 import os
 import re
-from typing import Any
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,16 @@ _SCRUBBED_KEYS = ("authorization", "x-api-key", "api_key", "admin_api_key", "coo
 
 # Absolute paths (POSIX or Windows) and key=value secrets, redacted from any free text
 # (log breadcrumbs, exception messages, tag values) before it can leave the process.
-_PATH_RE = re.compile(r"(?:[A-Za-z]:)?[\\/][^\s'\"]+")
+# A path runs to its first file extension even across spaces ("/media/My Movie.mkv"), else to
+# the next whitespace; over-redacting a sentence is the safe failure.
+_PATH_RE = re.compile(r"(?:[A-Za-z]:)?[\\/](?:[^'\"\n]*?\.[A-Za-z0-9]{1,5}\b|[^\s'\"]+)")
+# Bare media/subtitle file names ("private-interview.wav") with no directory in front.
+_FILENAME_RE = re.compile(
+    r"[\w.\-]+\.(?:wav|mp3|m4a|aac|flac|ogg|opus|wma|webm|mp4|mkv|mov|avi|wmv|ts|m2ts|srt|vtt|ass|json)\b",
+    re.IGNORECASE,
+)
+# IPv4/IPv6 addresses (admin audit lines log the client peer and X-Forwarded-For).
+_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{0,4}\b")
 _SECRET_RE = re.compile(r"(?i)\b(api[_-]?key|admin[_-]?api[_-]?key|token|authorization|password|secret|dsn)\b\s*[=:]\s*\S+")
 
 _STATE: dict[str, Any] = {"sdk": None}
@@ -61,11 +70,18 @@ def _scrub(mapping: Any) -> None:
 def redact(text: Any) -> str:
     """Remove file paths and key=value secrets from free text."""
     cleaned = _PATH_RE.sub("[path]", str(text))
+    cleaned = _FILENAME_RE.sub("[file]", cleaned)
+    cleaned = _IP_RE.sub("[ip]", cleaned)
     return _SECRET_RE.sub(lambda match: f"{match.group(1)}=[scrubbed]", cleaned)
 
 
-def before_breadcrumb(crumb: dict[str, Any], _hint: Any) -> dict[str, Any]:
-    """Log breadcrumbs can quote source paths (e.g. a failed media conversion): redact them."""
+def before_breadcrumb(crumb: dict[str, Any], _hint: Any) -> Optional[dict[str, Any]]:
+    """Log breadcrumbs can quote source paths (e.g. a failed media conversion): redact them.
+
+    Admin audit lines carry client IPs and user agents: they stay in the local log only.
+    """
+    if "[Security Audit]" in str(crumb.get("message", "")):
+        return None
     if crumb.get("message"):
         crumb["message"] = redact(crumb["message"])
     crumb.pop("data", None)
@@ -138,7 +154,8 @@ def _init_options(dsn: str, version: str, sentry_logging: Any) -> dict[str, Any]
         "attach_stacktrace": True,
         "max_breadcrumbs": 100,
         # INFO+ log lines become breadcrumbs; ERROR+ become events (not on by default in 3.x).
-        "integrations": [sentry_logging.LoggingIntegration(level=logging.INFO, event_level=logging.ERROR)],
+        # level=None keeps the Sentry Logs channel off (it has no redaction hook here).
+        "integrations": [sentry_logging.LoggingIntegration(level=None, breadcrumb_level=logging.INFO, event_level=logging.ERROR)],
         "before_send": before_send,
         "before_breadcrumb": before_breadcrumb,
     }
@@ -161,7 +178,8 @@ def init(version: str) -> bool:
         logger.error("[Sentry] Initialisation failed; crash reporting disabled: %s", exc)
         return False
     # Request-access lines are noise as breadcrumbs and can carry paths.
-    sentry_logging.ignore_logger("uvicorn.access")
+    sentry_logging.ignore_logger("uvicorn.access")  # Sentry Logs channel
+    sentry_logging.ignore_logger_for_events("uvicorn.access")  # breadcrumbs and events
     _STATE["sdk"] = sdk
     logger.info("[Sentry] Crash reporting and analytics events enabled")
     return True

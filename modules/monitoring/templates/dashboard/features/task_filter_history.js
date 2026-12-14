@@ -408,7 +408,7 @@ function _historyResultDownloadButton(id, finalSrt) {
 
 function _historyResultContent(result, finalSrt, isAsrLike) {
     if (result.error) {
-        return `<div class="result-box" style="color:var(--md-sys-color-error); border-color:var(--md-sys-color-error)">
+        return `<div class="result-box result-box--error" style="color:var(--md-sys-color-error); border-color:var(--md-sys-color-error)">
                 <span class="material-icons-sharp" style="font-size:14px; vertical-align:middle">error</span> 
                 <strong>Error:</strong> ${escapeHtml(result.error)}
             </div>`;
@@ -417,7 +417,7 @@ function _historyResultContent(result, finalSrt, isAsrLike) {
         return `<div class="result-box">${escapeHtml(finalSrt)}</div>`;
     }
     if (isAsrLike) {
-        return `<div class="result-box" style="font-style:italic; color:var(--md-sys-color-secondary)">
+        return `<div class="result-box result-box--empty" style="font-style:italic; color:var(--md-sys-color-secondary)">
                 <span class="material-icons-sharp" style="font-size:14px; vertical-align:middle">info</span> 
                 No speech detected or transcription failed.
             </div>`;

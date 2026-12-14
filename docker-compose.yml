@@ -121,10 +121,11 @@ services:
       - DIARIZATION_HF_TOKEN=${DIARIZATION_HF_TOKEN:-}
 
       # Both required when publishing beyond localhost (LAN / Bazarr on another host).
-      # - API_KEY=${API_KEY:-}
-      # - ADMIN_API_KEY=${ADMIN_API_KEY:-}
+      # Passed through from .env / the shell; empty means unset.
+      - API_KEY=${API_KEY:-}
+      - ADMIN_API_KEY=${ADMIN_API_KEY:-}
       # Opt-in Sentry crash reporting + analytics events (docs/OBSERVABILITY.md).
-      # - SENTRY_DSN=${SENTRY_DSN:-}
+      - SENTRY_DSN=${SENTRY_DSN:-}
 
       # --- [ENGINE CONFIGURATION] ---
       # Hardware Target: AUTO (Resolves CUDA -> AMD -> Intel GPU -> Intel NPU -> CPU),

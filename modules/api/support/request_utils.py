@@ -66,11 +66,9 @@ async def materialize_upload_file(upload_file, local_path=None):
         # Without this log the route collapses to "No audio source provided", which
         # hides the real failure mode: TEMP_DIR unwritable / write error while the
         # multipart body was present (NUC Portainer stack without tmpfs mode=1777).
-        logger.error(
-            "[System] Failed to materialize uploaded audio %r to %s (temp dir not writable?)",
-            original_filename,
-            tmp_path,
-        )
+        # The upload's name stays at DEBUG: ERROR records become Sentry events when SENTRY_DSN is set.
+        logger.error("[System] Failed to materialize uploaded audio to %s (temp dir not writable?)", tmp_path)
+        logger.debug("[System] Failed upload's original filename: %r", original_filename)
         return None, None
     if not _validate_or_discard_materialized_file(tmp_path, write_result["used_sync"]):
         return None, None

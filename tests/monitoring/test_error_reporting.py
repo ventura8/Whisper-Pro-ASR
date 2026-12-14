@@ -1,16 +1,19 @@
 """Opt-in Sentry reporting: disabled by default, scrubbed, catalogued events only."""
 
+import logging
 import sys
 import types
+from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
 from modules.api.routes import system as system_routes
 from modules.monitoring import error_reporting
 
 
 @pytest.fixture(autouse=True)
-def _reset_state(monkeypatch):
+def _reset_state(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(error_reporting._STATE, "sdk", None)
     for name in ("SENTRY_DSN", "SENTRY_ENVIRONMENT", "SENTRY_TRACES_SAMPLE_RATE"):
         monkeypatch.delenv(name, raising=False)
@@ -30,7 +33,7 @@ class _Scope:
         self.tags[key] = value
 
 
-def _fake_sdk(monkeypatch):
+def _fake_sdk(monkeypatch: pytest.MonkeyPatch) -> Any:
     sdk = types.SimpleNamespace(init_kwargs=None, messages=[], scope=_Scope())
     sdk.init = lambda **kw: setattr(sdk, "init_kwargs", kw)
     sdk.new_scope = lambda: sdk.scope
@@ -39,36 +42,70 @@ def _fake_sdk(monkeypatch):
     sdk.set_tag = lambda key, value: sdk.tags.__setitem__(key, value)
     sdk.ignored = []
     monkeypatch.setitem(sys.modules, "sentry_sdk", sdk)
-    logging_mod = types.SimpleNamespace(ignore_logger=sdk.ignored.append, LoggingIntegration=lambda **kw: ("logging", kw))
+    sdk.ignored_events = []
+    logging_mod = types.SimpleNamespace(
+        ignore_logger=sdk.ignored.append,
+        ignore_logger_for_events=sdk.ignored_events.append,
+        LoggingIntegration=lambda **kw: ("logging", kw),
+    )
     monkeypatch.setitem(sys.modules, "sentry_sdk.integrations.logging", logging_mod)
     return sdk
 
 
-def test_disabled_without_dsn():
+DSN = "https://k@o0.ingest.sentry.io/1"
+
+
+def _enabled_fake(monkeypatch: pytest.MonkeyPatch) -> Any:
+    sdk = _fake_sdk(monkeypatch)
+    monkeypatch.setenv("SENTRY_DSN", DSN)
+    assert error_reporting.init("1.6.0") is True
+    return sdk
+
+
+def _capturing_route(monkeypatch: pytest.MonkeyPatch) -> list:
+    seen: list = []
+    monkeypatch.setattr(error_reporting, "is_enabled", lambda: True)
+    monkeypatch.setattr(error_reporting, "capture_event", lambda name, **kw: seen.append((name, kw)))
+    monkeypatch.setattr(system_routes, "_client_error_window", {"start": 0.0, "count": 0})
+    return seen
+
+
+def test_disabled_without_dsn() -> None:
     assert error_reporting.init("1.6.0") is False
     assert error_reporting.is_enabled() is False
     error_reporting.capture_event("task.completed")
     error_reporting.set_runtime_context(engine="x")
 
 
-def test_missing_sdk_keeps_reporting_off(monkeypatch):
+def test_missing_sdk_keeps_reporting_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SENTRY_DSN", "https://k@example.invalid/1")
     monkeypatch.setitem(sys.modules, "sentry_sdk", None)
     assert error_reporting.init("1.6.0") is False
 
 
-def test_init_and_capture(monkeypatch):
-    sdk = _fake_sdk(monkeypatch)
-    monkeypatch.setenv("SENTRY_DSN", "https://k@example.invalid/1")
-    monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "7")
-    assert error_reporting.init("1.6.0") is True
+def test_init_privacy_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    sdk = _enabled_fake(monkeypatch)
     assert sdk.init_kwargs["data_collection"]["user_info"] is False
-    assert sdk.init_kwargs["integrations"] == [("logging", {"level": 20, "event_level": 40})]
     assert sdk.init_kwargs["before_breadcrumb"] is error_reporting.before_breadcrumb
     assert sdk.init_kwargs["release"] == "whisper-pro-asr@1.6.0"
-    assert sdk.init_kwargs["traces_sample_rate"] == 1.0
     assert sdk.init_kwargs["attach_stacktrace"] is True
+
+
+def test_init_logging_keeps_the_logs_channel_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    sdk = _enabled_fake(monkeypatch)
+    expected = {"level": None, "breadcrumb_level": logging.INFO, "event_level": logging.ERROR}
+    assert sdk.init_kwargs["integrations"] == [("logging", expected)]
     assert sdk.ignored == ["uvicorn.access"]
+    assert sdk.ignored_events == ["uvicorn.access"]
+
+
+def test_init_clamps_the_traces_sample_rate(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "7")
+    assert _enabled_fake(monkeypatch).init_kwargs["traces_sample_rate"] == 1.0
+
+
+def test_runtime_context_and_capture(monkeypatch: pytest.MonkeyPatch) -> None:
+    sdk = _enabled_fake(monkeypatch)
     error_reporting.set_runtime_context(engine="FASTER-WHISPER", device="cuda")
     assert sdk.tags == {"engine": "FASTER-WHISPER", "device": "cuda"}
     error_reporting.capture_event("task.failed", level="error", status_code=500)
@@ -76,21 +113,21 @@ def test_init_and_capture(monkeypatch):
     assert sdk.scope.tags == {"event": "task.failed", "status_code": "500"}
 
 
-def test_bad_sample_rate_falls_back(monkeypatch):
+def test_bad_sample_rate_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
     assert error_reporting._sample_rate("NOPE", "0.0") == 0.0
     monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "abc")
     assert error_reporting._sample_rate("SENTRY_TRACES_SAMPLE_RATE", "0.25") == 0.25
 
 
-def test_unknown_event_rejected():
+def test_unknown_event_rejected() -> None:
     with pytest.raises(ValueError):
         error_reporting.capture_event("not.catalogued")
 
 
-def test_capture_failure_is_swallowed(monkeypatch):
+def test_capture_failure_is_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
     sdk = _fake_sdk(monkeypatch)
 
-    def boom(*_a, **_k):
+    def boom(*_a: Any, **_k: Any) -> None:
         raise RuntimeError("network")
 
     sdk.capture_message = boom
@@ -98,92 +135,175 @@ def test_capture_failure_is_swallowed(monkeypatch):
     error_reporting.capture_event("app.started")
 
 
-def test_before_send_scrubs_pii():
-    event = {
-        "request": {"data": "audio", "cookies": "c", "query_string": "q", "headers": {"Authorization": "x", "Accept": "a"}},
-        "user": {"ip_address": "1.2.3.4"},
-        "extra": {"api_key": "s"},
-    }
-    out = error_reporting.before_send(event, None)
-    assert "data" not in out["request"] and "user" not in out
-    assert out["request"]["headers"] == {"Authorization": "[scrubbed]", "Accept": "a"}
-    assert out["extra"]["api_key"] == "[scrubbed]"
-    assert error_reporting.before_send({"extra": None}, None) == {"extra": None}
-
-
-def test_client_error_route(client, monkeypatch):
-    seen = []
-    monkeypatch.setattr(error_reporting, "is_enabled", lambda: True)
-    monkeypatch.setattr(error_reporting, "capture_event", lambda name, **kw: seen.append((name, kw)))
-    assert client.post("/system/client-error", json={"kind": "error", "message": "m", "page": "/d"}).status_code == 204
-    assert client.post("/system/client-error", content=b"not json").status_code == 204
-    assert client.post("/system/client-error", json=[1]).status_code == 204
-    assert client.post("/system/client-error", content=b"x" * 5000).status_code == 204
-    deep = b"[" * 2000 + b"]" * 2000  # fits in 4096 bytes but exceeds json's recursion limit
-    assert client.post("/system/client-error", content=deep).status_code == 204
-    assert [name for name, _ in seen] == ["dashboard.js_error"]
-    assert "message" not in seen[0][1], "free text is never forwarded"
-    assert seen[0][1]["kind"] == "error"
-
-
-def test_client_error_route_is_rate_limited(client, monkeypatch):
-    seen = []
-    monkeypatch.setattr(error_reporting, "is_enabled", lambda: True)
-    monkeypatch.setattr(error_reporting, "capture_event", lambda name, **kw: seen.append(name))
-    monkeypatch.setattr(system_routes, "_client_error_window", {"start": 0.0, "count": 0})
-    for _ in range(system_routes._CLIENT_ERROR_PER_MINUTE + 5):
-        assert client.post("/system/client-error", json={"kind": "error"}).status_code == 204
-    assert len(seen) == system_routes._CLIENT_ERROR_PER_MINUTE
-
-
-def test_init_options_are_accepted_by_the_real_sdk(monkeypatch):
-    """The pinned sentry-sdk itself validates every keyword (a fake would accept anything)."""
-    sentry_sdk = pytest.importorskip("sentry_sdk")
-    sentry_logging = pytest.importorskip("sentry_sdk.integrations.logging")
-    options = error_reporting._init_options("https://key@o0.ingest.sentry.io/1", "1.6.0", sentry_logging)
-    try:
-        sentry_sdk.init(**options)
-    finally:
-        sentry_sdk.init(dsn=None)
-
-
-def test_init_failure_keeps_the_service_up(monkeypatch):
+def test_init_failure_keeps_the_service_up(monkeypatch: pytest.MonkeyPatch) -> None:
     sdk = _fake_sdk(monkeypatch)
 
-    def reject(**_kw):
+    def reject(**_kw: Any) -> None:
         raise TypeError("Unknown option")
 
     sdk.init = reject
-    monkeypatch.setenv("SENTRY_DSN", "https://k@o0.ingest.sentry.io/1")
+    monkeypatch.setenv("SENTRY_DSN", DSN)
     assert error_reporting.init("1.6.0") is False
     assert not error_reporting.is_enabled()
 
 
-def test_redact_removes_paths_and_secrets():
+def test_before_send_scrubs_request_and_user() -> None:
+    event = {
+        "request": {"data": "audio", "cookies": "c", "query_string": "q", "headers": {"Authorization": "x", "Accept": "a"}},
+        "user": {"ip_address": "1.2.3.4"},
+    }
+    out = error_reporting.before_send(event, None)
+    assert "data" not in out["request"] and "user" not in out
+    assert out["request"]["headers"] == {"Authorization": "[scrubbed]", "Accept": "a"}
+
+
+def test_before_send_scrubs_extra() -> None:
+    assert error_reporting.before_send({"extra": {"api_key": "s"}}, None)["extra"]["api_key"] == "[scrubbed]"
+    assert error_reporting.before_send({"extra": None}, None) == {"extra": None}
+
+
+def test_before_send_redacts_breadcrumbs() -> None:
+    event = {"breadcrumbs": {"values": [{"message": "failed for /media/x.mkv", "data": {"p": 1}}, "junk"]}}
+    crumb = error_reporting.before_send(event, None)["breadcrumbs"]["values"][0]
+    assert crumb == {"message": "failed for [path]"}
+
+
+def test_before_send_redacts_exceptions() -> None:
+    event = {"exception": {"values": [{"value": "No such file: /media/x.mkv"}, {"value": ""}, "junk"]}}
+    assert error_reporting.before_send(event, None)["exception"]["values"][0]["value"] == "No such file: [path]"
+
+
+def test_before_send_redacts_log_messages() -> None:
+    event = {"logentry": {"message": "token=abc", "formatted": "open /tmp/y", "params": ["/tmp/y"]}, "message": "/srv/z.wav"}
+    out = error_reporting.before_send(event, None)
+    assert out["logentry"] == {"message": "token=[scrubbed]", "formatted": "open [path]"}
+    assert out["message"] == "[path]"
+
+
+def test_before_breadcrumb_passes_messageless_crumbs() -> None:
+    assert error_reporting.before_breadcrumb({"category": "x"}, None) == {"category": "x"}
+
+
+def test_admin_audit_breadcrumbs_are_dropped() -> None:
+    crumb = {"message": "[Security Audit] Admin action: 'x' | ClientPeer: 192.0.2.1 | X-Forwarded-For: unknown"}
+    assert error_reporting.before_breadcrumb(crumb, None) is None
+
+
+def test_redact_removes_paths_and_secrets() -> None:
     text = error_reporting.redact("convert /data/media/movie.mkv failed: api_key=SECRET at C:\\in\\a.wav")
     assert "/data" not in text and "SECRET" not in text and "a.wav" not in text
     assert "[path]" in text and "api_key=[scrubbed]" in text
 
 
-def test_before_send_redacts_breadcrumbs_exceptions_and_messages():
-    event = {
-        "breadcrumbs": {"values": [{"message": "failed for /media/x.mkv", "data": {"p": 1}}, "junk"]},
-        "exception": {"values": [{"value": "No such file: /media/x.mkv"}]},
-        "logentry": {"message": "token=abc", "formatted": "open /tmp/y", "params": ["/tmp/y"]},
-        "message": "/srv/z.wav",
-    }
-    out = error_reporting.before_send(event, None)
-    crumb = out["breadcrumbs"]["values"][0]
-    assert crumb["message"] == "failed for [path]" and "data" not in crumb
-    assert out["exception"]["values"][0]["value"] == "No such file: [path]"
-    assert out["logentry"] == {"message": "token=[scrubbed]", "formatted": "open [path]"}
-    assert out["message"] == "[path]"
-    assert error_reporting.before_breadcrumb({"category": "x"}, None) == {"category": "x"}
+def test_redact_removes_whole_paths_with_spaces() -> None:
+    assert error_reporting.redact("opening /media/My Secret Movie.mkv failed") == "opening [path] failed"
 
 
-def test_tag_values_are_redacted(monkeypatch):
-    sdk = _fake_sdk(monkeypatch)
-    monkeypatch.setenv("SENTRY_DSN", "https://k@o0.ingest.sentry.io/1")
-    assert error_reporting.init("1.6.0")
+def test_redact_removes_bare_file_names() -> None:
+    assert error_reporting.redact("Stream analysis: private-interview.WAV (3m)") == "Stream analysis: [file] (3m)"
+
+
+def test_redact_removes_ip_addresses_but_not_times() -> None:
+    text = error_reporting.redact("peer 192.0.2.1 and 2001:db8:0:0:1 at 12:30:45")
+    assert text == "peer [ip] and [ip] at 12:30:45"
+
+
+def test_tag_values_are_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
+    sdk = _enabled_fake(monkeypatch)
     error_reporting.capture_event("task.failed", level="error", reason="api_key=SECRET /a/b.wav")
     assert sdk.scope.tags["reason"] == "api_key=[scrubbed] [path]"
+
+
+def test_client_error_route_forwards_only_allowlisted_fields(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _capturing_route(monkeypatch)
+    assert client.post("/system/client-error", json={"kind": "error", "message": "m", "page": "/d"}).status_code == 204
+    assert seen == [("dashboard.js_error", {"level": "error", "kind": "error", "page": "other"})]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"not json", b"[1]", b"x" * 5000, b"[" * 2000 + b"]" * 2000],
+    ids=["not-json", "not-object", "oversized", "too-deep"],
+)
+def test_client_error_route_rejects_bad_bodies(client: TestClient, monkeypatch: pytest.MonkeyPatch, body: bytes) -> None:
+    seen = _capturing_route(monkeypatch)
+    assert client.post("/system/client-error", content=body).status_code == 204
+    assert not seen
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"kind": "unhandledrejection", "page": "/analytics"}, ("unhandledrejection", "analytics")),
+        ({"kind": "error", "page": "/"}, ("error", "dashboard")),
+        ({"kind": "sensitive-text", "page": "/secret/path"}, ("other", "other")),
+        ({"kind": ["x"], "page": 7}, ("other", "other")),
+    ],
+)
+def test_client_error_route_allowlists_kind_and_page(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, payload: dict, expected: tuple
+) -> None:
+    seen = _capturing_route(monkeypatch)
+    client.post("/system/client-error", json=payload)
+    assert (seen[0][1]["kind"], seen[0][1]["page"]) == expected
+
+
+def test_client_error_route_is_rate_limited(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _capturing_route(monkeypatch)
+    for _ in range(system_routes._CLIENT_ERROR_PER_MINUTE + 5):
+        assert client.post("/system/client-error", json={"kind": "error"}).status_code == 204
+    assert len(seen) == system_routes._CLIENT_ERROR_PER_MINUTE
+
+
+class _MemoryTransport:
+    """Collects envelopes in memory instead of sending them."""
+
+    def __init__(self) -> None:
+        self.envelopes: list = []
+
+    def items(self) -> list:
+        return [item for envelope in self.envelopes for item in envelope.items]
+
+    def item_types(self) -> list:
+        return [item.type for item in self.items()]
+
+    def events(self) -> list:
+        return [item.payload.json for item in self.items() if item.type == "event"]
+
+
+def _real_sdk_with_memory_transport() -> tuple[Any, _MemoryTransport]:
+    sentry_sdk = pytest.importorskip("sentry_sdk")
+    sentry_logging = pytest.importorskip("sentry_sdk.integrations.logging")
+    transport_mod = pytest.importorskip("sentry_sdk.transport")
+    memory = _MemoryTransport()
+
+    class Transport(transport_mod.Transport):
+        def capture_envelope(self, envelope: Any) -> None:
+            memory.envelopes.append(envelope)
+
+    options = error_reporting._init_options(DSN, "1.6.0", sentry_logging)
+    sentry_sdk.init(**options, transport=Transport)
+    return sentry_sdk, memory
+
+
+def test_init_options_are_accepted_by_the_real_sdk() -> None:
+    """The pinned sentry-sdk itself validates every keyword (a fake would accept anything)."""
+    sentry_sdk, _ = _real_sdk_with_memory_transport()
+    sentry_sdk.init(dsn=None)
+
+
+def test_real_sdk_sends_no_logs_and_redacts_error_events() -> None:
+    sentry_sdk, memory = _real_sdk_with_memory_transport()
+    try:
+        probe = logging.getLogger("wpa.sentry.probe")
+        # Built at runtime, so the stack frame's source context line holds no file name.
+        hidden = "".join(["Hid", "den"])
+        probe.info("Stream analysis: %s-name.wav", hidden)
+        probe.error("conversion failed for /media/My %s.mkv", hidden)
+        sentry_sdk.flush()
+    finally:
+        sentry_sdk.init(dsn=None)
+    assert "log" not in memory.item_types()
+    events = memory.events()
+    assert len(events) == 1
+    assert "Hidden" not in str(events[0])

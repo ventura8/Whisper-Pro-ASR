@@ -542,10 +542,11 @@ input[type="range"] {
     border: none;
 }
 
-/* Error / empty-result boxes set their own inline foreground (error, secondary), which is
+/* Error / empty-result boxes (explicit variant classes) set their own foreground (error, secondary), which is
    built for normal surfaces: give them one, so they keep their contrast in dark mode.
    Successful transcripts keep the inverse pairing above. */
-.result-box[style*="color"] {
+.result-box.result-box--error,
+.result-box.result-box--empty {
     background: var(--md-sys-color-surface-container-high);
 }
 

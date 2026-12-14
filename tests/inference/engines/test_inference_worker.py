@@ -238,9 +238,9 @@ class TestTranscribeStream:
 
         events = list(inference_worker._transcribe("u", "/clip.wav"))
 
-        assert [e["event"] for e in events] == ["info", "segment", "info", "segment"]
+        assert [e["event"] for e in events] == ["info", "info", "segment", "segment"]
         assert events[0]["info"]["language"] == "en"
-        assert events[2]["info"]["language"] == "fr"
+        assert events[1]["info"]["language"] == "fr", "the update precedes the first segment"
 
     def test_decode_params_are_forwarded_to_the_engine_untouched(self):
         """Decode params are forwarded to the engine untouched."""

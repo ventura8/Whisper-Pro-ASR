@@ -140,9 +140,9 @@ curl -s http://localhost:9000/status | jq '.tasks[] | {task_id, status, stage, s
 ### Sentry crash reporting and analytics
 
 - `modules/monitoring/error_reporting.py` is opt-in (`SENTRY_DSN`). New analytics events MUST be added to `EVENTS` and `docs/OBSERVABILITY.md` -- `capture_event()` raises on unknown names.
-- Never put audio, transcripts, file names or keys in event properties; `before_send`/`before_breadcrumb` redact paths and `key=value` secrets (breadcrumbs, exception values, log messages, tags), but don't rely on it. INFO+ log lines become breadcrumbs, so log paths at DEBUG.
+- Never put audio, transcripts, file names or keys in event properties; `before_send`/`before_breadcrumb` redact paths (including paths with spaces up to their extension), bare media/subtitle file names, IP addresses and `key=value` secrets (breadcrumbs, exception values, log messages, tags), and drop `[Security Audit]` breadcrumbs, but don't rely on it. INFO+ log lines become breadcrumbs, so log paths and file names at DEBUG only. The Sentry Logs channel stays off (`LoggingIntegration(level=None, ...)`); `uvicorn.access` is ignored for both Logs and events.
 - `sdk.init()` keywords must be valid for the pinned sentry-sdk 3.x (`data_collection`, `profile_session_sample_rate`; `send_default_pii`/`profiles_sample_rate` are rejected). `test_init_options_are_accepted_by_the_real_sdk` checks them against the real SDK; an init failure is logged and never stops startup.
-- `/system/client-error` forwards only `kind` and `page` (never free text), streams at most 4 KB, and is limited to 30 reports/minute server-side.
+- `/system/client-error` forwards only an allowlisted `kind` (`error`/`unhandledrejection`) and a `page` mapped to `dashboard`/`analytics` (anything else becomes `other`); the message is never sent. It streams at most 4 KB and accepts 30 reports/minute server-side.
 - Dashboard JS errors go through `dashboard/core/error_reporter.js` -> `POST /system/client-error`; keep it first in both JS manifests.
 
 ### Visual system: Material 3 Expressive
