@@ -152,17 +152,27 @@ def _redact_message(event: dict[str, Any]) -> None:
         event["message"] = redact(event["message"])
 
 
+def _scrub_request(request: Any) -> None:
+    """Bodies, cookies, the query (also inside the URL: it can carry local_path), unsafe headers, env."""
+    if not isinstance(request, dict):
+        return
+    for key in ("data", "cookies", "query_string", "env"):
+        request.pop(key, None)
+    url = request.get("url")
+    if isinstance(url, str):
+        request["url"] = url.split("?", 1)[0]
+    headers = request.get("headers")
+    if isinstance(headers, dict):
+        request["headers"] = _safe_headers(headers)
+
+
+def _safe_headers(headers: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in headers.items() if str(key).lower() in _SAFE_HEADERS}
+
+
 def before_send(event: dict[str, Any], _hint: Any) -> dict[str, Any]:
     """Drop request bodies, secrets and file paths before an event leaves the process."""
-    request = event.get("request")
-    if isinstance(request, dict):
-        request.pop("data", None)
-        request.pop("cookies", None)
-        request.pop("query_string", None)
-        headers = request.get("headers")
-        if isinstance(headers, dict):
-            request["headers"] = {key: value for key, value in headers.items() if str(key).lower() in _SAFE_HEADERS}
-        request.pop("env", None)
+    _scrub_request(event.get("request"))
     event.pop("user", None)
     _scrub(event.get("extra"))
     _redact_breadcrumbs(event)

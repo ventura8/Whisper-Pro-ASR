@@ -163,6 +163,14 @@ def test_before_send_scrubs_request_and_user() -> None:
     assert out["request"]["headers"] == {"Accept": "a"}
 
 
+def test_before_send_drops_the_query_from_the_request_url() -> None:
+    """The SDK also puts the query in request.url, where local_path would carry a media path."""
+    event = {
+        "request": {"url": "http://host/asr?local_path=/media/films/x.mkv&output=srt", "query_string": "local_path=/media/films/x.mkv"}
+    }
+    assert error_reporting.before_send(event, None)["request"]["url"] == "http://host/asr"
+
+
 def test_before_send_scrubs_extra() -> None:
     assert error_reporting.before_send({"extra": {"api_key": "s"}}, None)["extra"]["api_key"] == "[scrubbed]"
     assert error_reporting.before_send({"extra": None}, None) == {"extra": None}
