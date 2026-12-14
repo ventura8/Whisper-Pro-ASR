@@ -23,6 +23,18 @@ def create_engine(engine_type: str, model_id: str, unit: dict) -> BaseASREngine:
     if engine_registry.is_nemo_engine(engine_type):
         return _create_nemo_engine(engine_type, model_id, unit)
 
+    _CLOUD_PROVIDER_MAP = {
+        engine_registry.ENGINE_CLOUD_WHISPER: None,
+        engine_registry.ENGINE_GROQ: "groq",
+        engine_registry.ENGINE_CLOUDFLARE: "cloudflare",
+        engine_registry.ENGINE_HF_INFERENCE: "hf-inference",
+    }
+    if engine_type in _CLOUD_PROVIDER_MAP:
+        provider = _CLOUD_PROVIDER_MAP[engine_type]
+        logger.info("[EngineFactory] Loading CloudWhisperEngine (provider=%s, fallback=%s)", provider or "cascade", unit["name"])
+        cloud_engine = importlib.import_module("modules.inference.engines.cloud_whisper_engine")
+        return cloud_engine.CloudWhisperEngine(model_id, device=unit["id"], provider=provider)
+
     if engine_type == engine_registry.ENGINE_NVIDIA_NIM:
         logger.info("[EngineFactory] Loading NvidiaNimWhisperEngine (fallback=%s)", unit["name"])
         nim_engine = importlib.import_module("modules.inference.engines.nvidia_nim_engine")
@@ -30,6 +42,18 @@ def create_engine(engine_type: str, model_id: str, unit: dict) -> BaseASREngine:
 
     if engine_type == engine_registry.ENGINE_INTEL_WHISPER:
         engine_type = _resolve_intel_whisper_engine(engine_type, unit)
+
+    _CLOUD_PROVIDER_MAP = {
+        engine_registry.ENGINE_CLOUD_WHISPER: None,
+        engine_registry.ENGINE_GROQ: "groq",
+        engine_registry.ENGINE_CLOUDFLARE: "cloudflare",
+        engine_registry.ENGINE_HF_INFERENCE: "hf-inference",
+    }
+    if engine_type in _CLOUD_PROVIDER_MAP:
+        provider = _CLOUD_PROVIDER_MAP[engine_type]
+        logger.info("[EngineFactory] Loading CloudWhisperEngine (provider=%s, fallback=%s)", provider or "cascade", unit["name"])
+        cloud_engine = importlib.import_module("modules.inference.engines.cloud_whisper_engine")
+        return cloud_engine.CloudWhisperEngine(model_id, device=unit["id"], provider=provider)
 
     if engine_type == engine_registry.ENGINE_NVIDIA_NIM:
         logger.info("[EngineFactory] Loading NvidiaNimWhisperEngine (fallback=%s)", unit["name"])
