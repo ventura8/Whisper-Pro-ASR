@@ -442,7 +442,129 @@ def _build_hardware_unit_statuses(tasks: list[dict[str, Any]]) -> list[dict[str,
             unit, preprocessor_pool.observed_preprocessor_for_unit(model_manager.PREPROCESSOR_POOL, unit_id)
         )
         units.append(unit_copy)
+    # Cloud providers are appended as display-only cards; config.HARDWARE_UNITS (and so
+    # scheduling) is untouched.
+    units.extend(_build_cloud_provider_statuses(tasks))
     return units
+
+
+#: Human labels for CloudWhisperEngine provider ids.
+_CLOUD_PROVIDER_LABELS = {
+    "groq": "Groq",
+    "nvidia-nim": "NVIDIA NIM",
+    "groq-turbo": "Groq Turbo",
+    "cloudflare": "Cloudflare Workers AI",
+    "hf-inference": "HF Inference",
+}
+
+
+def _cloud_engines_in_pool() -> list[tuple[Any, Any]]:
+    """(unit_id, engine) for every loaded engine that exposes CloudWhisperEngine state.
+
+    Duck-typed (``order`` + ``_cooldowns``) so an IsolatedEngine proxy, whose state lives in
+    a worker process, is simply skipped rather than misreported.
+    """
+    found = []
+    for unit_id, engine in list(model_manager.MODEL_POOL.items()):
+        if isinstance(getattr(engine, "order", None), list) and isinstance(getattr(engine, "_cooldowns", None), dict):
+            found.append((unit_id, engine))
+    return found
+
+
+def _cloud_probe_engine() -> Any:
+    """A throwaway CloudWhisperEngine used only to read env-derived provider config.
+
+    Construction only reads environment variables (no network, no model load).
+    """
+    try:
+        from modules.inference.engines import cloud_whisper_engine
+
+        return cloud_whisper_engine.CloudWhisperEngine("", device="CPU")
+    except Exception as exc:  # optional deps missing, etc. -- never break the dashboard
+        logger.debug("Cloud provider probe unavailable: %s", exc)
+        return None
+
+
+def _cloud_provider_model(engine: Any, provider: str) -> str:
+    models = {
+        "groq": getattr(engine, "groq_model", ""),
+        "groq-turbo": getattr(engine, "groq_turbo_model", ""),
+        "nvidia-nim": "whisper-large-v3",
+        "cloudflare": getattr(engine, "cloudflare_model", ""),
+        "hf-inference": getattr(engine, "hf_model", ""),
+    }
+    return str(models.get(provider) or "")
+
+
+def _cloud_busy_providers(tasks: list[dict[str, Any]], live: list[tuple[Any, Any]]) -> set[str]:
+    """Best estimate of the provider serving each active ASR task on a cloud engine.
+
+    The engine does not record its in-flight provider, so the first currently ready provider
+    in its cascade -- the one it would try first -- is taken as the busy one.
+    """
+    busy: set[str] = set()
+    for unit_id, engine in live:
+        if not _is_whisper_unit_active(tasks, unit_id):
+            continue
+        for provider in engine.order:
+            try:
+                if engine._is_ready(provider):
+                    busy.add(provider)
+                    break
+            except Exception:
+                continue
+    return busy
+
+
+def _build_cloud_provider_statuses(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Resource cards for configured external cloud ASR providers (API key present)."""
+    live = _cloud_engines_in_pool()
+    probe = live[0][1] if live else _cloud_probe_engine()
+    if probe is None:
+        return []
+
+    order: list[str] = []
+    for engine in [e for _, e in live] or [probe]:
+        order.extend(p for p in engine.order if p not in order)
+
+    now = time.monotonic()
+    busy = _cloud_busy_providers(tasks, live)
+    cards = []
+    for provider in order:
+        try:
+            if not probe._is_configured(provider):
+                continue
+        except Exception:
+            continue
+        deadline = max((float(e._cooldowns.get(provider, 0.0)) for _, e in live), default=0.0)
+        remaining = max(0.0, deadline - now)
+        if provider in busy:
+            status = "busy"
+        elif remaining > 0:
+            status = "cooling down"
+        else:
+            status = "ready"
+        label = _CLOUD_PROVIDER_LABELS.get(provider, provider)
+        model = _cloud_provider_model(probe, provider)
+        cards.append(
+            {
+                "id": f"cloud:{provider}",
+                "type": "CLOUD",
+                "name": f"{label} · {model}" if model else label,
+                "is_cloud": True,
+                "provider": provider,
+                "provider_label": label,
+                "model": model,
+                "cloud_status": status,
+                "cooldown_remaining_sec": round(remaining, 1),
+                "whisper_status": status,
+                "uvr_status": "n/a",
+                # Shape matches execution_status so the existing chip renders it.
+                "asr_execution": {"device": label, "measured": bool(live), "fallback": False},
+                "uvr_execution": None,
+            }
+        )
+    return cards
 
 
 def _resolve_whisper_unit_status(tasks: list[dict[str, Any]], unit_id: Any) -> str:
