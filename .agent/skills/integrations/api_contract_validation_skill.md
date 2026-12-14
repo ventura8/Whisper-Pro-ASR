@@ -18,7 +18,7 @@ Protect external API compatibility for:
 1. Verify media input modes: `audio_file` and `local_path`.
 2. Verify standardization assumptions: 16kHz mono WAV pipeline for ASR and detect flow.
 3. Verify `/asr` parameter forwarding (`initial_prompt`, `vad_filter`, `word_timestamps`, diarization fields).
-4. Verify subtitle controls (`max_line_width`, `max_line_count`) affect SRT/VTT output.
+4. Verify subtitle controls (`max_line_width`, `max_line_count`) affect SRT/VTT output, and that no SRT/VTT cue is ever empty: segments a post-processing filter empties are removed, and the writers skip any segment without text.
 5. Verify expected status codes & access controls:
    - `400` for malformed input, invalid/disallowed `ASR_MODEL`, invalid `ASR_DEVICE`, out-of-bounds retention settings, or media handling failures
    - `401` for missing/invalid API key when `API_KEY` or `ADMIN_API_KEY` is configured, including `GET /logs/download` when `ADMIN_API_KEY` protection is enabled. `ADMIN_API_KEY` is a distinct credential with no `API_KEY` fallback.
