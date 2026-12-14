@@ -76,8 +76,13 @@ def get_cors_origins() -> list[str]:
 
 
 def get_api_key() -> str:
-    """Retrieve global API key from environment."""
-    return os.environ.get("API_KEY", os.environ.get("WHISPER_API_KEY", "")).strip()
+    """Retrieve global API key from environment.
+
+    An empty ``API_KEY`` counts as unset, so ``WHISPER_API_KEY`` still applies: compose
+    forwards ``API_KEY=${API_KEY:-}``, which would otherwise hide the alias and leave a
+    deployment that uses it unauthenticated.
+    """
+    return (os.environ.get("API_KEY", "").strip() or os.environ.get("WHISPER_API_KEY", "")).strip()
 
 
 def get_admin_api_key() -> str:

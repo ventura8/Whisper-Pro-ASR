@@ -334,3 +334,12 @@ def test_log_unauthenticated_exposure_warning_silent_when_both_keys_set():
         with mock.patch.object(security.logger, "warning") as mock_warn:
             security.log_unauthenticated_exposure_warning()
     mock_warn.assert_not_called()
+
+
+def test_an_empty_api_key_falls_back_to_whisper_api_key():
+    """Compose forwards API_KEY=${API_KEY:-}; an empty value must not hide the WHISPER_API_KEY alias."""
+    with mock.patch.dict("os.environ", {"API_KEY": "", "WHISPER_API_KEY": "legacy"}, clear=True):
+        assert security.get_api_key() == "legacy"
+        assert security.verify_api_request(_create_mock_request({"X-API-Key": "wrong"})) is not None
+    with mock.patch.dict("os.environ", {"API_KEY": "main", "WHISPER_API_KEY": "legacy"}, clear=True):
+        assert security.get_api_key() == "main"
