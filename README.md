@@ -77,6 +77,9 @@ services:
     # If using WSL2 AMD detection, also apply `docker-compose.wsl.yml` to mount `/usr/lib/wsl:/usr/lib/wsl:ro` (WSL driver libraries, read-only).
     
     environment:
+      # --- [AUTHENTICATION] --- set both in .env when the port is reachable from other machines
+      - API_KEY=${API_KEY:-}
+      - ADMIN_API_KEY=${ADMIN_API_KEY:-}
       # --- [SSD WRITE PROTECTION] ---
       - WHISPER_TEMP_DIR=/tmp/whisper
 
