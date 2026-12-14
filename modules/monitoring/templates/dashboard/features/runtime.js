@@ -180,7 +180,34 @@ function _engineRow(labelKey, status, execution) {
                         </div>`;
 }
 
+// External cloud ASR providers (Groq, NVIDIA NIM, ...) ride along in hardware_units as
+// display-only cards: no telemetry, no vocal isolation, just cascade state.
+const CLOUD_STATUS_CLASSES = { ready: 'status-idle', busy: 'status-used', 'cooling down': 'status-used' };
+
+function _renderCloudCard(unit) {
+    const status = String(unit.cloud_status || unit.whisper_status || 'ready');
+    const statusClass = CLOUD_STATUS_CLASSES[status] || 'status-idle';
+    const cooldown = Number(unit.cooldown_remaining_sec) || 0;
+    const statusText = status === 'cooling down' && cooldown > 0 ? `Cooling down (${Math.ceil(cooldown)}s)` : status.charAt(0).toUpperCase() + status.slice(1);
+    const safeLabel = escapeHtml(unit.provider_label ?? unit.provider ?? 'Cloud');
+    const safeModel = escapeHtml(unit.model || unit.name || '');
+    return `
+                <div class="hw-card hw-card-cloud">
+                    <div class="hw-card-title"><span class="material-icons-sharp" style="font-size:12px">cloud</span> CLOUD</div>
+                    <div style="font-size: 11px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 2px;" title="${safeLabel} · ${safeModel}">${safeLabel}</div>
+                    <div style="font-size: 10px; opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 2px;">${safeModel}</div>
+                    <div class="hw-card-status ${statusClass}" style="margin-bottom: 6px;">${escapeHtml(statusText)}</div>
+                    <div style="display: flex; flex-direction: column; gap: 4px; align-items: flex-start;">
+${_engineRow('asr', status, unit.asr_execution)}
+                    </div>
+                </div>
+            `;
+}
+
 function _renderHardwareCard(unit, data) {
+    if (unit.is_cloud) {
+        return _renderCloudCard(unit);
+    }
     const usage = _resolveHardwareUsage(unit, data);
     const { statusText, statusClass } = _hardwareUsageBadge(usage.isUsed);
     const safeType = escapeHtml(unit.type ?? 'Unknown');
@@ -201,7 +228,11 @@ ${_engineRow('uvr', unit.uvr_status, unit.uvr_execution)}
 function _resolveHardwareUsage(unit, data) {
     const telemetry = data.telemetry || {};
     const tasks = data.tasks || [];
-    const usedFromTask = _isUnitUsedByActiveTask(unit.id, tasks);
+    // A cloud-engine unit's slot is held while a cloud provider does the ASR, so the task
+    // alone does not mean this card is working: trust the backend's per-stage attribution.
+    const usedFromTask = unit.cloud_offloaded
+        ? _isOffloadedUnitBusy(unit)
+        : _isUnitUsedByActiveTask(unit.id, tasks);
     const usedWithUtil = _applyHardwareUtil(usedFromTask, unit.id, telemetry);
     const kind = _hardwareKind(unit);
     return _hardwareKindVisual(kind, unit, usedWithUtil, telemetry, tasks);
@@ -209,6 +240,10 @@ function _resolveHardwareUsage(unit, data) {
 
 function _isUnitUsedByActiveTask(unitId, tasks) {
     return tasks.some((task) => String(task.unit_id) === String(unitId) && task.status === 'active');
+}
+
+function _isOffloadedUnitBusy(unit) {
+    return unit.whisper_status === 'busy' || unit.uvr_status === 'busy';
 }
 
 function _applyHardwareUtil(isUsed, unitId, telemetry) {

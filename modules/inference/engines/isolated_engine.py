@@ -18,7 +18,7 @@ import threading
 from collections.abc import Iterator
 from typing import Any, Optional
 
-from modules.inference.engines import inference_worker, worker_channel, worker_runtime
+from modules.inference.engines import cloud_provider_state, cloud_request_policy, inference_worker, worker_channel, worker_runtime
 from modules.inference.engines.base import BaseASREngine, InferenceInfo, SegmentWrapper
 
 logger = logging.getLogger(__name__)
@@ -97,6 +97,10 @@ class IsolatedEngine(BaseASREngine):
     #: of an instance and would claim to be a proxy.
     IS_ISOLATED_ENGINE = True
 
+    #: Class default so a proxy built without __init__ (tests, partial construction) is a
+    #: local engine; __init__ sets the real answer from the engine registry.
+    is_cloud = False
+
     def __init__(self, engine_type: str, model_id: str, unit: dict) -> None:
         self.engine_type = engine_type
         self.model_id = model_id
@@ -104,6 +108,9 @@ class IsolatedEngine(BaseASREngine):
         # Through importlib for the reason _worker_env gives: a module-level import of
         # modules.core here closes an import cycle at load.
         registry = importlib.import_module("modules.core.engine_registry")
+        #: Cloud engines (CLOUD-WHISPER & co.) keep cooldowns and live activity in the shared
+        #: cloud_provider_state registry; the worker publishes it so cloud_state() can answer.
+        self.is_cloud = registry.is_cloud_engine(engine_type)
         self._channel = channel_for(registry.worker_key(engine_type, unit.get("type", "")))
         self.handle, self._generation = self._load()
         #: The device the worker's engine actually settled on. Read once per load rather
@@ -151,7 +158,33 @@ class IsolatedEngine(BaseASREngine):
         if unit_type:
             env["ASR_DEVICE"] = unit_type
         env["ASR_COMPUTE_TYPE"] = str(getattr(config, "COMPUTE_TYPE", "AUTO"))
+        if self.is_cloud:
+            # The worker's memory is invisible to the dashboard and its channel is held for a
+            # whole transcription stream, so it publishes cloud state to a shared directory.
+            env[cloud_provider_state.STATE_DIR_ENV] = cloud_provider_state.enable_sharing()
         return env
+
+    def _policy_args(self) -> dict[str, Any]:
+        """Per-request cloud policy for the worker, which cannot see this thread's context."""
+        if self.is_cloud and cloud_request_policy.is_local_only():
+            return {"local_only": True}
+        return {}
+
+    def cloud_state(self) -> Optional[dict[str, Any]]:
+        """Live cloud state published by the worker (None for a local engine).
+
+        Answered from the shared registry, never over the channel: the channel lock is held
+        for the whole of a streaming transcription, which is exactly when the dashboard asks.
+        """
+        if not self.is_cloud:
+            return None
+        key = self.unit["id"]
+        return {
+            "active_providers": cloud_provider_state.active_providers(key),
+            "cooldowns": {},
+            "local_fallback": cloud_provider_state.fallback_active(key),
+            "fallback_loaded": cloud_provider_state.fallback_loaded(key),
+        }
 
     def _load(self) -> tuple[str, int]:
         return self._channel.call_with_generation(
@@ -205,7 +238,7 @@ class IsolatedEngine(BaseASREngine):
             "word_timestamps": word_timestamps,
             **kwargs,
         }
-        stream = self._channel.stream("transcribe", handle=self.handle, audio_path=audio_path, params=params)
+        stream = self._channel.stream("transcribe", handle=self.handle, audio_path=audio_path, params=params, **self._policy_args())
 
         info = self._read_leading_info(stream)
         return self._iter_segments(stream, info), info
@@ -245,7 +278,7 @@ class IsolatedEngine(BaseASREngine):
         if not isinstance(audio, str):
             raise TypeError("IsolatedEngine.detect_language requires an audio path, not decoded samples")
         self._ensure_loaded()
-        result = self._channel.call("detect_language", handle=self.handle, audio_path=audio)
+        result = self._channel.call("detect_language", handle=self.handle, audio_path=audio, **self._policy_args())
         return result["language"], result["probability"], result["all_probs"]
 
     def detect_language_batch(self, audio_path: str, segment_count: int) -> Iterator[dict[str, Any]]:
@@ -260,6 +293,7 @@ class IsolatedEngine(BaseASREngine):
             handle=self.handle,
             audio_path=audio_path,
             segment_count=segment_count,
+            **self._policy_args(),
         )
         try:
             for event in stream:
@@ -281,6 +315,7 @@ class IsolatedEngine(BaseASREngine):
             handle=self.handle,
             audio_path=audio_path,
             regions=regions,
+            **self._policy_args(),
         )
         try:
             for event in stream:

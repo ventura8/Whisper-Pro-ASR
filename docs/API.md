@@ -57,7 +57,11 @@ Detect audio language with **High Priority**. All ingested audio is automaticall
 - Under hardware saturation, detect-language can preempt standard ASR work at cooperative checkpoints.
 - Priority synchronization waits remain indefinite under saturation and do not fail just because a scheduler timeout elapses; requests stay queued until handoff is available.
 
-**Parameters**: `audio_file` (upload) OR `local_path` (server path)
+**Parameters**: `audio_file` (upload) OR `local_path` (server path); optional `local_only` (bool, default `false`).
+
+`local_only=true` keeps the audio on the host: with a cloud ASR engine (`CLOUD-WHISPER`, `GROQ`, `NVIDIA-NIM`, `CLOUDFLARE`, `HF-INFERENCE`) detection skips every external provider and runs on local hardware (UVR + the unit's local fallback engine). `PRIVACY_MODE=true` on the server forces the same for every request. A `local_only` request is never coalesced with a concurrent request for the same file that may have been answered in the cloud.
+
+With a cloud engine and a ready provider, detection runs cloud-first without claiming a hardware unit (no preemption of running work). If every provider becomes unavailable mid-scan, votes already collected are kept; only a scan with no valid vote falls back to the local path. A provider that answers without a language (silence, music) counts as a no-speech window, not as an outage.
 
 **Success Response (JSON)**:
 
@@ -119,6 +123,7 @@ local-path optimisation must then list their media roots explicitly.
 | `vad_filter` | bool | `true` | Enable Voice Activity Detection filtering. On `INTEL-WHISPER`, segment times are corrected only when this is on, `INTEL_SEGMENT_TIMING` is on (the default), and VAD succeeded; otherwise they are the decoder's own. |
 | `word_timestamps` | bool | `false` | Include word-level timestamps |
 | `subtitle_highlight_words` | bool | `false` | Highlight active word in SRT/VTT (enables `word_timestamps` automatically) |
+| `local_only` | bool | `false` | Force local hardware for this request (auto language detection and transcription) even when a cloud ASR engine is configured; audio is never sent to an external provider. `PRIVACY_MODE=true` forces this server-wide. |
 | `diarize` | bool | `false` | Enable speaker diarization (WhisperX) |
 | `min_speakers` | int | - | Minimum expected speakers (diarization) |
 | `max_speakers` | int | - | Maximum expected speakers (diarization) |

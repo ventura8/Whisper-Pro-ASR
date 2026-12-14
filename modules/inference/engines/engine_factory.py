@@ -16,12 +16,27 @@ logger = logging.getLogger(__name__)
 utils = core_utils
 
 
+def _create_cloud_engine(engine_type: str, model_id: str, unit: dict) -> BaseASREngine:
+    """Cloud engines (provider map in engine_registry.CLOUD_ENGINE_PROVIDERS); the unit is the local fallback."""
+    if engine_type == engine_registry.ENGINE_NVIDIA_NIM:
+        logger.info("[EngineFactory] Loading NvidiaNimWhisperEngine (fallback=%s)", unit["name"])
+        nim_engine = importlib.import_module("modules.inference.engines.nvidia_nim_engine")
+        return nim_engine.NvidiaNimWhisperEngine(model_id, device=unit["id"])
+    provider = engine_registry.CLOUD_ENGINE_PROVIDERS[engine_type]
+    logger.info("[EngineFactory] Loading CloudWhisperEngine (provider=%s, fallback=%s)", provider or "cascade", unit["name"])
+    cloud_engine = importlib.import_module("modules.inference.engines.cloud_whisper_engine")
+    return cloud_engine.CloudWhisperEngine(model_id, device=unit["id"], provider=provider)
+
+
 def create_engine(engine_type: str, model_id: str, unit: dict) -> BaseASREngine:
     """Factory method to instantiate the correct ASR engine wrapper."""
     engine_type = engine_registry.normalize_and_validate_engine(engine_type)
 
     if engine_registry.is_nemo_engine(engine_type):
         return _create_nemo_engine(engine_type, model_id, unit)
+
+    if engine_registry.is_cloud_engine(engine_type):
+        return _create_cloud_engine(engine_type, model_id, unit)
 
     if engine_type == engine_registry.ENGINE_INTEL_WHISPER:
         engine_type = _resolve_intel_whisper_engine(engine_type, unit)

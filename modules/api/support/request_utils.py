@@ -344,6 +344,22 @@ def apply_worker_context_from_dict(worker_context: dict) -> None:
     utils.THREAD_CONTEXT.caller_info = worker_context["caller_info"]
     utils.THREAD_CONTEXT.input_flags = worker_context.get("input_flags")
     utils.THREAD_CONTEXT.audio_source_mode = worker_context.get("audio_source_mode")
+    utils.THREAD_CONTEXT.local_only = bool(worker_context.get("local_only"))
+
+
+_TRUTHY = ("true", "1", "yes", "on")
+
+
+def parse_local_only(query_params, form_data) -> bool:
+    """The per-request ``local_only`` opt-out of cloud ASR providers (query or form field).
+
+    True forces the whole request -- detection and transcription -- onto local hardware even
+    when a cloud engine is configured; PRIVACY_MODE forces the same deployment-wide.
+    """
+    value = query_params.get("local_only")
+    if value in (None, ""):
+        value = form_data.get("local_only")
+    return str(value or "").strip().lower() in _TRUTHY
 
 
 def log_audio_source_mode(worker_context: dict) -> None:
@@ -385,8 +401,13 @@ def handle_error(err, context="ASR"):
     return msg, status_code
 
 
-def initialize_task_context(local_path=None, audio_file=None, is_priority=False, video_file=None):
-    """Shared initialization logic for transcription and detection tasks."""
+def initialize_task_context(local_path=None, audio_file=None, is_priority=False, video_file=None, preempt=True):
+    """Shared initialization logic for transcription and detection tasks.
+
+    ``preempt=False`` registers a priority task without pausing a running one; the
+    pipeline requests the deferred preemption only if it ends up needing local hardware
+    (cloud-first language detection).
+    """
     source_path, upload_temp, display_name = prepare_source_path(local_path, audio_file, video_file)
     if display_name:
         utils.THREAD_CONTEXT.filename = display_name
@@ -403,7 +424,7 @@ def initialize_task_context(local_path=None, audio_file=None, is_priority=False,
     model_manager.update_task_metadata(video_duration=duration)
 
     if is_priority:
-        model_manager.wait_for_priority()
+        model_manager.wait_for_priority(preempt=preempt)
     return source_path, upload_temp, None
 
 

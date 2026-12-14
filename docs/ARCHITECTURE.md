@@ -147,6 +147,53 @@ graph TD
     end
 ```
 
+**Cloud-first detection (CLOUD-WHISPER, GROQ, NVIDIA-NIM, CLOUDFLARE, HF-INFERENCE).** When the
+unit's engine is a cloud engine and a provider of `CLOUD_WHISPER_ORDER` is configured and out of
+cooldown, the priority task registers its priority token *without* preempting
+(`wait_for_priority(preempt=False)`), builds the montage (CPU FFmpeg), and votes on it through
+`CloudOnlyDetector` (`modules/inference/pipeline/cloud_detection.py`) -- no hardware unit is
+acquired, UVR is skipped, and the running transcription (typically itself a cloud task that is
+not using the card) is not paused. The task shows `status=active` with no `unit_id` while the
+provider works. Only when every provider is unavailable (`CloudProvidersUnavailable`) does the
+pipeline call `scheduler.request_priority_preemption()` (one-shot, deferred) and fall through
+to the unit-scoped path above: preemption, UVR, then the engine's local fallback -- local
+hardware is the last step of the cascade, never the first.
+
+Edge-case contract of the cloud path:
+
+- **One readiness check.** `/detect-language` resolves `cloud_detection_engine()` once and hands
+  it to `run_voting_detection(..., cloud_engine=...)`; the pipeline never re-checks, so a provider
+  going into cooldown in between cannot pause a running task for a request that never needed a unit.
+- **Deferred tokens are not counted.** `wait_for_priority(preempt=False)` leaves
+  `STATE.priority_requests` untouched (standard tasks keep acquiring units);
+  `request_priority_preemption()` counts the token and preempts only on local fallback, and
+  `release_priority()` decrements only a counted token.
+- **Partial votes survive.** If the cascade is exhausted after some montage windows answered,
+  `language_detection_core._detect_segments` keeps those votes (the `IS_CLOUD_UNAVAILABLE`
+  class marker on `CloudProvidersUnavailable`); only a scan with no vote falls back locally. A
+  provider answering without a language yields a no-speech window, not an outage.
+- **Status.** Only a true priority task is relabelled `queued` / "Waiting for Priority Slot" after
+  a failed cloud scan; a standard `/asr` auto-detection keeps its status and waits for hardware
+  like any standard task.
+- **Shared provider state.** `modules/inference/engines/cloud_provider_state.py` holds provider
+  cooldowns (wall-clock deadlines), refcounted per-unit activity, local-fallback flags and the
+  bounded detection semaphore (`CLOUD_DETECT_MAX_CONCURRENCY`) for every `CloudWhisperEngine` --
+  pooled engines, the detector and the dashboard probes. With `ASR_ISOLATE_ENGINES=true` the
+  parent enables a per-process snapshot directory (`WHISPER_CLOUD_STATE_DIR`) that workers publish
+  to, so `IsolatedEngine.cloud_state()` and `modules/monitoring/cloud_telemetry.py` show the real
+  provider, cooldowns and local fallback without using the (stream-locked) worker channel.
+- **Thread safety.** Each thread gets its own `requests.Session`; the fallback engine and NIM
+  client are built under the engine lock.
+- **Local fallback routing** (`cloud_local_fallback.py`): CUDA -> Faster-Whisper on the GPU, AMD
+  -> openai-whisper (ROCm torch when present), Intel GPU/NPU -> IntelWhisperEngine only when an
+  OpenVINO IR directory is found (otherwise Faster-Whisper on the CPU, logged), CPU -> Faster-Whisper.
+  The fallback is released after `CLOUD_FALLBACK_IDLE_SEC` once the cloud serves again, and the
+  idle purge also unloads the cloud detection engines.
+- **Privacy.** `PRIVACY_MODE=true` or a per-request `local_only=true` makes every cloud engine
+  skip its providers (`cloud_request_policy.py`); IsolatedEngine forwards the flag to the worker.
+- **Language codes.** `cloud_language.normalize_language` unwraps list-like strings (`"['en']"`)
+  and returns None for anything unrecognised instead of passing it through.
+
 ---
 
 ## 🔒 Granular Resource Orchestration

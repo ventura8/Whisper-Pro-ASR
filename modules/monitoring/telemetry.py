@@ -12,7 +12,7 @@ from typing import Any
 from modules.core import config, logging_setup, model_provisioning, utils
 from modules.inference import scheduler
 from modules.inference.runtime import model_manager, preprocessor_pool
-from modules.monitoring import execution_status, history_manager, metrics_discovery
+from modules.monitoring import cloud_telemetry, execution_status, history_manager, metrics_discovery
 
 logger = logging.getLogger(__name__)
 SERVICE_START_TIME: float = time.time()
@@ -425,7 +425,15 @@ def _count_task_statuses(tasks: list[dict[str, Any]]) -> tuple[int, int]:
 
 
 def _build_hardware_unit_statuses(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Hardware Resource Pool cards in execution (cascade) order.
+
+    When a unit runs a cloud ASR engine, the configured cloud providers are listed first in
+    the order they are tried, and the local units -- the fallback -- follow below them. A task
+    occupying a cloud unit's scheduler slot is attributed to the provider serving it; the
+    local card only shows Inference busy when the request actually fell back to it.
+    """
     units = []
+    cloud_slots: list[dict[str, Any]] = []
     for unit in config.HARDWARE_UNITS:
         unit_copy = unit.copy()
         unit_id = unit["id"]
@@ -441,8 +449,12 @@ def _build_hardware_unit_statuses(tasks: list[dict[str, Any]]) -> list[dict[str,
         unit_copy["uvr_execution"] = execution_status.uvr_execution(
             unit, preprocessor_pool.observed_preprocessor_for_unit(model_manager.PREPROCESSOR_POOL, unit_id)
         )
+        slot = cloud_telemetry.cloud_slot_for_unit(unit, _is_whisper_unit_active(tasks, unit_id))
+        if slot is not None:
+            cloud_slots.append(slot)
+            cloud_telemetry.apply_cloud_offload_status(unit_copy, slot)
         units.append(unit_copy)
-    return units
+    return cloud_telemetry.order_with_cloud_cards(units, cloud_slots)
 
 
 def _resolve_whisper_unit_status(tasks: list[dict[str, Any]], unit_id: Any) -> str:
