@@ -113,12 +113,9 @@ def run_voting_detection(audio_path, model_manager, start_time=None):
     """
     duration = utils.get_audio_duration(audio_path) or 300
     scans = _get_sampling_target(duration)
-    logger.info(
-        "[LD] Target: %s | Duration: %s | Density: %d segments",
-        os.path.basename(audio_path),
-        utils.format_duration(duration),
-        scans,
-    )
+    # The file name stays at DEBUG: INFO+ lines become Sentry breadcrumbs when SENTRY_DSN is set.
+    logger.debug("[LD] Target: %s", os.path.basename(audio_path))
+    logger.info("[LD] Duration: %s | Density: %d segments", utils.format_duration(duration), scans)
     offsets = _generate_sampling_tasks(audio_path, duration, scans)
 
     return _execute_batch_scan(audio_path, offsets, model_manager, scans, start_time)

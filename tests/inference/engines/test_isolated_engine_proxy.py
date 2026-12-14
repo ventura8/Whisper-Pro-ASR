@@ -216,7 +216,7 @@ class TestTranscribeStreamFraming:
         assert [s.text for s in segments] == ["un", "deux"]
         assert (info.language, info.language_probability) == ("fr", 0.9)
 
-    def test_a_pause_after_the_first_segment_already_sees_the_settled_language(self):
+    def test_a_pause_after_the_first_segment_already_sees_the_settled_language(self) -> None:
         """The worker sends the update before the segment, so stopping after one segment suffices."""
         channel = FakeChannel(
             events=[

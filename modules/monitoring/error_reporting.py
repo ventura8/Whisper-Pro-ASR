@@ -41,7 +41,15 @@ _FILENAME_RE = re.compile(
     re.IGNORECASE,
 )
 # IPv4/IPv6 addresses (admin audit lines log the client peer and X-Forwarded-For).
-_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{0,4}\b")
+# Full IPv6 needs 3+ colons (a 12:30:45 time has two); compressed IPv6 always contains "::".
+_IP_RE = re.compile(
+    r"\b(?:\d{1,3}\.){3}\d{1,3}\b"
+    r"|\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{0,4}\b"
+    r"|(?<![\w:])(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?(?![\w:])"
+)
+# Request headers kept on an event; everything else (client IPs in X-Forwarded-For /
+# X-Real-IP, auth, cookies, user agent) is dropped.
+_SAFE_HEADERS = frozenset({"accept", "content-type", "content-length"})
 _SECRET_RE = re.compile(r"(?i)\b(api[_-]?key|admin[_-]?api[_-]?key|token|authorization|password|secret|dsn)\b\s*[=:]\s*\S+")
 
 _STATE: dict[str, Any] = {"sdk": None}
@@ -124,7 +132,10 @@ def before_send(event: dict[str, Any], _hint: Any) -> dict[str, Any]:
         request.pop("data", None)
         request.pop("cookies", None)
         request.pop("query_string", None)
-        _scrub(request.get("headers"))
+        headers = request.get("headers")
+        if isinstance(headers, dict):
+            request["headers"] = {key: value for key, value in headers.items() if str(key).lower() in _SAFE_HEADERS}
+        request.pop("env", None)
     event.pop("user", None)
     _scrub(event.get("extra"))
     _redact_breadcrumbs(event)

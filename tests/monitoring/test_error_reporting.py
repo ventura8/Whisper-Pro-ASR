@@ -154,7 +154,7 @@ def test_before_send_scrubs_request_and_user() -> None:
     }
     out = error_reporting.before_send(event, None)
     assert "data" not in out["request"] and "user" not in out
-    assert out["request"]["headers"] == {"Authorization": "[scrubbed]", "Accept": "a"}
+    assert out["request"]["headers"] == {"Accept": "a"}
 
 
 def test_before_send_scrubs_extra() -> None:
@@ -201,6 +201,10 @@ def test_redact_removes_whole_paths_with_spaces() -> None:
 
 def test_redact_removes_bare_file_names() -> None:
     assert error_reporting.redact("Stream analysis: private-interview.WAV (3m)") == "Stream analysis: [file] (3m)"
+
+
+def test_redact_removes_compressed_ipv6() -> None:
+    assert error_reporting.redact("[Source: 2001:db8::1] and ::1 done") == "[Source: [ip]] and [ip] done"
 
 
 def test_redact_removes_ip_addresses_but_not_times() -> None:
@@ -307,3 +311,32 @@ def test_real_sdk_sends_no_logs_and_redacts_error_events() -> None:
     events = memory.events()
     assert len(events) == 1
     assert "Hidden" not in str(events[0])
+
+
+def test_real_sdk_drops_client_ip_headers_from_request_context() -> None:
+    """The FastAPI integration attaches request headers itself; X-Forwarded-For/X-Real-IP must not survive."""
+    sentry_sdk, memory = _real_sdk_with_memory_transport()
+    try:
+        with sentry_sdk.new_scope() as scope:
+            scope.set_context("probe", {})
+            scope.add_event_processor(_request_event_processor)
+            sentry_sdk.capture_message("dashboard.js_error")
+        sentry_sdk.flush()
+    finally:
+        sentry_sdk.init(dsn=None)
+    events = memory.events()
+    assert len(events) == 1
+    headers = events[0]["request"]["headers"]
+    assert headers == {"Accept": "*/*"}
+    assert "203.0.113.7" not in str(events[0]) and "198.51.100.9" not in str(events[0])
+
+
+def _request_event_processor(event: dict, _hint: Any) -> dict:
+    """Attach request data the way the FastAPI integration does."""
+    event["request"] = {
+        "url": "http://host/system/client-error",
+        "method": "POST",
+        "headers": {"Accept": "*/*", "X-Forwarded-For": "203.0.113.7", "X-Real-IP": "198.51.100.9", "User-Agent": "ua"},
+        "env": {"REMOTE_ADDR": "203.0.113.7"},
+    }
+    return event
