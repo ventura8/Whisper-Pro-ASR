@@ -43,9 +43,10 @@ _FILENAME_RE = re.compile(
 # IPv4/IPv6 addresses (admin audit lines log the client peer and X-Forwarded-For).
 # Full IPv6 needs 3+ colons (a 12:30:45 time has two); compressed IPv6 always contains "::".
 _IP_RE = re.compile(
-    r"\b(?:\d{1,3}\.){3}\d{1,3}\b"
+    # Compressed form first, so "2001:db8:abcd:1234::5678" is taken whole, not by its prefix.
+    r"(?<![\w:])(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?(?![\w:])"
+    r"|\b(?:\d{1,3}\.){3}\d{1,3}\b"
     r"|\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{0,4}\b"
-    r"|(?<![\w:])(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?(?![\w:])"
 )
 # Request headers kept on an event; everything else (client IPs in X-Forwarded-For /
 # X-Real-IP, auth, cookies, user agent) is dropped.

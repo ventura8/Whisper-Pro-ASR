@@ -205,6 +205,7 @@ def test_redact_removes_bare_file_names() -> None:
 
 def test_redact_removes_compressed_ipv6() -> None:
     assert error_reporting.redact("[Source: 2001:db8::1] and ::1 done") == "[Source: [ip]] and [ip] done"
+    assert error_reporting.redact("peer 2001:db8:abcd:1234::5678 end") == "peer [ip] end"
 
 
 def test_redact_removes_ip_addresses_but_not_times() -> None:
