@@ -15,6 +15,7 @@ from modules.monitoring import error_reporting
 @pytest.fixture(autouse=True)
 def _reset_state(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(error_reporting._STATE, "sdk", None)
+    monkeypatch.setitem(error_reporting._STATE, "tags", {})
     monkeypatch.setitem(error_reporting._STATE, "state_dir", "")
     for name in ("SENTRY_DSN", "SENTRY_ENVIRONMENT", "SENTRY_TRACES_SAMPLE_RATE"):
         monkeypatch.delenv(name, raising=False)

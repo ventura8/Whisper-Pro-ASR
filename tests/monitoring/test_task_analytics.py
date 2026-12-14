@@ -76,6 +76,12 @@ def test_language_detection_task_uses_its_detected_language(sent: list) -> None:
     assert (props["segments"], props["real_time_factor"], props["inference_sec"]) == (0, 0.0, 0.0)
 
 
+@pytest.mark.parametrize(("result", "expected"), [({"confidence": 0.914}, 0.91), ({"language_probability": 0, "confidence": 0.9}, 0.0)])
+def test_language_detection_confidence_is_reported(sent: list, result: dict, expected: float) -> None:
+    task_analytics.report_finished(_asr_task(type="LD", result={"detected_language": "de", **result}))
+    assert sent[0][1]["language_probability"] == expected
+
+
 @pytest.mark.parametrize("endpoint", ["/history/123", "", None])
 def test_unknown_endpoints_are_reported_as_other(sent: list, endpoint: Any) -> None:
     task_analytics.report_finished(_asr_task(endpoint=endpoint))
@@ -113,8 +119,12 @@ def test_nothing_is_built_when_reporting_is_off(monkeypatch: pytest.MonkeyPatch)
     task_analytics.report_finished(_asr_task())
 
 
-@pytest.mark.parametrize(("unit_id", "expected"), [("cuda:0", "cuda"), ("CPU", "CPU"), ("", "none")])
-def test_preemption_reports_the_unit_type(sent: list, unit_id: str, expected: str) -> None:
+@pytest.mark.parametrize(("unit_id", "expected"), [("cuda:0", "NVIDIA"), ("CPU", "CPU"), ("missing", "none")])
+def test_preemption_reports_the_same_unit_type_as_completion(
+    sent: list, monkeypatch: pytest.MonkeyPatch, unit_id: str, expected: str
+) -> None:
+    units = [{"type": "NVIDIA", "id": "cuda:0", "name": "RTX 4090"}, {"type": "CPU", "id": "CPU", "name": "Host CPU"}, "junk"]
+    monkeypatch.setattr(task_analytics.config, "HARDWARE_UNITS", units)
     task_analytics.report_preempted(unit_id)
     assert sent == [("task.preempted", {"unit_type": expected})]
 

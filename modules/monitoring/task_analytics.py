@@ -10,6 +10,7 @@ import logging
 import time
 from typing import Any
 
+from modules.core import config
 from modules.monitoring import error_reporting
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,11 @@ def _first(record: dict[str, Any], *keys: str, default: str = "none") -> str:
     return default
 
 
+def _probability(result: dict[str, Any]) -> Any:
+    """ASR results carry ``language_probability``; language detection reports ``confidence``."""
+    return result["language_probability"] if "language_probability" in result else result.get("confidence")
+
+
 def _segment_count(result: dict[str, Any]) -> int:
     segments = result.get("segments")
     return len(segments) if isinstance(segments, list) else 0
@@ -75,7 +81,7 @@ def summary(task: dict[str, Any]) -> dict[str, Any]:
         "unit_type": _first(task, "history_unit_type", "unit_type"),
         "unit_name": _first(task, "history_unit_name", "unit_name"),
         "language": _first(result, "language", "detected_language")[:16],
-        "language_probability": round(_number(result.get("language_probability")), 2),
+        "language_probability": round(_number(_probability(result)), 2),
         "segments": _segment_count(result),
         **_timings(task, result),
     }
@@ -91,7 +97,15 @@ def report_finished(task: dict[str, Any]) -> None:
 def report_preempted(unit_id: str) -> None:
     """A running task was paused so a priority (language-detection) task could use its unit."""
     logger.debug("[Engine] Task marked as paused (status=queued, stage=Paused for Priority Task)")
-    error_reporting.capture_event("task.preempted", unit_type=str(unit_id).split(":", 1)[0] or "none")
+    error_reporting.capture_event("task.preempted", unit_type=_unit_type(unit_id))
+
+
+def _unit_type(unit_id: str) -> str:
+    """The configured unit type (same label task.completed uses), looked up by unit id."""
+    for unit in getattr(config, "HARDWARE_UNITS", []):
+        if isinstance(unit, dict) and unit.get("id") == unit_id:
+            return _first(unit, "type")
+    return "none"
 
 
 def _unit_label(unit: dict[str, Any]) -> str:

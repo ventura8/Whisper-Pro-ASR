@@ -355,4 +355,39 @@ describe("dashboard settings", () => {
     await context.saveSettings();
     expect(JSON.parse(fetchMock.mock.calls.at(-1)[1].body)).not.toHaveProperty("crash_reporting_enabled");
   });
+
+  it("a server lock overrides a switch the user flipped before settings loaded", async () => {
+    const toggle = dom.window.document.getElementById("crash-reporting-switch");
+    toggle.checked = true;
+    toggle.dataset.userEdited = "1";
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ CRASH_REPORTING: { enabled: false, locked: true } }) });
+    await context.loadRetentionSettings();
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.checked).toBe(false);
+    expect(toggle.dataset.userEdited).toBeUndefined();
+  });
+
+  it("clears the edit marker only after a successful save of the same value", async () => {
+    const toggle = dom.window.document.getElementById("crash-reporting-switch");
+    toggle.checked = false;
+    toggle.dataset.userEdited = "1";
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) });
+    await context.saveSettings();
+    expect(toggle.dataset.userEdited).toBe("1");
+
+    await context.saveSettings();
+    expect(toggle.dataset.userEdited).toBeUndefined();
+  });
+
+  it("keeps the edit marker when the switch changed again while saving", async () => {
+    const toggle = dom.window.document.getElementById("crash-reporting-switch");
+    toggle.checked = false;
+    toggle.dataset.userEdited = "1";
+    fetchMock.mockImplementationOnce(async () => {
+      toggle.checked = true;
+      return { ok: true, json: async () => ({}) };
+    });
+    await context.saveSettings();
+    expect(toggle.dataset.userEdited).toBe("1");
+  });
 });

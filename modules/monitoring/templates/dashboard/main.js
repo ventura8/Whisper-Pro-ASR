@@ -149,14 +149,28 @@ function _applyRetentionSlider(rangeId, labelId, value, suffix) {
 
 function _applyCrashReportingSwitch(state) {
     const toggle = document.getElementById('crash-reporting-switch');
-    if (!toggle || !state || toggle.dataset.userEdited === '1') {
+    if (!toggle || !state) {
         return;
     }
-    toggle.checked = Boolean(state.enabled);
+    // The server lock always wins, even over an edit made while settings were loading.
     toggle.disabled = Boolean(state.locked);
     if (state.locked) {
+        toggle.checked = false;
+        delete toggle.dataset.userEdited;
         document.getElementById('crash-reporting-hint').textContent =
             'Turned off by SENTRY_ENABLED=false in the server environment.';
+        return;
+    }
+    if (toggle.dataset.userEdited !== '1') {
+        toggle.checked = Boolean(state.enabled);
+    }
+}
+
+function _markCrashReportingSaved(payload) {
+    // Keep the edit marker if the switch changed again while the save was in flight.
+    const toggle = document.getElementById('crash-reporting-switch');
+    if (toggle && 'crash_reporting_enabled' in payload && toggle.checked === payload.crash_reporting_enabled) {
+        delete toggle.dataset.userEdited;
     }
 }
 
@@ -172,6 +186,7 @@ async function saveSettings() {
     persistDashboardApiKeys();
     const telemetryHours = document.getElementById('retention-range').value;
     const logDays = document.getElementById('log-retention-range').value;
+    const crashPayload = _crashReportingPayload();
     try {
         const response = await fetch('/system/settings', {
             method: 'POST',
@@ -179,12 +194,13 @@ async function saveSettings() {
             body: JSON.stringify({
                 telemetry_retention_hours: Number.parseInt(telemetryHours, 10),
                 log_retention_days: Number.parseInt(logDays, 10),
-                ..._crashReportingPayload()
+                ...crashPayload
             })
         });
         if (!response.ok) {
             throw new Error(`Failed to save settings (${response.status})`);
         }
+        _markCrashReportingSaved(crashPayload);
         alert('Configuration saved!');
     } catch (e) { alert('Failed to save settings: ' + e); }
 }

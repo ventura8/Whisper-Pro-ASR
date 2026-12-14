@@ -291,7 +291,7 @@ View or update service settings at runtime.
 | `ASR_DEVICE` | string | Update inference target |
 | `telemetry_retention_hours` | int | Telemetry history retention |
 | `log_retention_days` | int | Log file retention period |
-| `crash_reporting_enabled` | bool | Turn Sentry crash reporting on or off now; saved across restarts. `400` if not a boolean, `409` when enabling while `SENTRY_ENABLED=false` |
+| `crash_reporting_enabled` | bool | Turn Sentry crash reporting on or off now; saved across restarts. `400` if not a boolean, `409` when enabling while `SENTRY_ENABLED=false`, `500` when the choice cannot be saved (turning it off still takes effect) or reporting cannot start |
 
 ```bash
 # View settings

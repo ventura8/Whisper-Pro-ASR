@@ -18,6 +18,8 @@ import json
 import logging
 import os
 import re
+import tempfile
+import threading
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
@@ -64,7 +66,15 @@ DEFAULT_DSN = "https://3791d0776b78a2fc1069682edaf5f291@o4506992967352320.ingest
 _PREFERENCE_FILE = "sentry_preference.json"
 _FALSE_VALUES = frozenset({"0", "false", "no", "off"})
 
-_STATE: dict[str, Any] = {"sdk": None, "version": "", "state_dir": ""}
+_STATE: dict[str, Any] = {"sdk": None, "version": "", "state_dir": "", "tags": {}}
+# Serialises the dashboard switch: saving the preference and starting/stopping the SDK
+# form one transaction, so concurrent settings calls cannot leave them out of sync.
+_SWITCH_LOCK = threading.Lock()
+
+
+class ReportingSwitchError(RuntimeError):
+    """The dashboard switch could not be applied; the settings route reports it as an error."""
+
 
 # Deliberately broad handlers catch through this name: pylint flags a bare `except Exception` and inline disables are banned.
 _ANY_EXCEPTION: tuple[type[Exception], ...] = (Exception,)
@@ -208,14 +218,21 @@ def _read_preference() -> bool:
 
 
 def _write_preference(enabled: bool) -> None:
+    """Save the switch atomically: a failed write leaves any earlier choice (e.g. an opt-out) intact.
+
+    Raises OSError when it cannot be saved, so the caller does not report success.
+    """
     path = _preference_path()
     if not path:
         return
+    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=os.path.dirname(path), suffix=".tmp", delete=False)
     try:
-        with open(path, "w", encoding="utf-8") as handle:
+        with handle:
             json.dump({"enabled": enabled}, handle)
-    except OSError as exc:
-        logger.warning("[Sentry] Could not save the crash-reporting preference: %s", exc)
+        os.replace(handle.name, path)
+    finally:
+        if os.path.exists(handle.name):
+            os.remove(handle.name)
 
 
 def wanted() -> bool:
@@ -253,6 +270,7 @@ def _start(dsn: str) -> bool:
     sentry_logging.ignore_logger("uvicorn.access")  # Sentry Logs channel
     sentry_logging.ignore_logger_for_events("uvicorn.access")  # breadcrumbs and events
     _STATE["sdk"] = sdk
+    _apply_tags(sdk, _STATE["tags"])  # restore runtime tags after a dashboard re-enable
     logger.info("[Sentry] Crash reporting and analytics events enabled (opt out with SENTRY_ENABLED=false or the dashboard)")
     return True
 
@@ -267,24 +285,32 @@ def _stop() -> None:
     logger.info("[Sentry] Crash reporting turned off from the dashboard")
 
 
-def set_enabled(enabled: bool) -> bool:
+def set_enabled(enabled: bool) -> None:
     """Dashboard switch: persist the choice and start or stop reporting now.
 
-    Returns False when the environment locks reporting off and enabling was asked.
+    Raises ReportingSwitchError (environment lock, SDK start failure) or OSError (the choice
+    could not be saved). Turning reporting off always takes effect, even if saving fails.
     """
-    if enabled and locked_off():
-        return False
-    _write_preference(enabled)
-    if enabled != is_enabled():
-        _apply(enabled)
-    return True
+    with _SWITCH_LOCK:
+        if enabled and locked_off():
+            raise ReportingSwitchError("Crash reporting is turned off by SENTRY_ENABLED=false")
+        try:
+            _write_preference(enabled)
+        finally:
+            if not enabled:
+                _disable_now()
+        if enabled:
+            _enable_now()
 
 
-def _apply(enabled: bool) -> None:
-    if enabled:
-        _start(_env("SENTRY_DSN") or DEFAULT_DSN)
-    else:
+def _disable_now() -> None:
+    if is_enabled():
         _stop()
+
+
+def _enable_now() -> None:
+    if not is_enabled() and not _start(_env("SENTRY_DSN") or DEFAULT_DSN):
+        raise ReportingSwitchError("Crash reporting could not be started; see the server log")
 
 
 def set_runtime_context(**tags: Any) -> None:
@@ -293,11 +319,15 @@ def set_runtime_context(**tags: Any) -> None:
     Hardware context is what turns a crash report into something reproducible:
     most failures in this service are accelerator-path specific.
     """
-    sdk = _STATE["sdk"]
-    if sdk is None:
-        return
+    cleaned = {key: redact(value)[:200] for key, value in tags.items()}
+    _STATE["tags"].update(cleaned)  # kept so a later dashboard re-enable restores them
+    if _STATE["sdk"] is not None:
+        _apply_tags(_STATE["sdk"], cleaned)
+
+
+def _apply_tags(sdk: Any, tags: dict[str, str]) -> None:
     for key, value in tags.items():
-        sdk.set_tag(key, redact(value)[:200])
+        sdk.set_tag(key, value)
 
 
 def capture_event(name: str, level: str = "info", **properties: Any) -> None:
