@@ -243,7 +243,13 @@ def _fall_back_to_an_installed_engine(state: dict, *, logger) -> None:
         return
     missing = engine_registry.ENGINE_REQUIRED_MODULE.get(state["engine"], "?")
     logger.error("ASR_ENGINE=%s is not installed in this image (missing module '%s').", state["engine"], missing)
-    alternatives = [e for e in engine_registry.SUPPORTED_ASR_ENGINES if engine_registry.engine_is_installed(e)]
+    # Cloud engines only need `requests`, so they always look installed; never pick one
+    # implicitly -- that would ship audio to a third party the operator did not opt into.
+    alternatives = [
+        e
+        for e in engine_registry.SUPPORTED_ASR_ENGINES
+        if not engine_registry.is_cloud_engine(e) and engine_registry.engine_is_installed(e)
+    ]
     if not alternatives:
         logger.error("No ASR engine is installed in this image; every request will fail.")
         return

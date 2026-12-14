@@ -228,7 +228,11 @@ ${_engineRow('uvr', unit.uvr_status, unit.uvr_execution)}
 function _resolveHardwareUsage(unit, data) {
     const telemetry = data.telemetry || {};
     const tasks = data.tasks || [];
-    const usedFromTask = _isUnitUsedByActiveTask(unit.id, tasks);
+    // A cloud-engine unit's slot is held while a cloud provider does the ASR, so the task
+    // alone does not mean this card is working: trust the backend's per-stage attribution.
+    const usedFromTask = unit.cloud_offloaded
+        ? _isOffloadedUnitBusy(unit)
+        : _isUnitUsedByActiveTask(unit.id, tasks);
     const usedWithUtil = _applyHardwareUtil(usedFromTask, unit.id, telemetry);
     const kind = _hardwareKind(unit);
     return _hardwareKindVisual(kind, unit, usedWithUtil, telemetry, tasks);
@@ -236,6 +240,10 @@ function _resolveHardwareUsage(unit, data) {
 
 function _isUnitUsedByActiveTask(unitId, tasks) {
     return tasks.some((task) => String(task.unit_id) === String(unitId) && task.status === 'active');
+}
+
+function _isOffloadedUnitBusy(unit) {
+    return unit.whisper_status === 'busy' || unit.uvr_status === 'busy';
 }
 
 function _applyHardwareUtil(isUsed, unitId, telemetry) {

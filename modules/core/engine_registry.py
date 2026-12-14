@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+from typing import Any, Optional
 
 ENGINE_FASTER_WHISPER = "FASTER-WHISPER"
 ENGINE_INTEL_WHISPER = "INTEL-WHISPER"
@@ -17,6 +18,24 @@ ENGINE_CLOUD_WHISPER = "CLOUD-WHISPER"
 ENGINE_GROQ = "GROQ"
 ENGINE_CLOUDFLARE = "CLOUDFLARE"
 ENGINE_HF_INFERENCE = "HF-INFERENCE"
+
+#: Cloud ASR engine -> CloudWhisperEngine provider list (comma-separated, cascade order).
+#: None means the full CLOUD_WHISPER_ORDER cascade. Every cloud engine falls back to the
+#: unit's local hardware once its providers are exhausted. Shared by engine_factory and the
+#: dashboard telemetry so both agree on which providers serve a unit.
+CLOUD_ENGINE_PROVIDERS: dict[str, Optional[str]] = {
+    ENGINE_CLOUD_WHISPER: None,
+    ENGINE_NVIDIA_NIM: "nvidia-nim",
+    ENGINE_GROQ: "groq",
+    ENGINE_CLOUDFLARE: "cloudflare",
+    ENGINE_HF_INFERENCE: "hf-inference",
+}
+
+
+def is_cloud_engine(engine: Any) -> bool:
+    """Whether ``engine`` dispatches ASR to external cloud providers."""
+    return str(engine or "").strip().upper() in CLOUD_ENGINE_PROVIDERS
+
 
 #: Order matters beyond display: config_resolution falls back to the first *installed*
 #: engine in this order when the requested one is missing, so the NeMo engines go last and

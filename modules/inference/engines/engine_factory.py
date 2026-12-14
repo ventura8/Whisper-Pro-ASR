@@ -16,15 +16,16 @@ logger = logging.getLogger(__name__)
 utils = core_utils
 
 
-#: Cloud engine name -> CloudWhisperEngine provider. None means the full CLOUD_WHISPER_ORDER
-#: cascade (default groq,nvidia-nim,groq-turbo,cloudflare,hf-inference); the single-provider
-#: engines still fall back to local hardware when their provider is unavailable.
-_CLOUD_PROVIDER_MAP = {
-    engine_registry.ENGINE_CLOUD_WHISPER: None,
-    engine_registry.ENGINE_GROQ: "groq",
-    engine_registry.ENGINE_CLOUDFLARE: "cloudflare",
-    engine_registry.ENGINE_HF_INFERENCE: "hf-inference",
-}
+def _create_cloud_engine(engine_type: str, model_id: str, unit: dict) -> BaseASREngine:
+    """Cloud engines (provider map in engine_registry.CLOUD_ENGINE_PROVIDERS); the unit is the local fallback."""
+    if engine_type == engine_registry.ENGINE_NVIDIA_NIM:
+        logger.info("[EngineFactory] Loading NvidiaNimWhisperEngine (fallback=%s)", unit["name"])
+        nim_engine = importlib.import_module("modules.inference.engines.nvidia_nim_engine")
+        return nim_engine.NvidiaNimWhisperEngine(model_id, device=unit["id"])
+    provider = engine_registry.CLOUD_ENGINE_PROVIDERS[engine_type]
+    logger.info("[EngineFactory] Loading CloudWhisperEngine (provider=%s, fallback=%s)", provider or "cascade", unit["name"])
+    cloud_engine = importlib.import_module("modules.inference.engines.cloud_whisper_engine")
+    return cloud_engine.CloudWhisperEngine(model_id, device=unit["id"], provider=provider)
 
 
 def create_engine(engine_type: str, model_id: str, unit: dict) -> BaseASREngine:
@@ -34,16 +35,8 @@ def create_engine(engine_type: str, model_id: str, unit: dict) -> BaseASREngine:
     if engine_registry.is_nemo_engine(engine_type):
         return _create_nemo_engine(engine_type, model_id, unit)
 
-    if engine_type in _CLOUD_PROVIDER_MAP:
-        provider = _CLOUD_PROVIDER_MAP[engine_type]
-        logger.info("[EngineFactory] Loading CloudWhisperEngine (provider=%s, fallback=%s)", provider or "cascade", unit["name"])
-        cloud_engine = importlib.import_module("modules.inference.engines.cloud_whisper_engine")
-        return cloud_engine.CloudWhisperEngine(model_id, device=unit["id"], provider=provider)
-
-    if engine_type == engine_registry.ENGINE_NVIDIA_NIM:
-        logger.info("[EngineFactory] Loading NvidiaNimWhisperEngine (fallback=%s)", unit["name"])
-        nim_engine = importlib.import_module("modules.inference.engines.nvidia_nim_engine")
-        return nim_engine.NvidiaNimWhisperEngine(model_id, device=unit["id"])
+    if engine_registry.is_cloud_engine(engine_type):
+        return _create_cloud_engine(engine_type, model_id, unit)
 
     if engine_type == engine_registry.ENGINE_INTEL_WHISPER:
         engine_type = _resolve_intel_whisper_engine(engine_type, unit)
