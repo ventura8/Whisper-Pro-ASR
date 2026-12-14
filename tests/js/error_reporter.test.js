@@ -43,6 +43,8 @@ describe("error_reporter.js", () => {
     listeners.unhandledrejection({ reason: new Error("r1") });
     listeners.unhandledrejection({ reason: "plain" });
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    const kinds = fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body).kind);
+    expect(kinds).toEqual(["error", "unhandledrejection", "unhandledrejection"]);
     expect(evalInContext(ctx, "installErrorReporter(null)")).toBe(false);
   });
 });
