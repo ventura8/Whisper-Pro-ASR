@@ -13,6 +13,7 @@ catalog is rejected so the catalog stays complete.
 import importlib
 import logging
 import os
+import re
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,11 @@ EVENTS: dict[str, str] = {
 }
 
 _SCRUBBED_KEYS = ("authorization", "x-api-key", "api_key", "admin_api_key", "cookie", "token", "dsn")
+
+# Absolute paths (POSIX or Windows) and key=value secrets, redacted from any free text
+# (log breadcrumbs, exception messages, tag values) before it can leave the process.
+_PATH_RE = re.compile(r"(?:[A-Za-z]:)?[\\/][^\s'\"]+")
+_SECRET_RE = re.compile(r"(?i)\b(api[_-]?key|admin[_-]?api[_-]?key|token|authorization|password|secret|dsn)\b\s*[=:]\s*\S+")
 
 _STATE: dict[str, Any] = {"sdk": None}
 
@@ -52,8 +58,51 @@ def _scrub(mapping: Any) -> None:
             mapping[key] = "[scrubbed]"
 
 
+def redact(text: Any) -> str:
+    """Remove file paths and key=value secrets from free text."""
+    cleaned = _PATH_RE.sub("[path]", str(text))
+    return _SECRET_RE.sub(lambda match: f"{match.group(1)}=[scrubbed]", cleaned)
+
+
+def before_breadcrumb(crumb: dict[str, Any], _hint: Any) -> dict[str, Any]:
+    """Log breadcrumbs can quote source paths (e.g. a failed media conversion): redact them."""
+    if crumb.get("message"):
+        crumb["message"] = redact(crumb["message"])
+    crumb.pop("data", None)
+    return crumb
+
+
+def _redact_breadcrumbs(event: dict[str, Any]) -> None:
+    crumbs = event.get("breadcrumbs")
+    values = crumbs.get("values") if isinstance(crumbs, dict) else crumbs
+    for crumb in values if isinstance(values, list) else []:
+        if isinstance(crumb, dict):
+            before_breadcrumb(crumb, None)
+
+
+def _redact_value(exc: Any) -> None:
+    if isinstance(exc, dict) and exc.get("value"):
+        exc["value"] = redact(exc["value"])
+
+
+def _redact_exceptions(event: dict[str, Any]) -> None:
+    for exc in (event.get("exception") or {}).get("values") or []:
+        _redact_value(exc)
+
+
+def _redact_message(event: dict[str, Any]) -> None:
+    logentry = event.get("logentry")
+    if isinstance(logentry, dict):
+        for key in ("message", "formatted"):
+            if logentry.get(key):
+                logentry[key] = redact(logentry[key])
+        logentry.pop("params", None)
+    if isinstance(event.get("message"), str):
+        event["message"] = redact(event["message"])
+
+
 def before_send(event: dict[str, Any], _hint: Any) -> dict[str, Any]:
-    """Drop request bodies and secrets before an event leaves the process."""
+    """Drop request bodies, secrets and file paths before an event leaves the process."""
     request = event.get("request")
     if isinstance(request, dict):
         request.pop("data", None)
@@ -62,6 +111,9 @@ def before_send(event: dict[str, Any], _hint: Any) -> dict[str, Any]:
         _scrub(request.get("headers"))
     event.pop("user", None)
     _scrub(event.get("extra"))
+    _redact_breadcrumbs(event)
+    _redact_exceptions(event)
+    _redact_message(event)
     return event
 
 
@@ -70,6 +122,26 @@ def _sample_rate(name: str, default: str) -> float:
         return max(0.0, min(1.0, float(_env(name, default))))
     except ValueError:
         return float(default)
+
+
+def _init_options(dsn: str, version: str, sentry_logging: Any) -> dict[str, Any]:
+    """sdk.init() keywords, valid for sentry-sdk 3.x (data_collection replaced send_default_pii)."""
+    return {
+        "dsn": dsn,
+        "release": f"whisper-pro-asr@{version}",
+        "environment": _env("SENTRY_ENVIRONMENT", "production"),
+        # No user/IP info, request bodies or local variables in stack frames.
+        "data_collection": {"user_info": False, "http_bodies": [], "stack_frame_variables": False},
+        "traces_sample_rate": _sample_rate("SENTRY_TRACES_SAMPLE_RATE", "0.0"),
+        "profile_session_sample_rate": _sample_rate("SENTRY_PROFILES_SAMPLE_RATE", "0.0"),
+        # Stack traces on logger.error() messages too, so handled failures are debuggable.
+        "attach_stacktrace": True,
+        "max_breadcrumbs": 100,
+        # INFO+ log lines become breadcrumbs; ERROR+ become events (not on by default in 3.x).
+        "integrations": [sentry_logging.LoggingIntegration(level=logging.INFO, event_level=logging.ERROR)],
+        "before_send": before_send,
+        "before_breadcrumb": before_breadcrumb,
+    }
 
 
 def init(version: str) -> bool:
@@ -82,20 +154,14 @@ def init(version: str) -> bool:
     except ImportError:
         logger.warning("[Sentry] SENTRY_DSN is set but sentry-sdk is not installed; crash reporting disabled")
         return False
-    sdk.init(
-        dsn=dsn,
-        release=f"whisper-pro-asr@{version}",
-        environment=_env("SENTRY_ENVIRONMENT", "production"),
-        send_default_pii=False,
-        traces_sample_rate=_sample_rate("SENTRY_TRACES_SAMPLE_RATE", "0.0"),
-        profiles_sample_rate=_sample_rate("SENTRY_PROFILES_SAMPLE_RATE", "0.0"),
-        # Stack traces on logger.error() messages too, so handled failures are debuggable.
-        attach_stacktrace=True,
-        max_breadcrumbs=100,
-        before_send=before_send,
-    )
+    sentry_logging = importlib.import_module("sentry_sdk.integrations.logging")
+    try:
+        sdk.init(**_init_options(dsn, version, sentry_logging))
+    except _ANY_EXCEPTION as exc:  # a reporting misconfiguration must never stop the service
+        logger.error("[Sentry] Initialisation failed; crash reporting disabled: %s", exc)
+        return False
     # Request-access lines are noise as breadcrumbs and can carry paths.
-    importlib.import_module("sentry_sdk.integrations.logging").ignore_logger("uvicorn.access")
+    sentry_logging.ignore_logger("uvicorn.access")
     _STATE["sdk"] = sdk
     logger.info("[Sentry] Crash reporting and analytics events enabled")
     return True
@@ -111,7 +177,7 @@ def set_runtime_context(**tags: Any) -> None:
     if sdk is None:
         return
     for key, value in tags.items():
-        sdk.set_tag(key, str(value)[:200])
+        sdk.set_tag(key, redact(value)[:200])
 
 
 def capture_event(name: str, level: str = "info", **properties: Any) -> None:
@@ -125,7 +191,7 @@ def capture_event(name: str, level: str = "info", **properties: Any) -> None:
         with sdk.new_scope() as scope:
             scope.set_tag("event", name)
             for key, value in properties.items():
-                scope.set_tag(key, str(value)[:200])
+                scope.set_tag(key, redact(value)[:200])
             sdk.capture_message(name, level=level)
     except _ANY_EXCEPTION as exc:  # reporting must never break a task
         logger.debug("[Sentry] Failed to send %s: %s", name, exc)

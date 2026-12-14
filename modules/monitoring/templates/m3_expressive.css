@@ -542,6 +542,13 @@ input[type="range"] {
     border: none;
 }
 
+/* Error / empty-result boxes set their own inline foreground (error, secondary), which is
+   built for normal surfaces: give them one, so they keep their contrast in dark mode.
+   Successful transcripts keep the inverse pairing above. */
+.result-box[style*="color"] {
+    background: var(--md-sys-color-surface-container-high);
+}
+
 /* ---------- Responsive: compact window class shrinks shapes ---------- */
 @media (max-width: 600px) {
     header { position: static; border-radius: var(--md-sys-shape-corner-large-increased); }

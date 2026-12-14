@@ -187,13 +187,28 @@ def words_from_result(result: Any, ends: tuple[float, ...] = (math.inf,)) -> lis
         return []
     words = drop_redecoded_tails([IntelWord(start=float(w.start_ts), end=float(w.end_ts), word=str(w.word)) for w in raw])
     lead = config_intel.INTEL_WORD_LEAD_SEC
-    return [_shifted(word, lead, ends) for word in words]
+    shifts = _ordered_shifts(words, [_capped_shift(word, lead, ends) for word in words])
+    return [replace(word, start=word.start + shift, end=word.end + shift) for word, shift in zip(words, shifts)]
 
 
-def _shifted(word: IntelWord, lead: float, ends: tuple[float, ...]) -> IntelWord:
-    """``word`` moved ``lead`` seconds later, or less, so it ends no later than its audio does."""
-    shift = max(0.0, min(lead, _end_for(word.start, ends) - word.end))
-    return replace(word, start=word.start + shift, end=word.end + shift)
+def _capped_shift(word: IntelWord, lead: float, ends: tuple[float, ...]) -> float:
+    """``lead``, or less, so the moved word ends no later than its audio does."""
+    return max(0.0, min(lead, _end_for(word.start, ends) - word.end))
+
+
+def _ordered_shifts(words: list[IntelWord], shifts: list[float]) -> list[float]:
+    """Cap each shift by the next word's, so an end-of-audio cap never reorders or overlaps.
+
+    Near the end of the audio a later word can move less than the one before it; moved
+    independently, (29.5-29.6, 29.6-30.0) with a 30 s end would become (29.67-29.77,
+    29.6-30.0). Walking backwards, a word may move at most as far as it takes to reach the
+    next word's moved start, which keeps both order and the gap (or overlap) it had.
+    """
+    ordered = list(shifts)
+    for index in range(len(words) - 2, -1, -1):
+        gap = max(0.0, words[index + 1].start - words[index].end)
+        ordered[index] = min(ordered[index], ordered[index + 1] + gap)
+    return ordered
 
 
 def _end_for(start: float, ends: tuple[float, ...]) -> float:

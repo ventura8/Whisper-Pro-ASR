@@ -153,4 +153,4 @@ docker run --rm whisper-pro-asr-test
 
 ## Unauthenticated Exposure Warning (v1.6.0)
 
-- `docker-compose.yml` keeps publishing `"9000:9000"` (the localhost-only default proposed in PR #25 was deliberately not adopted: it would break Bazarr on another host). Startup logs `security.UNAUTHENTICATED_EXPOSURE_WARNING` when neither `API_KEY` nor `ADMIN_API_KEY` is set; docs tell LAN deployments to set `API_KEY`.
+- `docker-compose.yml` keeps publishing `"9000:9000"` (the localhost-only default proposed in PR #25 was deliberately not adopted: it would break Bazarr on another host). Startup logs `security.MISSING_API_KEY_WARNING` and/or `security.MISSING_ADMIN_KEY_WARNING` for each unset key. Docs tell LAN deployments to set both `API_KEY` and `ADMIN_API_KEY`: `API_KEY` alone leaves the admin routes on the Origin/Referer check.

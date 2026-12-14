@@ -302,24 +302,35 @@ def test_verify_csrf_origin_requires_origin_or_referer():
 
 
 def test_log_unauthenticated_exposure_warning_when_keys_unset():
-    """Local-mode startup must warn that management data is unauthenticated."""
+    """Both keys unset: one warning per unprotected route group."""
     with mock.patch.dict("os.environ", {}, clear=True):
         with mock.patch.object(security.logger, "warning") as mock_warn:
             security.log_unauthenticated_exposure_warning()
-    mock_warn.assert_called_once_with(security.UNAUTHENTICATED_EXPOSURE_WARNING)
+    assert mock_warn.call_args_list == [
+        mock.call(security.MISSING_API_KEY_WARNING),
+        mock.call(security.MISSING_ADMIN_KEY_WARNING),
+    ]
 
 
-def test_log_unauthenticated_exposure_warning_silent_when_api_key_set():
-    """Configured API_KEY must suppress the unauthenticated-exposure warning."""
+def test_log_unauthenticated_exposure_warning_only_admin_when_api_key_set():
+    """API_KEY alone still leaves the admin routes on the Origin check: warn about those."""
     with mock.patch.dict("os.environ", {"API_KEY": "secret"}, clear=True):
         with mock.patch.object(security.logger, "warning") as mock_warn:
             security.log_unauthenticated_exposure_warning()
-    mock_warn.assert_not_called()
+    mock_warn.assert_called_once_with(security.MISSING_ADMIN_KEY_WARNING)
 
 
-def test_log_unauthenticated_exposure_warning_silent_when_admin_key_set():
-    """A dedicated ADMIN_API_KEY also means authentication is configured."""
+def test_log_unauthenticated_exposure_warning_only_api_when_admin_key_set():
+    """ADMIN_API_KEY alone leaves /history and transcription open: warn about those."""
     with mock.patch.dict("os.environ", {"ADMIN_API_KEY": "admin-secret"}, clear=True):
+        with mock.patch.object(security.logger, "warning") as mock_warn:
+            security.log_unauthenticated_exposure_warning()
+    mock_warn.assert_called_once_with(security.MISSING_API_KEY_WARNING)
+
+
+def test_log_unauthenticated_exposure_warning_silent_when_both_keys_set():
+    """Both keys configured: nothing to warn about."""
+    with mock.patch.dict("os.environ", {"API_KEY": "a", "ADMIN_API_KEY": "b"}, clear=True):
         with mock.patch.object(security.logger, "warning") as mock_warn:
             security.log_unauthenticated_exposure_warning()
     mock_warn.assert_not_called()

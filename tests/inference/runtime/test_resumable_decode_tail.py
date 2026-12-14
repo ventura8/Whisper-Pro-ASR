@@ -265,7 +265,8 @@ class TestTheRealIntelEngine:
         assert [seg["text"] for seg in results] == ["one", "two", "three"]
         mask.assert_not_called()
 
-    def test_a_vad_failing_only_on_the_resumed_slice_still_finishes(self, engine, monkeypatch, slices):
+    def _decode_with_vad_failing_on_the_slice(self, engine, monkeypatch):
+        """Run a paused decode whose VAD fails only on the resumed slice; return the doubles."""
         speech = [{"start": start, "end": end} for start, end, _ in self.SPEECH]
         detector = mock.Mock(side_effect=[speech, RuntimeError("vad down")])
         monkeypatch.setattr("modules.inference.pipeline.vad.get_speech_timestamps", detector)
@@ -273,8 +274,16 @@ class TestTheRealIntelEngine:
         monkeypatch.setattr(engine, "_apply_vad_mask", mask)
         call = {"language": "en", "vad_filter": True}
         results, _ = resumable_decode.decode(engine, "/f.wav", call, None, consume=_consume([False, True]))
+        return results, detector, mask
+
+    def test_a_vad_failing_only_on_the_resumed_slice_still_finishes(self, engine, monkeypatch, slices):
+        results, _, _ = self._decode_with_vad_failing_on_the_slice(engine, monkeypatch)
         assert [seg["text"] for seg in results] == ["one", "two", "three"]
         assert [s["start"] for s in slices] == [5.5]
+
+    def test_a_vad_failing_on_the_slice_masks_the_first_pass_only(self, engine, monkeypatch, slices):
+        _, detector, mask = self._decode_with_vad_failing_on_the_slice(engine, monkeypatch)
+        assert slices
         assert mask.call_count == 1, "masked on the first pass only"
         assert detector.call_count == 2
 

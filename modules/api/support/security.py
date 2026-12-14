@@ -200,18 +200,23 @@ def verify_api_request(request: Request) -> Optional[tuple[str, int]]:
     return None
 
 
-UNAUTHENTICATED_EXPOSURE_WARNING = (
-    "[Security] No API_KEY/ADMIN_API_KEY configured. Management and transcription "
-    "data are reachable without authentication on this process bind address. "
-    "Set API_KEY before publishing the service beyond localhost."
+MISSING_API_KEY_WARNING = (
+    "[Security] API_KEY is not set: /status, /history and the transcription routes are "
+    "reachable without authentication. Set API_KEY before publishing the service beyond localhost."
+)
+MISSING_ADMIN_KEY_WARNING = (
+    "[Security] ADMIN_API_KEY is not set: settings, purge and log-download routes are guarded "
+    "only by an Origin/Referer check, which is not authentication. Set ADMIN_API_KEY before "
+    "publishing the service beyond localhost."
 )
 
 
 def log_unauthenticated_exposure_warning() -> None:
-    """Warn at startup when optional auth is unset (local-mode data exposure)."""
-    if get_api_key() or get_admin_api_key():
-        return
-    logger.warning(UNAUTHENTICATED_EXPOSURE_WARNING)
+    """Warn at startup for each optional key that is unset, naming the routes it leaves open."""
+    if not get_api_key():
+        logger.warning(MISSING_API_KEY_WARNING)
+    if not get_admin_api_key():
+        logger.warning(MISSING_ADMIN_KEY_WARNING)
 
 
 API_KEY_PROTECTED_PATHS = frozenset(

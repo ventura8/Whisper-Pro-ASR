@@ -34,8 +34,8 @@ services:
     image: ventura8/whisper-pro-asr:latest
     container_name: whisper-pro-asr
     ports:
-      # Set API_KEY when this port is reachable from other machines; without it history,
-      # logs and settings are open. Use "127.0.0.1:9000:9000" to keep it local.
+      # Reachable from other machines? Set BOTH API_KEY (history, transcription) and
+      # ADMIN_API_KEY (settings, logs, purge). Use "127.0.0.1:9000:9000" to keep it local.
       - "9000:9000"
     restart: unless-stopped
 
@@ -570,7 +570,7 @@ services:
     container_name: whisper-pro-asr
     restart: unless-stopped
     ports:
-      - "9000:9000" # set API_KEY when reachable from other machines
+      - "9000:9000" # set API_KEY and ADMIN_API_KEY when reachable from other machines
  
     # --- [HARDWARE ACCELERATION] ---
     # The application performs automated detection of both Intel and NVIDIA hardware.

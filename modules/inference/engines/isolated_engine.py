@@ -208,7 +208,7 @@ class IsolatedEngine(BaseASREngine):
         stream = self._channel.stream("transcribe", handle=self.handle, audio_path=audio_path, params=params)
 
         info = self._read_leading_info(stream)
-        return self._iter_segments(stream), info
+        return self._iter_segments(stream, info), info
 
     def _read_leading_info(self, stream: Iterator[dict]) -> InferenceInfo:
         for event in stream:
@@ -218,7 +218,7 @@ class IsolatedEngine(BaseASREngine):
         stream.close()
         raise worker_channel.WorkerError(f"{self.engine_type} worker sent no info event")
 
-    def _iter_segments(self, stream: Iterator[dict]) -> Iterator[SegmentWrapper]:
+    def _iter_segments(self, stream: Iterator[dict], info: Optional[InferenceInfo] = None) -> Iterator[SegmentWrapper]:
         # try/finally, because callers routinely stop early: a cancelled task, an HTTP client
         # that disconnects, or any exception mid-transcription abandons this generator. Without
         # the finally the stream was never closed on those paths, so the worker kept producing
@@ -228,6 +228,11 @@ class IsolatedEngine(BaseASREngine):
             for event in stream:
                 if event.get("event") == "segment":
                     yield _segment_from_dict(event["segment"])
+                elif event.get("event") == "info" and info is not None:
+                    # The worker settled the language mid-stream: update the caller's info in
+                    # place, as an in-process engine's own info object would be.
+                    settled = _info_from_dict(event["info"])
+                    info.language, info.language_probability = settled.language, settled.language_probability
         finally:
             stream.close()
 

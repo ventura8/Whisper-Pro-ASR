@@ -180,9 +180,17 @@ def _transcribe(handle: str, audio_path: str, params: Optional[dict] = None) -> 
     """
     engine = _get_engine(handle)
     segments, info = engine.transcribe(audio_path, **(params or {}))
-    yield {"event": "info", "info": _info_to_dict(info)}
+    sent = _info_to_dict(info)
+    yield {"event": "info", "info": sent}
     for segment in segments:
         yield {"event": "segment", "segment": _segment_to_dict(segment)}
+        # An engine such as INTEL-WHISPER reports a placeholder language up front and settles
+        # it while decoding: forward the settled language, so a paused-and-resumed call pins
+        # the language actually used rather than the placeholder.
+        current = getattr(info, "language", None)
+        if current and current != sent["language"]:
+            sent = _info_to_dict(info)
+            yield {"event": "info", "info": sent}
 
 
 def _detect_language_regions(handle: str, audio_path: str, regions: list) -> Iterator[dict[str, Any]]:
