@@ -354,6 +354,7 @@ def get_settings(request: Request):
         "ASR_ENGINE": config.ASR_ENGINE,
         "TELEMETRY_RETENTION_HOURS": _telemetry_retention_hours_setting(),
         "LOG_RETENTION_DAYS": _log_retention_days_setting(),
+        "CRASH_REPORTING": error_reporting.settings(),
     }
 
 
@@ -438,11 +439,21 @@ def _validate_retention_ranges(data: dict) -> Optional[JSONResponse]:
     return None
 
 
+def _validate_crash_reporting(data: dict) -> Optional[JSONResponse]:
+    if "crash_reporting_enabled" not in data:
+        return None
+    if not isinstance(data["crash_reporting_enabled"], bool):
+        return JSONResponse(content={"error": "crash_reporting_enabled must be true or false"}, status_code=400)
+    if data["crash_reporting_enabled"] and error_reporting.locked_off():
+        return JSONResponse(content={"error": "Crash reporting is turned off by SENTRY_ENABLED=false"}, status_code=409)
+    return None
+
+
 def _validate_settings_data(data: dict) -> Optional[JSONResponse]:
     model_err = _validate_model_and_device(data)
     if model_err:
         return model_err
-    return _validate_retention_ranges(data)
+    return _validate_retention_ranges(data) or _validate_crash_reporting(data)
 
 
 def _is_invalid_positive_int_setting(data: dict, key: str, min_val: int = 1, max_val: int = 1000) -> bool:
@@ -464,8 +475,15 @@ def _apply_settings_updates(data: dict) -> bool:
     model_changed = _update_model_setting(data, "ASR_DEVICE", model_changed)
     _update_telemetry_retention_setting(data)
     _update_log_retention_setting(data)
+    _update_crash_reporting_setting(data)
 
     return model_changed
+
+
+def _update_crash_reporting_setting(data: dict):
+    if "crash_reporting_enabled" in data:
+        error_reporting.set_enabled(data["crash_reporting_enabled"])
+        logger.info("[Settings] Crash reporting %s", "enabled" if data["crash_reporting_enabled"] else "disabled")
 
 
 def _update_model_setting(data: dict, env_key: str, model_changed: bool) -> bool:

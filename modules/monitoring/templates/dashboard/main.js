@@ -122,6 +122,7 @@ async function loadRetentionSettings() {
         const data = await response.json();
         _applyRetentionSlider('retention-range', 'retention-label', data.TELEMETRY_RETENTION_HOURS, 'h');
         _applyRetentionSlider('log-retention-range', 'log-retention-label', data.LOG_RETENTION_DAYS, 'd');
+        _applyCrashReportingSwitch(data.CRASH_REPORTING);
     } catch (e) {
         // Best-effort rehydrate; leave HTML defaults if the GET fails.
     }
@@ -146,6 +147,27 @@ function _applyRetentionSlider(rangeId, labelId, value, suffix) {
     }
 }
 
+function _applyCrashReportingSwitch(state) {
+    const toggle = document.getElementById('crash-reporting-switch');
+    if (!toggle || !state || toggle.dataset.userEdited === '1') {
+        return;
+    }
+    toggle.checked = Boolean(state.enabled);
+    toggle.disabled = Boolean(state.locked);
+    if (state.locked) {
+        document.getElementById('crash-reporting-hint').textContent =
+            'Turned off by SENTRY_ENABLED=false in the server environment.';
+    }
+}
+
+function _crashReportingPayload() {
+    const toggle = document.getElementById('crash-reporting-switch');
+    if (!toggle || toggle.disabled || toggle.dataset.userEdited !== '1') {
+        return {};
+    }
+    return { crash_reporting_enabled: toggle.checked };
+}
+
 async function saveSettings() {
     persistDashboardApiKeys();
     const telemetryHours = document.getElementById('retention-range').value;
@@ -156,7 +178,8 @@ async function saveSettings() {
             headers: getAuthHeaders('application/json', true),
             body: JSON.stringify({
                 telemetry_retention_hours: Number.parseInt(telemetryHours, 10),
-                log_retention_days: Number.parseInt(logDays, 10)
+                log_retention_days: Number.parseInt(logDays, 10),
+                ..._crashReportingPayload()
             })
         });
         if (!response.ok) {

@@ -1,4 +1,4 @@
-"""Opt-in Sentry reporting: disabled by default, scrubbed, catalogued events only."""
+"""Sentry reporting: scrubbed, catalogued events only. Opt-out behaviour: test_error_reporting_opt_out.py."""
 
 import logging
 import sys
@@ -15,8 +15,11 @@ from modules.monitoring import error_reporting
 @pytest.fixture(autouse=True)
 def _reset_state(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(error_reporting._STATE, "sdk", None)
+    monkeypatch.setitem(error_reporting._STATE, "state_dir", "")
     for name in ("SENTRY_DSN", "SENTRY_ENVIRONMENT", "SENTRY_TRACES_SAMPLE_RATE"):
         monkeypatch.delenv(name, raising=False)
+    # Reporting is on by default; only tests that install a fake SDK lift the opt-out.
+    monkeypatch.setenv("SENTRY_ENABLED", "false")
 
 
 class _Scope:
@@ -57,6 +60,7 @@ DSN = "https://k@o0.ingest.sentry.io/1"
 
 def _enabled_fake(monkeypatch: pytest.MonkeyPatch) -> Any:
     sdk = _fake_sdk(monkeypatch)
+    monkeypatch.delenv("SENTRY_ENABLED")
     monkeypatch.setenv("SENTRY_DSN", DSN)
     assert error_reporting.init("1.6.0") is True
     return sdk
@@ -70,7 +74,7 @@ def _capturing_route(monkeypatch: pytest.MonkeyPatch) -> list:
     return seen
 
 
-def test_disabled_without_dsn() -> None:
+def test_disabled_when_opted_out() -> None:
     assert error_reporting.init("1.6.0") is False
     assert error_reporting.is_enabled() is False
     error_reporting.capture_event("task.completed")
@@ -78,7 +82,7 @@ def test_disabled_without_dsn() -> None:
 
 
 def test_missing_sdk_keeps_reporting_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SENTRY_DSN", "https://k@example.invalid/1")
+    monkeypatch.delenv("SENTRY_ENABLED")
     monkeypatch.setitem(sys.modules, "sentry_sdk", None)
     assert error_reporting.init("1.6.0") is False
 
@@ -142,6 +146,7 @@ def test_init_failure_keeps_the_service_up(monkeypatch: pytest.MonkeyPatch) -> N
         raise TypeError("Unknown option")
 
     sdk.init = reject
+    monkeypatch.delenv("SENTRY_ENABLED")
     monkeypatch.setenv("SENTRY_DSN", DSN)
     assert error_reporting.init("1.6.0") is False
     assert not error_reporting.is_enabled()

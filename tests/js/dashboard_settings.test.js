@@ -13,6 +13,8 @@ function buildSettingsDom() {
 
       <input type="password" id="api-key-input" />
       <input type="password" id="admin-api-key-input" />
+      <div id="crash-reporting-hint">default hint</div>
+      <input type="checkbox" role="switch" id="crash-reporting-switch" checked>
     </div>
 
     <div id="history-list"></div>
@@ -308,5 +310,49 @@ describe("dashboard settings", () => {
     fetchMock.mockRejectedValueOnce(new Error("telemetry boom"));
     await context.clearTelemetryMetrics();
     expect(alerts.some((msg) => msg.startsWith("Error:"))).toBe(true);
+  });
+
+  it("loadRetentionSettings reflects the crash-reporting state on the switch", async () => {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ CRASH_REPORTING: { enabled: false, locked: false } }) });
+    await context.loadRetentionSettings();
+    const toggle = dom.window.document.getElementById("crash-reporting-switch");
+    expect(toggle.checked).toBe(false);
+    expect(toggle.disabled).toBe(false);
+    expect(dom.window.document.getElementById("crash-reporting-hint").textContent).toBe("default hint");
+  });
+
+  it("locks the switch and explains why when the environment opts out", async () => {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ CRASH_REPORTING: { enabled: false, locked: true } }) });
+    await context.loadRetentionSettings();
+    expect(dom.window.document.getElementById("crash-reporting-switch").disabled).toBe(true);
+    expect(dom.window.document.getElementById("crash-reporting-hint").textContent).toContain("SENTRY_ENABLED=false");
+  });
+
+  it("keeps a switch the user already flipped while settings were loading", async () => {
+    const toggle = dom.window.document.getElementById("crash-reporting-switch");
+    toggle.checked = false;
+    toggle.dataset.userEdited = "1";
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ CRASH_REPORTING: { enabled: true, locked: false } }) });
+    await context.loadRetentionSettings();
+    expect(toggle.checked).toBe(false);
+  });
+
+  it("saveSettings sends the switch only after the user changed it", async () => {
+    await context.saveSettings();
+    expect(JSON.parse(fetchMock.mock.calls.at(-1)[1].body)).not.toHaveProperty("crash_reporting_enabled");
+
+    const toggle = dom.window.document.getElementById("crash-reporting-switch");
+    toggle.checked = false;
+    toggle.dataset.userEdited = "1";
+    await context.saveSettings();
+    expect(JSON.parse(fetchMock.mock.calls.at(-1)[1].body).crash_reporting_enabled).toBe(false);
+  });
+
+  it("saveSettings never sends a locked switch", async () => {
+    const toggle = dom.window.document.getElementById("crash-reporting-switch");
+    toggle.dataset.userEdited = "1";
+    toggle.disabled = true;
+    await context.saveSettings();
+    expect(JSON.parse(fetchMock.mock.calls.at(-1)[1].body)).not.toHaveProperty("crash_reporting_enabled");
   });
 });

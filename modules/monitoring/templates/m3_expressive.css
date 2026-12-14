@@ -574,3 +574,24 @@ input[type="range"] {
     .task-card:hover,
     .history-card:hover { transform: none; }
 }
+
+/* Settings switch (M3 switch: 52x32 track, 24dp selected handle, 16dp unselected). */
+.m3-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.m3-switch-hint { font-size: 13px; color: var(--md-sys-color-on-surface-variant); margin-top: 4px; }
+.m3-switch {
+    appearance: none; -webkit-appearance: none; flex: none; position: relative; cursor: pointer; margin: 0;
+    width: 52px; height: 32px; border-radius: 16px;
+    background: var(--md-sys-color-surface-container-highest);
+    border: 2px solid var(--md-sys-color-outline);
+    transition: background-color 150ms, border-color 150ms;
+}
+.m3-switch::before {
+    content: ""; position: absolute; top: 50%; left: 6px; width: 16px; height: 16px; border-radius: 50%;
+    background: var(--md-sys-color-outline); transform: translateY(-50%);
+    transition: left 150ms, width 150ms, height 150ms, background-color 150ms;
+}
+.m3-switch:checked { background: var(--md-sys-color-primary); border-color: var(--md-sys-color-primary); }
+.m3-switch:checked::before { left: 22px; width: 24px; height: 24px; background: var(--md-sys-color-on-primary); }
+.m3-switch:focus-visible { outline: 3px solid var(--md-sys-color-secondary); outline-offset: 2px; }
+.m3-switch:disabled { opacity: 0.38; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) { .m3-switch, .m3-switch::before { transition: none; } }

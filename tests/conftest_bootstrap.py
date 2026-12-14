@@ -5,6 +5,8 @@ import threading
 
 # Default subtitle promo to false for tests to prevent test pollution
 os.environ.setdefault("SUBTITLE_PROMO_ENABLED", "false")
+# Crash reporting is on by default; the suite must never send to the real Sentry project.
+os.environ.setdefault("SENTRY_ENABLED", "false")
 
 # Global monkeypatch to ensure all threads spawned during tests are daemon threads
 # to prevent pytest from hanging at exit if background threads are left alive.
