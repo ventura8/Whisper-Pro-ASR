@@ -2,6 +2,7 @@
 
 import json
 import sys
+import threading
 import types
 from pathlib import Path
 from typing import Any
@@ -127,23 +128,54 @@ def test_unreadable_preference_keeps_the_default(monkeypatch: pytest.MonkeyPatch
 
 def test_a_failed_save_still_turns_reporting_off_and_keeps_the_old_choice(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     sdk = _fake_sdk(monkeypatch)
-    (tmp_path / "sentry_preference.json").write_text('{"enabled": false}')
-    error_reporting.set_enabled(True)
+    saved = tmp_path / "sentry_preference.json"
+    saved.write_text('{"enabled": false}')
+    assert error_reporting.init("1.6.1", str(tmp_path)) is False
+    assert error_reporting._start("https://k@o0.ingest.sentry.io/1") is True  # active while the opt-out is on disk
     monkeypatch.setattr(error_reporting.os, "replace", _raise_os_error)
     with pytest.raises(OSError):
         error_reporting.set_enabled(False)
     assert error_reporting.is_enabled() is False
+    assert saved.read_text() == '{"enabled": false}'  # the old opt-out survived, untouched
     assert [p.name for p in tmp_path.iterdir()] == ["sentry_preference.json"]  # no temp file left
-    monkeypatch.undo()
-    _fake_sdk(monkeypatch)
-    monkeypatch.setitem(error_reporting._STATE, "state_dir", str(tmp_path))
-    (tmp_path / "sentry_preference.json").write_text('{"enabled": false}')
     sdk.init_kwargs = None
-    assert error_reporting.init("1.6.1", str(tmp_path)) is False
+    assert error_reporting.init("1.6.1", str(tmp_path)) is False  # restart: still opted out
+    assert sdk.init_kwargs is None
 
 
 def _raise_os_error(*_args: Any) -> None:
     raise OSError("read-only volume")
+
+
+def test_concurrent_switch_changes_are_serialised(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A second change waits for the first to finish saving and applying, so the two never interleave."""
+    _fake_sdk(monkeypatch)
+    error_reporting.init("1.6.1", str(tmp_path))
+    real_write = error_reporting._write_preference
+    first_writing, release_first = threading.Event(), threading.Event()
+    order: list[str] = []
+
+    def slow_write(enabled: bool) -> None:
+        order.append(f"write {enabled}")
+        if not enabled:
+            first_writing.set()
+            assert release_first.wait(5)
+        real_write(enabled)
+
+    monkeypatch.setattr(error_reporting, "_write_preference", slow_write)
+    first = threading.Thread(target=error_reporting.set_enabled, args=(False,))
+    first.start()
+    assert first_writing.wait(5)
+    second = threading.Thread(target=error_reporting.set_enabled, args=(True,))
+    second.start()
+    second.join(0.2)
+    assert second.is_alive() and order == ["write False"]  # blocked behind the first transaction
+    release_first.set()
+    first.join(5)
+    second.join(5)
+    assert order == ["write False", "write True"]
+    assert error_reporting.is_enabled() is True
+    assert json.loads((tmp_path / "sentry_preference.json").read_text()) == {"enabled": True}
 
 
 def test_no_state_dir_means_nothing_to_save(monkeypatch: pytest.MonkeyPatch) -> None:
