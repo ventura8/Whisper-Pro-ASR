@@ -178,7 +178,16 @@ def before_send(event: dict[str, Any], _hint: Any) -> dict[str, Any]:
     _redact_breadcrumbs(event)
     _redact_exceptions(event)
     _redact_message(event)
+    _redact_tags(event)
     return event
+
+
+def _redact_tags(event: dict[str, Any]) -> None:
+    """Every tag value, including ones the SDK or a direct set_tag call added outside this module."""
+    tags = event.get("tags")
+    if isinstance(tags, dict):
+        for key, value in tags.items():
+            tags[key] = redact(value)
 
 
 def _sample_rate(name: str, default: str) -> float:
