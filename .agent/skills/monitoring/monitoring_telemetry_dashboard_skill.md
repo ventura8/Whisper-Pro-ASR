@@ -148,7 +148,7 @@ curl -s http://localhost:9000/status | jq '.tasks[] | {task_id, status, stage, s
 ### Visual system: Material 3 Expressive
 
 - Styling is layered by `template_loader.load_page_html_and_css()`: `responsive_shared.css` -> page CSS -> `m3_expressive.css` (last, authoritative). Pinned by `tests/monitoring/test_template_loader_m3e.py`.
-- Put new colors, radii, motion and type in `m3_expressive.css` as `--md-sys-*` tokens; legacy variables (`--card-bg`, `--item-bg`, ...) are aliases onto M3 surface-container roles -- never hard-code hex values in page CSS or JS.
+- Put new colors, radii and motion in `m3_expressive.css` as `--md-sys-*` tokens, and typefaces as `--md-ref-typeface-*`; legacy variables (`--card-bg`, `--item-bg`, ...) are aliases onto M3 surface-container roles -- never hard-code hex values in page CSS or JS.
 - Spatial changes (radius, transform, width) use the spatial spring tokens; color/opacity use the effects spring (no overshoot). Keep the `prefers-reduced-motion` block intact.
 - `.material-icons-sharp` is rendered with Material Symbols Rounded; keep the class name (JS creates it).
 
