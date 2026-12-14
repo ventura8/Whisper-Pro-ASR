@@ -251,7 +251,7 @@ def test_runtime_tags_go_to_the_global_scope(monkeypatch):
     assert global_tags == {"engine": "FASTER-WHISPER"}
 
 
-def test_build_target_falls_back_to_the_image_edition(monkeypatch):
+def test_build_target_falls_back_to_the_image_edition(monkeypatch: pytest.MonkeyPatch) -> None:
     """Published images set WHISPER_IMAGE_EDITION, not BUILD_TARGET (a compose build arg)."""
     monkeypatch.delenv("BUILD_TARGET", raising=False)
     monkeypatch.setenv("WHISPER_IMAGE_EDITION", "cpu")
