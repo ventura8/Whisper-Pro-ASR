@@ -17,6 +17,8 @@ FROM python:3.13-slim AS base
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 ENV PYTHONUNBUFFERED=1
+# Tests and CI must never report to the project's Sentry (reporting is on by default).
+ENV SENTRY_ENABLED=false
 
 ARG POETRY_VERSION=2.5.1
 # Keep in sync with PIP_VERSION in scripts/ci/dependencies.env

@@ -1,6 +1,4 @@
-"""
-Concurrency and resource acquisition logic for Whisper Pro.
-"""
+"""Concurrency and resource acquisition logic for Whisper Pro."""
 
 import contextlib
 import logging
@@ -15,6 +13,7 @@ from modules.inference import scheduler
 from modules.inference.pipeline import preprocessing
 from modules.inference.scheduler import state_helpers as scheduler_state_helpers
 from modules.inference.scheduler import unit_choice
+from modules.monitoring import task_analytics
 
 logger = logging.getLogger(__name__)
 
@@ -591,7 +590,7 @@ def _execute_preemption_flow(
     scheduler.update_task_metadata(status="queued")
     progress = task.get("progress") if task else 0
     scheduler.update_task_progress(progress, _PAUSED_STAGE)
-    logger.debug("[Engine] Task marked as paused (status=queued, stage=Paused for Priority Task)")
+    task_analytics.report_preempted(unit_id)  # also logs the dashboard-contract pause at DEBUG
 
     scheduler.mark_unit_preemptible(unit_id)
 

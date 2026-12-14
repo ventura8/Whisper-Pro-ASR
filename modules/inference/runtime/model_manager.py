@@ -41,7 +41,6 @@ from modules.inference.runtime.model_lifecycle import (
     _read_reclamation_memory_snapshot,
     _run_garbage_collection_and_reclamation,
 )
-from modules.monitoring import error_reporting
 
 __all__ = ["run_language_detection_core", "run_language_detection", "run_batch_language_detection", "run_batch_language_detection_direct"]
 
@@ -426,7 +425,6 @@ def _execute_transcription_pipeline(model, processed_path, *, params, unit_id, p
     res["text"] = utils.generate_srt(res)
     check_preemption()
     scheduler.update_task_metadata(result=res, status="completed", progress=100)
-    error_reporting.capture_event("task.completed")
     return res
 
 
