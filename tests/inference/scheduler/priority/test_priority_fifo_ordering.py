@@ -222,10 +222,12 @@ def _assert_detect_language_fifo_events(events):
         [
             ("prio_0_registered", "prio_1_registered"),
             ("prio_1_registered", "prio_2_registered"),
-            ("prio_0_waited", "prio_1_waited"),
-            ("prio_1_waited", "prio_2_waited"),
         ],
     )
+    # The scheduler's order: the single unit is taken in arrival order. When the tasks pass
+    # wait_for_priority is up to the threads, so that is not asserted.
+    taken = [event.split("_unit_")[0] for event in events if "_unit_" in event]
+    assert taken == ["prio_0", "prio_1", "prio_2"]
 
 
 def _assert_detect_language_preempts_asr_events(events):
@@ -453,13 +455,14 @@ def test_asr_tasks_processed_in_fifo_order():
 
 
 def test_detect_language_tasks_processed_in_fifo_order():
-    """Multiple detect-language (priority) tasks must be processed in arrival order."""
-    _setup_units(
-        [
-            {"id": "CPU", "type": "CPU", "name": "Host CPU"},
-            {"id": "GPU.0", "type": "GPU", "name": "Intel GPU"},
-        ]
-    )
+    """Detect-language (priority) tasks get the hardware in arrival order, however their threads run.
+
+    The order is the scheduler's: a priority task waits for a unit while an earlier one is still
+    waiting (scheduler.ordering.has_earlier_task). All three are released at once onto a single
+    unit, so the order the units are taken in is the order the scheduler hands them out, not the
+    order the threads happen to wake up in.
+    """
+    _setup_units([{"id": "GPU.0", "type": "GPU", "name": "Intel GPU"}])
 
     acquisition_order = []
     events = []
@@ -482,7 +485,7 @@ def test_detect_language_tasks_processed_in_fifo_order():
                 delay=0.02,
             ),
         )
-        _release_fifo_tasks(threads, proceed_events)
+        _release_fifo_tasks(threads, proceed_events, proceed_delay=0.0)
 
         # Verify all tasks completed
         assert all(not t.is_alive() for t in threads)
