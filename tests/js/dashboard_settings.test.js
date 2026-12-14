@@ -14,7 +14,7 @@ function buildSettingsDom() {
       <input type="password" id="api-key-input" />
       <input type="password" id="admin-api-key-input" />
       <div id="crash-reporting-hint">default hint</div>
-      <input type="checkbox" role="switch" id="crash-reporting-switch" checked>
+      <input type="checkbox" id="crash-reporting-switch" checked>
     </div>
 
     <div id="history-list"></div>

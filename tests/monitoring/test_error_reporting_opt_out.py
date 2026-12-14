@@ -169,7 +169,8 @@ def test_concurrent_switch_changes_are_serialised(monkeypatch: pytest.MonkeyPatc
     second = threading.Thread(target=error_reporting.set_enabled, args=(True,))
     second.start()
     second.join(0.2)
-    assert second.is_alive() and order == ["write False"]  # blocked behind the first transaction
+    assert second.is_alive()  # blocked behind the first transaction
+    assert order == ["write False"]
     release_first.set()
     first.join(5)
     second.join(5)
