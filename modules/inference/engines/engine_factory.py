@@ -23,8 +23,18 @@ def create_engine(engine_type: str, model_id: str, unit: dict) -> BaseASREngine:
     if engine_registry.is_nemo_engine(engine_type):
         return _create_nemo_engine(engine_type, model_id, unit)
 
+    if engine_type == engine_registry.ENGINE_NVIDIA_NIM:
+        logger.info("[EngineFactory] Loading NvidiaNimWhisperEngine (fallback=%s)", unit["name"])
+        nim_engine = importlib.import_module("modules.inference.engines.nvidia_nim_engine")
+        return nim_engine.NvidiaNimWhisperEngine(model_id, device=unit["id"])
+
     if engine_type == engine_registry.ENGINE_INTEL_WHISPER:
         engine_type = _resolve_intel_whisper_engine(engine_type, unit)
+
+    if engine_type == engine_registry.ENGINE_NVIDIA_NIM:
+        logger.info("[EngineFactory] Loading NvidiaNimWhisperEngine (fallback=%s)", unit["name"])
+        nim_engine = importlib.import_module("modules.inference.engines.nvidia_nim_engine")
+        return nim_engine.NvidiaNimWhisperEngine(model_id, device=unit["id"])
 
     if engine_type == engine_registry.ENGINE_INTEL_WHISPER:
         logger.info("[EngineFactory] Loading IntelWhisperEngine on %s", unit["name"])

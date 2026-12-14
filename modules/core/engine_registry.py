@@ -12,6 +12,7 @@ ENGINE_WHISPERX = "WHISPERX"
 #: companion for detection and for everything outside that set (see nemo_onnx_engine).
 ENGINE_PARAKEET = "PARAKEET"
 ENGINE_CANARY = "CANARY"
+ENGINE_NVIDIA_NIM = "NVIDIA-NIM"
 
 #: Order matters beyond display: config_resolution falls back to the first *installed*
 #: engine in this order when the requested one is missing, so the NeMo engines go last and
@@ -23,6 +24,7 @@ SUPPORTED_ASR_ENGINES = (
     ENGINE_WHISPERX,
     ENGINE_PARAKEET,
     ENGINE_CANARY,
+    ENGINE_NVIDIA_NIM,
 )
 
 #: The engines built on onnx-asr: one composite engine per unit, NeMo model plus Whisper
@@ -32,7 +34,7 @@ NEMO_ENGINES = frozenset({ENGINE_PARAKEET, ENGINE_CANARY})
 #: Engines that honour ``clip_timestamps``. The pipeline hands its speech regions to the
 #: decoder as clips only for these: an engine that silently dropped them would decode the
 #: whole file as one span while the pipeline believed otherwise (see speech_clips).
-CLIP_TIMESTAMP_ENGINES = frozenset({ENGINE_FASTER_WHISPER, ENGINE_PARAKEET, ENGINE_CANARY})
+CLIP_TIMESTAMP_ENGINES = frozenset({ENGINE_FASTER_WHISPER, ENGINE_PARAKEET, ENGINE_CANARY, ENGINE_NVIDIA_NIM})
 
 #: Engines that execute ASR on an Intel GPU through OpenVINO -- Intel-Whisper natively, the
 #: NeMo engines through ONNX Runtime's OpenVINO execution provider.
@@ -154,6 +156,7 @@ ENGINE_UNIT_SUPPORT: dict[str, tuple[str, ...]] = {
     # in the pool for vocal separation and run NeMo on the CPU execution provider.
     ENGINE_PARAKEET: ("CUDA", "GPU", "CPU"),
     ENGINE_CANARY: ("CUDA", "GPU", "CPU"),
+    ENGINE_NVIDIA_NIM: ("GPU", "NPU", "CUDA", "AMD", "CPU"),
 }
 
 
@@ -210,6 +213,7 @@ ENGINE_REQUIRED_MODULE: dict[str, str] = {
     ENGINE_WHISPERX: "whisperx",
     ENGINE_PARAKEET: "onnx_asr",
     ENGINE_CANARY: "onnx_asr",
+    ENGINE_NVIDIA_NIM: "riva.client",
 }
 
 

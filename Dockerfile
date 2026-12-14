@@ -182,6 +182,7 @@ RUN --mount=type=cache,target=/root/.cache \
   # is the part of that contention this file controls.
   poetry config installer.max-workers 2 && \
   PYTHONDONTWRITEBYTECODE=1 poetry install --without dev --with ml && \
+  PYTHONDONTWRITEBYTECODE=1 python3 -m pip install --no-cache-dir nvidia-riva-client && \
   # Remove ambiguous global ONNX Runtime installs pulled transitively. Every target
   # gets its runtime from /app/libs/<vendor> instead.
   (python3 -m pip uninstall -y onnxruntime onnxruntime-openvino onnxruntime-gpu || true) && \
@@ -208,6 +209,7 @@ RUN --mount=type=cache,target=/root/.cache \
   # is the part of that contention this file controls.
   poetry config installer.max-workers 2 && \
   PYTHONDONTWRITEBYTECODE=1 poetry install --without dev --with ml && \
+  PYTHONDONTWRITEBYTECODE=1 python3 -m pip install --no-cache-dir nvidia-riva-client && \
   (python3 -m pip uninstall -y onnxruntime onnxruntime-openvino onnxruntime-gpu || true) && \
   # Swap the CUDA-bundling torch for the CPU build, in this same layer.
   # Versions come from the installed distributions, not from parsing pyproject.toml. That
