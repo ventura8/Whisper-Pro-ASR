@@ -326,8 +326,11 @@ def set_runtime_context(**tags: Any) -> None:
 
 
 def _apply_tags(sdk: Any, tags: dict[str, str]) -> None:
+    # Global scope: a dashboard re-enable runs inside a request, whose isolation scope is
+    # discarded when the request ends, so sdk.set_tag would drop the tags from later events.
+    scope = sdk.get_global_scope() if hasattr(sdk, "get_global_scope") else sdk
     for key, value in tags.items():
-        sdk.set_tag(key, value)
+        scope.set_tag(key, value)
 
 
 def capture_event(name: str, level: str = "info", **properties: Any) -> None:

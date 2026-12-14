@@ -237,3 +237,15 @@ def test_settings_route_refuses_to_enable_when_locked(client: TestClient, monkey
     monkeypatch.setenv("SENTRY_ENABLED", "false")
     assert client.post("/system/settings", json={"crash_reporting_enabled": True}, headers=_ADMIN).status_code == 409
     assert system_routes._validate_crash_reporting({"crash_reporting_enabled": False}) is None
+
+
+def test_runtime_tags_go_to_the_global_scope(monkeypatch):
+    """A re-enable inside a request must not leave the tags on that request's scope only."""
+    global_tags = {}
+    sdk = types.SimpleNamespace(
+        set_tag=lambda key, value: pytest.fail("tags must not go to the request scope"),
+        get_global_scope=lambda: types.SimpleNamespace(set_tag=global_tags.__setitem__),
+    )
+    monkeypatch.setitem(error_reporting._STATE, "sdk", sdk)
+    error_reporting.set_runtime_context(engine="FASTER-WHISPER")
+    assert global_tags == {"engine": "FASTER-WHISPER"}

@@ -390,4 +390,23 @@ describe("dashboard settings", () => {
     await context.saveSettings();
     expect(toggle.dataset.userEdited).toBe("1");
   });
+
+  it("ignores a settings read that started before a successful save", async () => {
+    const toggle = dom.window.document.getElementById("crash-reporting-switch");
+    let finishStaleRead;
+    fetchMock.mockImplementationOnce(() => new Promise((resolve) => {
+      finishStaleRead = () => resolve({ ok: true, json: async () => ({ CRASH_REPORTING: { enabled: true, locked: false } }) });
+    }));
+    const staleLoad = context.loadRetentionSettings();
+    toggle.checked = false;
+    toggle.dataset.userEdited = "1";
+    await context.saveSettings();
+    finishStaleRead();
+    await staleLoad;
+    expect(toggle.checked).toBe(false);
+
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ CRASH_REPORTING: { enabled: true, locked: false } }) });
+    await context.loadRetentionSettings();
+    expect(toggle.checked).toBe(true);
+  });
 });

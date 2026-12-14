@@ -113,7 +113,12 @@ function onAdminApiKeyChanged() {
     void loadRetentionSettings();
 }
 
+// Bumped after each successful save, so a settings GET that started before the save
+// cannot put the switch back to the value it read before the save.
+let _crashReportingGeneration = 0;
+
 async function loadRetentionSettings() {
+    const generation = _crashReportingGeneration;
     try {
         const response = await fetch('/system/settings', { headers: getAuthHeaders(null, true) });
         if (!response.ok) {
@@ -122,7 +127,9 @@ async function loadRetentionSettings() {
         const data = await response.json();
         _applyRetentionSlider('retention-range', 'retention-label', data.TELEMETRY_RETENTION_HOURS, 'h');
         _applyRetentionSlider('log-retention-range', 'log-retention-label', data.LOG_RETENTION_DAYS, 'd');
-        _applyCrashReportingSwitch(data.CRASH_REPORTING);
+        if (generation === _crashReportingGeneration) {
+            _applyCrashReportingSwitch(data.CRASH_REPORTING);
+        }
     } catch (e) {
         // Best-effort rehydrate; leave HTML defaults if the GET fails.
     }
@@ -169,6 +176,9 @@ function _applyCrashReportingSwitch(state) {
 function _markCrashReportingSaved(payload) {
     // Keep the edit marker if the switch changed again while the save was in flight.
     const toggle = document.getElementById('crash-reporting-switch');
+    if ('crash_reporting_enabled' in payload) {
+        _crashReportingGeneration += 1;
+    }
     if (toggle && 'crash_reporting_enabled' in payload && toggle.checked === payload.crash_reporting_enabled) {
         delete toggle.dataset.userEdited;
     }
