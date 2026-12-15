@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 COMPOSE_PATH = Path(__file__).parents[2] / "docker-compose.yml"
@@ -108,14 +109,23 @@ def test_the_cpu_target_honours_the_requested_engine():
     assert "ASR_ENGINE=${ASR_ENGINE:-AUTO}" in override["services"]["whisper-pro-asr"]["environment"]
 
 
-def test_documented_settings_are_forwarded_with_the_code_defaults():
+@pytest.mark.parametrize(
+    ("name", "default"),
+    [
+        ("CORS_ORIGINS", ""),
+        ("CORS_ALLOW_ALL", "false"),
+        ("ALLOWED_MODELS", ""),
+        ("VERIFY_RUNTIME", "true"),
+        ("LD_VAD_THRESHOLD", "0.3"),
+        ("UVR_CHUNK_DURATION", "600"),
+        ("HALLUCINATION_REPETITION_THRESHOLD", "15"),
+    ],
+)
+def test_documented_settings_are_forwarded_with_the_code_defaults(name, default):
     """Settings the README documents reach the container; a value in .env alone never does."""
-    env = _env()
-    assert env["CORS_ORIGINS"] == "${CORS_ORIGINS:-}"
-    assert env["CORS_ALLOW_ALL"] == "${CORS_ALLOW_ALL:-false}"
-    assert env["ALLOWED_MODELS"] == "${ALLOWED_MODELS:-}"
-    assert env["VERIFY_RUNTIME"] == "${VERIFY_RUNTIME:-true}"
-    assert env["LD_VAD_THRESHOLD"] == "${LD_VAD_THRESHOLD:-0.3}"
-    assert env["UVR_CHUNK_DURATION"] == "${UVR_CHUNK_DURATION:-600}"
-    assert env["HALLUCINATION_REPETITION_THRESHOLD"] == "${HALLUCINATION_REPETITION_THRESHOLD:-15}"
-    assert "BUILD_TARGET" not in env, "the image's own edition fills the build_target tag (v1.6.2)"
+    assert _env()[name] == f"${{{name}:-{default}}}"
+
+
+def test_build_target_is_left_to_the_image():
+    """The image's own edition fills the build_target tag (v1.6.2), so compose doesn't set it."""
+    assert "BUILD_TARGET" not in _env()

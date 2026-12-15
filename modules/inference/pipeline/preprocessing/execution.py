@@ -23,7 +23,8 @@ def create_separator(lazy_import_separator, output_dir: str):
         # over the lazy dog". 0.9 is the library default and still guards against clipping.
         normalization_threshold=0.9,
         output_single_stem="Vocals",
-        chunk_duration=config.UVR_CHUNK_DURATION,
+        # 0 is documented as "no chunking"; audio-separator wants None for that and rejects 0.
+        chunk_duration=config.UVR_CHUNK_DURATION or None,
         log_level=logging.INFO,
     )
 
