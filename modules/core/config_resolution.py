@@ -233,6 +233,19 @@ def _report_hybrid_outcome(state: dict, *, possible: bool, logger) -> None:
         )
 
 
+def _installed_local_engines() -> list:
+    """Installed engines that run on local hardware, in SUPPORTED_ASR_ENGINES order.
+
+    Cloud engines only need `requests`, so they always look installed; never pick one
+    implicitly -- that would ship audio to a third party the operator did not opt into.
+    """
+    return [
+        e
+        for e in engine_registry.SUPPORTED_ASR_ENGINES
+        if not engine_registry.is_cloud_engine(e) and engine_registry.engine_is_installed(e)
+    ]
+
+
 def _fall_back_to_an_installed_engine(state: dict, *, logger) -> None:
     """Requesting an engine the image does not ship must not serve errors for every request.
 
@@ -243,13 +256,7 @@ def _fall_back_to_an_installed_engine(state: dict, *, logger) -> None:
         return
     missing = engine_registry.ENGINE_REQUIRED_MODULE.get(state["engine"], "?")
     logger.error("ASR_ENGINE=%s is not installed in this image (missing module '%s').", state["engine"], missing)
-    # Cloud engines only need `requests`, so they always look installed; never pick one
-    # implicitly -- that would ship audio to a third party the operator did not opt into.
-    alternatives = [
-        e
-        for e in engine_registry.SUPPORTED_ASR_ENGINES
-        if not engine_registry.is_cloud_engine(e) and engine_registry.engine_is_installed(e)
-    ]
+    alternatives = _installed_local_engines()
     if not alternatives:
         logger.error("No ASR engine is installed in this image; every request will fail.")
         return

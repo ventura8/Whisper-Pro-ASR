@@ -1,5 +1,6 @@
 """NVIDIA NIM (Riva gRPC) Whisper client used by the cloud ASR cascade."""
 
+import importlib
 import logging
 import threading
 from typing import Any, Optional, Tuple
@@ -12,6 +13,31 @@ NIM_MODEL_NAME = "whisper-large-v3"
 
 # Deliberately broad handlers catch through this name: inline lint disables are banned.
 _ANY_EXCEPTION: Tuple[type, ...] = (Exception,)
+
+
+def _riva_client() -> Any:
+    """``riva.client``, imported lazily: nvidia-riva-client is optional (only NIM needs it)."""
+    try:
+        return importlib.import_module("riva.client")
+    except ImportError as exc:
+        raise RuntimeError("riva.client (nvidia-riva-client) is required for NVIDIA NIM") from exc
+
+
+def _recognition_config(riva_client: Any, language: Optional[str], task: str) -> Any:
+    """Riva RecognitionConfig: ``multi`` auto-detects; translation is a custom configuration."""
+    return riva_client.RecognitionConfig(
+        language_code=(language or "multi"),
+        max_alternatives=1,
+        enable_automatic_punctuation=True,
+        custom_configuration=("task:translate" if task == "translate" else ""),
+    )
+
+
+def _first_alternative(resp: Any) -> Any:
+    """The top alternative of the first result, or None when NIM returned nothing."""
+    if not resp or not resp.results or not resp.results[0].alternatives:
+        return None
+    return resp.results[0].alternatives[0]
 
 
 class NimClient:
@@ -28,36 +54,26 @@ class NimClient:
     def _connect(self) -> Any:
         with self._lock:
             if self._service is None:
-                try:
-                    import riva.client
-                except ImportError as exc:
-                    raise RuntimeError("riva.client (nvidia-riva-client) is required for NVIDIA NIM") from exc
-                self._auth = riva.client.Auth(
+                riva_client = _riva_client()
+                self._auth = riva_client.Auth(
                     uri=self.uri,
                     use_ssl=True,
                     metadata_args=[["function-id", self.function_id], ["authorization", f"Bearer {self.api_key}"]],
                 )
-                self._service = riva.client.ASRService(self._auth)
+                self._service = riva_client.ASRService(self._auth)
             return self._service
 
     def recognize(self, wav_bytes: bytes, *, language: Optional[str], task: str) -> Tuple[str, str]:
         """(transcript, language_code) for one WAV chunk; empty strings when NIM returns nothing."""
         service = self._connect()
-        import riva.client
-
-        config = riva.client.RecognitionConfig(
-            language_code=(language or "multi"),
-            max_alternatives=1,
-            enable_automatic_punctuation=True,
-            custom_configuration=("task:translate" if task == "translate" else ""),
-        )
-        resp = service.offline_recognize(wav_bytes, config)
-        if not resp or not resp.results or not resp.results[0].alternatives:
+        resp = service.offline_recognize(wav_bytes, _recognition_config(_riva_client(), language, task))
+        alt = _first_alternative(resp)
+        if alt is None:
             return "", ""
-        alt = resp.results[0].alternatives[0]
         return (alt.transcript or "").strip(), str(getattr(alt, "language_code", "") or "")
 
     def close(self) -> None:
+        """Drop the service and close its gRPC channel (best effort); the next call reconnects."""
         with self._lock:
             channel = getattr(self._auth, "channel", None)
             self._service = None

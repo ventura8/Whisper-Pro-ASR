@@ -182,6 +182,13 @@ Edge-case contract of the cloud path:
   parent enables a per-process snapshot directory (`WHISPER_CLOUD_STATE_DIR`) that workers publish
   to, so `IsolatedEngine.cloud_state()` and `modules/monitoring/cloud_telemetry.py` show the real
   provider, cooldowns and local fallback without using the (stream-locked) worker channel.
+- **Provider settings.** Provider ids, credentials, endpoints, models and the Groq chunk bound are
+  read once per engine into a `CloudProviderSettings` dataclass
+  (`modules/inference/engines/cloud_provider_settings.py`, `engine.settings`); which env vars a
+  provider needs is one table there. The engine's public `is_configured()` / `is_ready()` /
+  `provider_model()` are what `cloud_telemetry.py` reads, and the dashboard probe is built with
+  `engine_factory.create_cloud_engine()`. The Riva gRPC client (`nim_client.py`) imports the
+  optional `riva.client` lazily through `importlib`.
 - **Thread safety.** Each thread gets its own `requests.Session`; the fallback engine and NIM
   client are built under the engine lock.
 - **Local fallback routing** (`cloud_local_fallback.py`): CUDA -> Faster-Whisper on the GPU, AMD

@@ -13,14 +13,51 @@ from typing import Any, Optional
 #: OpenAI-compatible verbose_json (Groq) reports the language by name ("english"); the
 #: pipeline expects ISO codes. Covers the common set; openai-whisper's table is used if present.
 _LANGUAGE_NAME_TO_CODE = {
-    "english": "en", "chinese": "zh", "german": "de", "spanish": "es", "russian": "ru", "korean": "ko",
-    "french": "fr", "japanese": "ja", "portuguese": "pt", "turkish": "tr", "polish": "pl", "catalan": "ca",
-    "dutch": "nl", "arabic": "ar", "swedish": "sv", "italian": "it", "indonesian": "id", "hindi": "hi",
-    "finnish": "fi", "vietnamese": "vi", "hebrew": "he", "ukrainian": "uk", "greek": "el", "malay": "ms",
-    "czech": "cs", "romanian": "ro", "danish": "da", "hungarian": "hu", "tamil": "ta", "norwegian": "no",
-    "thai": "th", "urdu": "ur", "croatian": "hr", "bulgarian": "bg", "lithuanian": "lt", "latin": "la",
-    "slovak": "sk", "persian": "fa", "latvian": "lv", "bengali": "bn", "serbian": "sr", "slovenian": "sl",
-    "estonian": "et", "tagalog": "tl", "filipino": "tl",
+    "english": "en",
+    "chinese": "zh",
+    "german": "de",
+    "spanish": "es",
+    "russian": "ru",
+    "korean": "ko",
+    "french": "fr",
+    "japanese": "ja",
+    "portuguese": "pt",
+    "turkish": "tr",
+    "polish": "pl",
+    "catalan": "ca",
+    "dutch": "nl",
+    "arabic": "ar",
+    "swedish": "sv",
+    "italian": "it",
+    "indonesian": "id",
+    "hindi": "hi",
+    "finnish": "fi",
+    "vietnamese": "vi",
+    "hebrew": "he",
+    "ukrainian": "uk",
+    "greek": "el",
+    "malay": "ms",
+    "czech": "cs",
+    "romanian": "ro",
+    "danish": "da",
+    "hungarian": "hu",
+    "tamil": "ta",
+    "norwegian": "no",
+    "thai": "th",
+    "urdu": "ur",
+    "croatian": "hr",
+    "bulgarian": "bg",
+    "lithuanian": "lt",
+    "latin": "la",
+    "slovak": "sk",
+    "persian": "fa",
+    "latvian": "lv",
+    "bengali": "bn",
+    "serbian": "sr",
+    "slovenian": "sl",
+    "estonian": "et",
+    "tagalog": "tl",
+    "filipino": "tl",
 }
 
 
@@ -65,7 +102,7 @@ def normalize_language(lang: Any) -> Optional[str]:
 
 
 def _strip_region(value: str) -> str:
-    """"en-us" -> "en" (BCP-47 from NIM); anything else unchanged."""
+    """ "en-us" -> "en" (BCP-47 from NIM); anything else unchanged."""
     head = value.split("-", 1)[0]
     return head if "-" in value and len(head) in (2, 3) else value
 

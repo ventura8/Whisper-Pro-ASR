@@ -128,7 +128,7 @@ def run_voting_detection(audio_path, model_manager, start_time=None, cloud_engin
     logger.info("[LD] Duration: %s | Density: %d segments", utils.format_duration(duration), scans)
     offsets = _generate_sampling_tasks(audio_path, duration, scans)
 
-    cloud_res = _try_cloud_scan(audio_path, offsets, model_manager, scans, start_time, cloud_engine)
+    cloud_res = _try_cloud_scan(audio_path, offsets, model_manager, scans, start_time=start_time, engine=cloud_engine)
     if cloud_res is not None:
         return cloud_res
 
@@ -138,7 +138,7 @@ def run_voting_detection(audio_path, model_manager, start_time=None, cloud_engin
     return _execute_batch_scan(audio_path, offsets, model_manager, scans, start_time)
 
 
-def _try_cloud_scan(audio_path, offsets, model_manager, scans, start_time=None, engine=_RESOLVE_CLOUD_ENGINE):
+def _try_cloud_scan(audio_path, offsets, model_manager, scans, *, start_time=None, engine=_RESOLVE_CLOUD_ENGINE):
     """Montage voting on the cloud cascade without a hardware unit, UVR or local fallback.
 
     Returns None when the engine is local or every cloud provider is unavailable; the
@@ -149,7 +149,7 @@ def _try_cloud_scan(audio_path, offsets, model_manager, scans, start_time=None, 
     if engine is None:
         return None
     try:
-        return _run_cloud_scan(engine, audio_path, offsets, model_manager, scans, start_time)
+        return _run_cloud_scan(engine, audio_path, offsets, model_manager, scans, start_time=start_time)
     except cloud_detection.unavailable_error() as e:
         logger.info("[LD] Cloud providers unavailable (%s); falling back to local hardware.", e)
     except (OSError, ValueError, RuntimeError, ImportError, TypeError) as e:
@@ -172,7 +172,7 @@ def _mark_waiting_for_local_slot():
     scheduler.update_task_progress(None, "Waiting for Priority Slot")
 
 
-def _run_cloud_scan(engine, audio_path, offsets, model_manager, scans, start_time):
+def _run_cloud_scan(engine, audio_path, offsets, model_manager, scans, *, start_time):
     detector = cloud_detection.CloudOnlyDetector(engine)
     perf = {"start_queue": start_time or time.time(), "dur_queue": 0.0, "dur_iso": 0.0}
     montage_path = None

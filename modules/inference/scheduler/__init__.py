@@ -112,10 +112,7 @@ def _preempt_for_priority():
         do_pause, target_unit_id, pause_gen, wait_confirm = _handle_preemption_pause(task_id, thread_id, has_registered_tasks)
 
     if do_pause:
-        logger.debug(
-            "[Scheduler] Priority preemption requested for %s; using per-unit pause confirmation only.",
-            target_unit_id,
-        )
+        logger.debug("[Scheduler] Priority preemption requested for %s; using per-unit pause confirmation only.", target_unit_id)
         _wait_for_preemption_confirm(target_unit_id, pause_gen, wait_confirm)
 
 

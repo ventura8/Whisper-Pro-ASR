@@ -19,7 +19,7 @@ import os
 from typing import Any
 
 from modules.core import config, engine_registry
-from modules.inference.engines import cloud_provider_state
+from modules.inference.engines import cloud_provider_state, engine_factory
 from modules.inference.runtime import model_manager
 
 logger = logging.getLogger(__name__)
@@ -70,16 +70,15 @@ def unit_engine_type(unit: dict[str, Any], engine: Any) -> str:
 
 def _is_in_process_cloud_engine(engine: Any) -> bool:
     """Duck-typed CloudWhisperEngine check (an IsolatedEngine proxy has no provider list)."""
-    return isinstance(getattr(engine, "order", None), list) and callable(getattr(engine, "_is_configured", None))
+    return isinstance(getattr(engine, "order", None), list) and callable(getattr(engine, "is_configured", None))
 
 
 @functools.lru_cache(maxsize=16)
 def cached_cloud_probe(engine_type: str, _env_key: tuple) -> Any:
+    """A probe engine for ``engine_type``, cached per environment snapshot (``_env_key``); None if unbuildable."""
     try:
-        from modules.inference.engines import engine_factory
-
         # Construction only reads environment variables: no network, no model load.
-        return engine_factory._create_cloud_engine(engine_type, "", {"id": "CPU", "name": "probe"})
+        return engine_factory.create_cloud_engine(engine_type, "", {"id": "CPU", "name": "probe"})
     except _ANY_EXCEPTION as exc:  # optional deps missing, etc.
         logger.debug("Cloud provider probe unavailable for %s: %s", engine_type, exc)
         return None
@@ -117,7 +116,7 @@ def cloud_slot_for_unit(unit: dict[str, Any], is_active: bool) -> dict[str, Any]
 
 def _build_slot(unit: dict[str, Any], engine_type: str, engine: Any, view: Any, is_active: bool) -> dict[str, Any]:
     live = _live_state(engine)
-    configured = [p for p in view.order if _safe_call(view._is_configured, p)]
+    configured = [p for p in view.order if _safe_call(view.is_configured, p)]
     busy_provider, fell_back = _attribute_cloud_task(live, view, configured) if is_active else (None, False)
     return {
         "unit_id": unit["id"],
@@ -140,7 +139,7 @@ def _safe_call(func: Any, *args: Any) -> bool:
 
 def _first_ready(view: Any, configured: list[str]) -> tuple[str | None, bool]:
     for provider in configured:
-        if _safe_call(view._is_ready, provider):
+        if _safe_call(view.is_ready, provider):
             return provider, False
     return None, True
 

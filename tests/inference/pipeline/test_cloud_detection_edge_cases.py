@@ -13,12 +13,12 @@ from unittest import mock
 import numpy as np
 import pytest
 
+import modules.inference.engines.cloud_whisper_engine as cwe
 from modules.api.routes import asr, detect
 from modules.api.support import request_utils
 from modules.core import utils
 from modules.inference import scheduler
 from modules.inference.engines import cloud_provider_state, isolated_engine
-from modules.inference.engines import cloud_whisper_engine as cwe
 from modules.inference.pipeline import cloud_detection, language_detection, language_detection_core
 from modules.inference.runtime import model_lifecycle
 from modules.monitoring import cloud_telemetry, telemetry
@@ -26,8 +26,16 @@ from modules.monitoring import cloud_telemetry, telemetry
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
-    for key in ("CLOUD_WHISPER_ORDER", "GROQ_API_KEY", "NVIDIA_API_KEY", "CLOUDFLARE_API_KEY", "CLOUDFLARE_ACCOUNT_ID",
-                "HF_TOKEN", "PRIVACY_MODE", cloud_provider_state.STATE_DIR_ENV):
+    for key in (
+        "CLOUD_WHISPER_ORDER",
+        "GROQ_API_KEY",
+        "NVIDIA_API_KEY",
+        "CLOUDFLARE_API_KEY",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "HF_TOKEN",
+        "PRIVACY_MODE",
+        cloud_provider_state.STATE_DIR_ENV,
+    ):
         monkeypatch.delenv(key, raising=False)
     utils.THREAD_CONTEXT.reset()
     cloud_detection.reset_engines()
@@ -58,9 +66,11 @@ def _run_failing_cloud_scan(is_priority):
     for p in patches:
         p.start()
     try:
-        with mock.patch.object(language_detection.scheduler, "update_task_metadata") as meta, mock.patch.object(
-            language_detection.scheduler, "request_priority_preemption"
-        ), mock.patch.object(language_detection, "_execute_batch_scan", return_value={"detected_language": "de"}):
+        with (
+            mock.patch.object(language_detection.scheduler, "update_task_metadata") as meta,
+            mock.patch.object(language_detection.scheduler, "request_priority_preemption"),
+            mock.patch.object(language_detection, "_execute_batch_scan", return_value={"detected_language": "de"}),
+        ):
             language_detection.run_voting_detection("/m.mkv", mm)
         progress = language_detection.scheduler.update_task_progress
         stages = [c.args[1] for c in progress.call_args_list if len(c.args) > 1]
@@ -146,9 +156,11 @@ def test_partial_cloud_votes_win_without_local_uvr_fallback():
     for p in patches:
         p.start()
     try:
-        with mock.patch.object(language_detection.cloud_detection, "CloudOnlyDetector", return_value=_Detector(["it"])), \
-                mock.patch.object(language_detection.scheduler, "update_task_metadata"), \
-                mock.patch.object(language_detection, "_execute_batch_scan") as local_scan:
+        with (
+            mock.patch.object(language_detection.cloud_detection, "CloudOnlyDetector", return_value=_Detector(["it"])),
+            mock.patch.object(language_detection.scheduler, "update_task_metadata"),
+            mock.patch.object(language_detection, "_execute_batch_scan") as local_scan,
+        ):
             res = language_detection.run_voting_detection("/m.mkv", mm)
     finally:
         for p in patches:
@@ -162,11 +174,13 @@ def test_partial_cloud_votes_win_without_local_uvr_fallback():
 
 def test_explicit_cloud_engine_skips_a_second_readiness_check():
     mm = mock.Mock()
-    with mock.patch.object(language_detection.cloud_detection, "cloud_detection_engine") as probe, \
-            mock.patch.object(language_detection, "_generate_sampling_tasks", return_value=[0.0]), \
-            mock.patch.object(language_detection.utils, "get_audio_duration", return_value=30.0), \
-            mock.patch.object(language_detection.scheduler, "request_priority_preemption") as preempt, \
-            mock.patch.object(language_detection, "_execute_batch_scan", return_value={"detected_language": "en"}):
+    with (
+        mock.patch.object(language_detection.cloud_detection, "cloud_detection_engine") as probe,
+        mock.patch.object(language_detection, "_generate_sampling_tasks", return_value=[0.0]),
+        mock.patch.object(language_detection.utils, "get_audio_duration", return_value=30.0),
+        mock.patch.object(language_detection.scheduler, "request_priority_preemption") as preempt,
+        mock.patch.object(language_detection, "_execute_batch_scan", return_value={"detected_language": "en"}),
+    ):
         language_detection.run_voting_detection("/m.mkv", mm, cloud_engine=None)
     probe.assert_not_called()
     preempt.assert_called_once()
@@ -174,13 +188,15 @@ def test_explicit_cloud_engine_skips_a_second_readiness_check():
 
 def test_detect_route_hands_its_readiness_decision_to_the_pipeline():
     engine = object()
-    with mock.patch.object(detect.cloud_detection, "cloud_detection_engine", return_value=engine) as probe, \
-            mock.patch.object(detect.routes_utils, "initialize_task_context", return_value=("/m.wav", None, None)), \
-            mock.patch.object(detect.routes_utils, "apply_worker_context_from_dict"), \
-            mock.patch.object(detect.routes_utils, "log_audio_source_mode"), \
-            mock.patch.object(detect.model_manager, "update_task_progress"), \
-            mock.patch.object(detect.model_manager, "update_task_metadata"), \
-            mock.patch.object(detect.language_detection, "run_voting_detection", return_value={"detected_language": "en"}) as run:
+    with (
+        mock.patch.object(detect.cloud_detection, "cloud_detection_engine", return_value=engine) as probe,
+        mock.patch.object(detect.routes_utils, "initialize_task_context", return_value=("/m.wav", None, None)),
+        mock.patch.object(detect.routes_utils, "apply_worker_context_from_dict"),
+        mock.patch.object(detect.routes_utils, "log_audio_source_mode"),
+        mock.patch.object(detect.model_manager, "update_task_progress"),
+        mock.patch.object(detect.model_manager, "update_task_metadata"),
+        mock.patch.object(detect.language_detection, "run_voting_detection", return_value={"detected_language": "en"}) as run,
+    ):
         detect._perform_detect_language_task("/m.mkv", None, "m.mkv", 0.0, worker_context={})
     assert probe.call_count == 1
     assert run.call_args.kwargs["cloud_engine"] is engine
@@ -292,10 +308,11 @@ GPU = {"id": "GPU", "type": "GPU", "name": "Arc"}
 
 
 def _cards(engine_type, pool, tasks):
-    with mock.patch.object(telemetry.config, "HARDWARE_UNITS", [GPU]), mock.patch.object(
-        telemetry.config, "engine_for_unit", lambda unit: engine_type, create=True
-    ), mock.patch.dict(telemetry.model_manager.MODEL_POOL, pool, clear=True), mock.patch.dict(
-        telemetry.model_manager.PREPROCESSOR_POOL, {}, clear=True
+    with (
+        mock.patch.object(telemetry.config, "HARDWARE_UNITS", [GPU]),
+        mock.patch.object(telemetry.config, "engine_for_unit", lambda unit: engine_type, create=True),
+        mock.patch.dict(telemetry.model_manager.MODEL_POOL, pool, clear=True),
+        mock.patch.dict(telemetry.model_manager.PREPROCESSOR_POOL, {}, clear=True),
     ):
         return {c["id"]: c for c in telemetry._build_hardware_unit_statuses(tasks)}
 

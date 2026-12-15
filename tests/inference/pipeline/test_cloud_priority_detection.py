@@ -23,8 +23,15 @@ SR = 16000
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    for key in ("CLOUD_WHISPER_ORDER", "GROQ_API_KEY", "NVIDIA_API_KEY", "CLOUDFLARE_API_KEY",
-                "CLOUDFLARE_ACCOUNT_ID", "HF_TOKEN", "PRIVACY_MODE"):
+    for key in (
+        "CLOUD_WHISPER_ORDER",
+        "GROQ_API_KEY",
+        "NVIDIA_API_KEY",
+        "CLOUDFLARE_API_KEY",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "HF_TOKEN",
+        "PRIVACY_MODE",
+    ):
         monkeypatch.delenv(key, raising=False)
     cloud_detection.reset_engines()
     cloud_provider_state.reset()
@@ -68,9 +75,7 @@ def test_cloud_only_detection_follows_order_and_never_builds_local(monkeypatch, 
 
 def test_cloud_only_detection_raises_instead_of_local_fallback(monkeypatch, decoded):
     engine = _engine(monkeypatch)
-    with mock.patch.object(engine, "_call", side_effect=RuntimeError("down")), mock.patch.object(
-        cwe, "build_local_fallback"
-    ) as local:
+    with mock.patch.object(engine, "_call", side_effect=RuntimeError("down")), mock.patch.object(cwe, "build_local_fallback") as local:
         with pytest.raises(cwe.CloudProvidersUnavailable):
             engine.detect_language_cloud_only("x.wav")
     local.assert_not_called()
@@ -175,9 +180,10 @@ def test_priority_detection_uses_cloud_without_unit_uvr_or_preemption():
     for p in patches:
         p.start()
     try:
-        with mock.patch.object(language_detection.scheduler, "request_priority_preemption") as preempt, mock.patch.object(
-            language_detection, "_execute_batch_scan"
-        ) as local_scan:
+        with (
+            mock.patch.object(language_detection.scheduler, "request_priority_preemption") as preempt,
+            mock.patch.object(language_detection, "_execute_batch_scan") as local_scan,
+        ):
             res = language_detection.run_voting_detection("/media/movie.mkv", mm)
     finally:
         for p in patches:
@@ -199,9 +205,10 @@ def test_priority_detection_falls_back_to_local_only_when_cloud_unavailable():
     for p in patches:
         p.start()
     try:
-        with mock.patch.object(language_detection.scheduler, "request_priority_preemption") as preempt, mock.patch.object(
-            language_detection, "_execute_batch_scan", return_value={"detected_language": "de"}
-        ) as local_scan:
+        with (
+            mock.patch.object(language_detection.scheduler, "request_priority_preemption") as preempt,
+            mock.patch.object(language_detection, "_execute_batch_scan", return_value={"detected_language": "de"}) as local_scan,
+        ):
             res = language_detection.run_voting_detection("/media/movie.mkv", mm)
     finally:
         for p in patches:
@@ -236,10 +243,12 @@ def test_inconclusive_cloud_votes_retry_on_cloud_not_local():
 @pytest.mark.parametrize("engine, expected_preempt", [(object(), False), (None, True)])
 def test_detect_route_defers_preemption_only_when_cloud_ready(engine, expected_preempt):
     utils.THREAD_CONTEXT.reset()
-    with mock.patch.object(detect.cloud_detection, "cloud_detection_engine", return_value=engine), mock.patch.object(
-        detect.routes_utils, "initialize_task_context", return_value=(None, None, ("stop", 400))
-    ) as init, mock.patch.object(detect.model_manager, "record_task_failure"), mock.patch.object(
-        detect.routes_utils, "apply_worker_context_from_dict"
-    ), mock.patch.object(detect.routes_utils, "log_audio_source_mode"):
+    with (
+        mock.patch.object(detect.cloud_detection, "cloud_detection_engine", return_value=engine),
+        mock.patch.object(detect.routes_utils, "initialize_task_context", return_value=(None, None, ("stop", 400))) as init,
+        mock.patch.object(detect.model_manager, "record_task_failure"),
+        mock.patch.object(detect.routes_utils, "apply_worker_context_from_dict"),
+        mock.patch.object(detect.routes_utils, "log_audio_source_mode"),
+    ):
         detect._perform_detect_language_task("/media/a.mkv", None, "a.mkv", 0.0, worker_context={})
     assert init.call_args.kwargs["preempt"] is expected_preempt

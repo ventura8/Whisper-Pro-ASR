@@ -31,10 +31,11 @@ def _active_task(unit_id="GPU", stage="Transcribing"):
 
 
 def _build(tasks, *, engine_type, pool=None, units=(GPU_UNIT,)):
-    with mock.patch.object(telemetry.config, "HARDWARE_UNITS", list(units)), mock.patch.object(
-        telemetry.config, "engine_for_unit", lambda unit: engine_type, create=True
-    ), mock.patch.dict(telemetry.model_manager.MODEL_POOL, pool or {}, clear=True), mock.patch.dict(
-        telemetry.model_manager.PREPROCESSOR_POOL, {}, clear=True
+    with (
+        mock.patch.object(telemetry.config, "HARDWARE_UNITS", list(units)),
+        mock.patch.object(telemetry.config, "engine_for_unit", lambda unit: engine_type, create=True),
+        mock.patch.dict(telemetry.model_manager.MODEL_POOL, pool or {}, clear=True),
+        mock.patch.dict(telemetry.model_manager.PREPROCESSOR_POOL, {}, clear=True),
     ):
         return telemetry._build_hardware_unit_statuses(tasks)
 

@@ -184,13 +184,37 @@ function _engineRow(labelKey, status, execution) {
 // display-only cards: no telemetry, no vocal isolation, just cascade state.
 const CLOUD_STATUS_CLASSES = { ready: 'status-idle', busy: 'status-used', 'cooling down': 'status-used' };
 
-function _renderCloudCard(unit) {
-    const status = String(unit.cloud_status || unit.whisper_status || 'ready');
-    const statusClass = CLOUD_STATUS_CLASSES[status] || 'status-idle';
+function _cloudStatus(unit) {
+    return String(unit.cloud_status || unit.whisper_status || 'ready');
+}
+
+function _cloudStatusText(status, cooldown) {
+    if (status === 'cooling down' && cooldown > 0) {
+        return `Cooling down (${Math.ceil(cooldown)}s)`;
+    }
+    return status.charAt(0).toUpperCase() + status.slice(1);
+}
+
+function _cloudCardStatus(unit) {
+    const status = _cloudStatus(unit);
     const cooldown = Number(unit.cooldown_remaining_sec) || 0;
-    const statusText = status === 'cooling down' && cooldown > 0 ? `Cooling down (${Math.ceil(cooldown)}s)` : status.charAt(0).toUpperCase() + status.slice(1);
-    const safeLabel = escapeHtml(unit.provider_label ?? unit.provider ?? 'Cloud');
-    const safeModel = escapeHtml(unit.model || unit.name || '');
+    return {
+        status,
+        statusClass: CLOUD_STATUS_CLASSES[status] || 'status-idle',
+        statusText: _cloudStatusText(status, cooldown),
+    };
+}
+
+function _cloudCardLabels(unit) {
+    return {
+        safeLabel: escapeHtml(unit.provider_label ?? unit.provider ?? 'Cloud'),
+        safeModel: escapeHtml(unit.model || unit.name || ''),
+    };
+}
+
+function _renderCloudCard(unit) {
+    const { status, statusClass, statusText } = _cloudCardStatus(unit);
+    const { safeLabel, safeModel } = _cloudCardLabels(unit);
     return `
                 <div class="hw-card hw-card-cloud">
                     <div class="hw-card-title"><span class="material-icons-sharp" style="font-size:12px">cloud</span> CLOUD</div>

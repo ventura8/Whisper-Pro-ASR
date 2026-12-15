@@ -27,18 +27,32 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import numpy as np
 import requests
 
+import modules.inference.engines.cloud_provider_state as shared_state
 from modules.inference.engines import cloud_local_fallback, cloud_request_policy, nemo_chunking
-from modules.inference.engines import cloud_provider_state as shared_state
 from modules.inference.engines.base import BaseASREngine, InferenceInfo, SegmentWrapper
 from modules.inference.engines.cloud_language import normalize_language
+from modules.inference.engines.cloud_provider_settings import (
+    GROQ_MAX_CHUNK_SEC,
+    GROQ_PROVIDERS,
+    PROVIDER_CLOUDFLARE,
+    PROVIDER_GROQ,
+    PROVIDER_GROQ_TURBO,
+    PROVIDER_HF,
+    PROVIDER_NIM,
+    SUPPORTED_PROVIDERS,
+    CloudProviderSettings,
+    env_float,
+)
 from modules.inference.engines.nim_client import DEFAULT_NIM_FUNCTION_ID, DEFAULT_NIM_URI, NIM_MODEL_NAME, NimClient
 
 #: Re-exported: callers and tests import these from this module.
 __all__ = [
     "CloudProvidersUnavailable",
+    "CloudProviderSettings",
     "CloudWhisperEngine",
     "DEFAULT_NIM_FUNCTION_ID",
     "DEFAULT_NIM_URI",
+    "GROQ_MAX_CHUNK_SEC",
     "NIM_MODEL_NAME",
     "NimClient",
     "build_local_fallback",
@@ -48,20 +62,9 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-PROVIDER_GROQ = "groq"
-PROVIDER_NIM = "nvidia-nim"
-PROVIDER_GROQ_TURBO = "groq-turbo"
-PROVIDER_CLOUDFLARE = "cloudflare"
-PROVIDER_HF = "hf-inference"
-
-SUPPORTED_PROVIDERS = (PROVIDER_GROQ, PROVIDER_NIM, PROVIDER_GROQ_TURBO, PROVIDER_CLOUDFLARE, PROVIDER_HF)
-_GROQ_PROVIDERS = (PROVIDER_GROQ, PROVIDER_GROQ_TURBO)
-
 #: Groq whisper-large-v3 first, NVIDIA NIM whisper-large-v3 second, then the rest.
 DEFAULT_CLOUD_ORDER = ",".join(SUPPORTED_PROVIDERS)
 DEFAULT_COOLDOWN_SEC = 60.0
-#: Groq accepts large files (25 MB on the free tier); 600 s of 16 kHz 16-bit mono is ~19 MB.
-GROQ_MAX_CHUNK_SEC = 600.0
 #: Whisper's native window, the safe bound for every other provider.
 DEFAULT_MAX_CHUNK_SEC = 28.0
 HTTP_TIMEOUT_SEC = 120
@@ -88,24 +91,13 @@ class CloudProvidersUnavailable(Exception):
     IS_CLOUD_UNAVAILABLE = True
 
 
-def _env_float(name: str, default: float, minimum: float = 0.0) -> float:
-    """``float(env[name])`` clamped to ``minimum``; a malformed value logs and uses ``default``."""
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
-        return default
-    try:
-        return max(minimum, float(raw))
-    except ValueError:
-        log.warning("Invalid %s=%r; using %.1f.", name, raw, default)
-        return default
-
-
 def _encode_wav_bytes(samples: np.ndarray, sample_rate: int = nemo_chunking.SAMPLE_RATE) -> bytes:
     """Encode mono float32 samples (-1.0..1.0) as 16-bit PCM WAV bytes (NaN/inf -> 0)."""
     clean = np.clip(np.nan_to_num(np.asarray(samples, dtype=np.float32), nan=0.0, posinf=1.0, neginf=-1.0), -1.0, 1.0)
     pcm = (clean * 32767.0).astype(np.int16)
     buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
+    # Wave_write directly (what wave.open(buf, "wb") returns) so the writer's type is explicit.
+    with wave.Wave_write(buf) as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(sample_rate)
@@ -117,14 +109,48 @@ def parse_order(raw: Optional[str]) -> List[str]:
     """Normalise a comma-separated provider list: lower-cased, de-duplicated, unknowns dropped."""
     order: List[str] = []
     for item in (raw or "").split(","):
-        name = item.strip().lower()
-        if not name or name in order:
-            continue
-        if name not in SUPPORTED_PROVIDERS:
-            log.warning("Ignoring unknown cloud Whisper provider %r (supported: %s).", name, ", ".join(SUPPORTED_PROVIDERS))
-            continue
-        order.append(name)
+        _accept_provider(order, item.strip().lower())
     return order
+
+
+def _accept_provider(order: List[str], name: str) -> None:
+    """Append ``name`` to ``order`` unless it is blank, a duplicate or unsupported (logged)."""
+    if not name or name in order:
+        return
+    if name not in SUPPORTED_PROVIDERS:
+        log.warning("Ignoring unknown cloud Whisper provider %r (supported: %s).", name, ", ".join(SUPPORTED_PROVIDERS))
+        return
+    order.append(name)
+
+
+def _payload_segment(item: dict, offset: float, chunk_dur: float) -> Optional[SegmentWrapper]:
+    """One provider segment shifted by ``offset``; None when it carries no text."""
+    text = str(item.get("text", "")).strip()
+    if not text:
+        return None
+    start = float(item.get("start") or 0.0)
+    end = item.get("end")
+    end = float(chunk_dur if end is None else end)
+    return SegmentWrapper(start=start + offset, end=end + offset, text=text)
+
+
+def _whole_payload_segment(payload: dict, offset: float, chunk_dur: float) -> List[SegmentWrapper]:
+    """The payload's top-level text as a single segment spanning the chunk ([] when empty)."""
+    text = str(payload.get("text") or "").strip()
+    if not text:
+        return []
+    return [SegmentWrapper(start=offset, end=offset + float(payload.get("duration") or chunk_dur), text=text)]
+
+
+def _text_segments(text: str, offset: float, chunk_dur: float) -> List[SegmentWrapper]:
+    """A chunk-long segment for a provider that returns plain text ([] when empty)."""
+    return [SegmentWrapper(start=offset, end=offset + chunk_dur, text=text)] if text else []
+
+
+def _cloudflare_language(result: dict, language: Optional[str]) -> str:
+    """Cloudflare reports the language in ``transcription_info`` (turbo) or at the top level."""
+    info = result.get("transcription_info") or {}
+    return info.get("language") or result.get("language") or language or ""
 
 
 def build_local_fallback(model_id: str, device: Any) -> BaseASREngine:
@@ -145,25 +171,12 @@ class CloudWhisperEngine(BaseASREngine):
         if not self.order:
             log.warning("No valid cloud Whisper providers in %r; requests will run locally.", raw_order)
 
-        self.groq_api_key = os.getenv("GROQ_API_KEY", "")
-        self.groq_model = os.getenv("GROQ_WHISPER_MODEL", "whisper-large-v3")
-        self.groq_turbo_model = os.getenv("GROQ_TURBO_WHISPER_MODEL", "whisper-large-v3-turbo")
+        # Per-provider credentials, endpoints, models and the Groq chunk bound.
+        self.settings = CloudProviderSettings.from_env()
 
-        self.nvidia_api_key = os.getenv("NVIDIA_API_KEY", "")
-        self.nim_uri = os.getenv("NVIDIA_NIM_URI", DEFAULT_NIM_URI)
-        self.nim_function_id = os.getenv("NVIDIA_NIM_FUNCTION_ID", DEFAULT_NIM_FUNCTION_ID)
-
-        self.cloudflare_api_key = os.getenv("CLOUDFLARE_API_KEY", "")
-        self.cloudflare_account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID", "")
-        self.cloudflare_model = os.getenv("CLOUDFLARE_WHISPER_MODEL", "@cf/openai/whisper-large-v3-turbo")
-
-        self.hf_token = os.getenv("HF_TOKEN", "")
-        self.hf_model = os.getenv("HF_WHISPER_MODEL", "openai/whisper-large-v3")
-
-        self.cooldown_sec = _env_float("CLOUD_WHISPER_COOLDOWN_SEC", DEFAULT_COOLDOWN_SEC)
-        self.max_chunk_sec = _env_float("CLOUD_WHISPER_MAX_CHUNK_SEC", DEFAULT_MAX_CHUNK_SEC, minimum=1.0)
-        self.groq_max_chunk_sec = _env_float("GROQ_MAX_CHUNK_SEC", GROQ_MAX_CHUNK_SEC, minimum=1.0)
-        self.fallback_idle_sec = _env_float("CLOUD_FALLBACK_IDLE_SEC", DEFAULT_FALLBACK_IDLE_SEC)
+        self.cooldown_sec = env_float("CLOUD_WHISPER_COOLDOWN_SEC", DEFAULT_COOLDOWN_SEC)
+        self.max_chunk_sec = env_float("CLOUD_WHISPER_MAX_CHUNK_SEC", DEFAULT_MAX_CHUNK_SEC, minimum=1.0)
+        self.fallback_idle_sec = env_float("CLOUD_FALLBACK_IDLE_SEC", DEFAULT_FALLBACK_IDLE_SEC)
         #: Key this engine's live activity is recorded under in the shared registry: the unit
         #: id for pooled engines; cloud_detection overrides it so detection is not attributed
         #: to a unit's transcription slot.
@@ -202,39 +215,29 @@ class CloudWhisperEngine(BaseASREngine):
         }
 
     # ------------------------------------------------------------------ readiness
-    def _is_configured(self, provider: str) -> bool:
-        if provider in _GROQ_PROVIDERS:
-            return bool(self.groq_api_key)
-        if provider == PROVIDER_NIM:
-            return bool(self.nvidia_api_key)
-        if provider == PROVIDER_CLOUDFLARE:
-            return bool(self.cloudflare_api_key and self.cloudflare_account_id)
-        if provider == PROVIDER_HF:
-            return bool(self.hf_token)
-        return False
+    def is_configured(self, provider: str) -> bool:
+        """Whether ``provider`` has every credential it needs (cooldowns are not considered)."""
+        return self.settings.is_configured(provider)
 
     @staticmethod
     def _supports_task(provider: str, task: str) -> bool:
         # Groq's translations endpoint serves only whisper-large-v3, not the turbo model.
         return not (task == "translate" and provider == PROVIDER_GROQ_TURBO)
 
-    def _is_ready(self, provider: str) -> bool:
-        if not self._is_configured(provider):
+    def is_ready(self, provider: str) -> bool:
+        """Configured and not cooling down in this process or a peer worker."""
+        if not self.is_configured(provider):
             return False
         return not shared_state.is_cooling(provider)
 
     @staticmethod
     def cooldown_remaining(provider: str) -> float:
+        """Seconds until ``provider`` may be tried again (0.0 when ready)."""
         return shared_state.cooldown_remaining(provider)
 
     def provider_model(self, provider: str) -> str:
-        return {
-            PROVIDER_GROQ: self.groq_model,
-            PROVIDER_GROQ_TURBO: self.groq_turbo_model,
-            PROVIDER_NIM: NIM_MODEL_NAME,
-            PROVIDER_CLOUDFLARE: self.cloudflare_model,
-            PROVIDER_HF: self.hf_model,
-        }.get(provider, "")
+        """The model ``provider`` is asked to run ("" for an unknown provider)."""
+        return self.settings.provider_model(provider)
 
     def _cool_down(self, provider: str, exc: Exception, what: str) -> None:
         """Bench ``provider``, honouring an HTTP Retry-After when it asks for longer."""
@@ -254,7 +257,7 @@ class CloudWhisperEngine(BaseASREngine):
         # takes the local fallback and the audio never leaves the host.
         if cloud_request_policy.is_local_only():
             return []
-        return [p for p in self.order if self._is_ready(p) and self._supports_task(p, task)]
+        return [p for p in self.order if self.is_ready(p) and self._supports_task(p, task)]
 
     # ------------------------------------------------------------------ shared resources
     def _get_fallback(self) -> BaseASREngine:
@@ -278,33 +281,35 @@ class CloudWhisperEngine(BaseASREngine):
     def _nim_client(self) -> NimClient:
         with self._lock:
             if self._nim is None:
-                self._nim = NimClient(self.nvidia_api_key, self.nim_uri, self.nim_function_id)
+                cfg = self.settings
+                self._nim = NimClient(cfg.nvidia_api_key, cfg.nim_uri, cfg.nim_function_id)
             return self._nim
 
     # ------------------------------------------------------------------ providers
     @staticmethod
     def _segments_from_payload(payload: dict, offset: float, chunk_dur: float) -> List[SegmentWrapper]:
+        """Provider segments shifted by ``offset``; the top-level text when there are none."""
         segments = []
-        for s in payload.get("segments") or []:
-            text = str(s.get("text", "")).strip()
-            if not text:
-                continue
-            start = float(s.get("start") or 0.0)
-            end = float(s.get("end") if s.get("end") is not None else chunk_dur)
-            segments.append(SegmentWrapper(start=start + offset, end=end + offset, text=text))
-        text = str(payload.get("text") or "").strip()
-        if not segments and text:
-            segments.append(SegmentWrapper(start=offset, end=offset + float(payload.get("duration") or chunk_dur), text=text))
-        return segments
+        for item in payload.get("segments") or []:
+            segment = _payload_segment(item, offset, chunk_dur)
+            if segment is not None:
+                segments.append(segment)
+        return segments or _whole_payload_segment(payload, offset, chunk_dur)
 
-    def _transcribe_groq_model(self, model: str, wav_bytes: bytes, language, task, offset, chunk_dur):
+    @staticmethod
+    def _groq_request(model: str, language: Optional[str], task: str) -> Tuple[str, Dict[str, str]]:
+        """(endpoint, form data) for one Groq call; translations take no source language."""
         endpoint = "translations" if task == "translate" else "transcriptions"
         data = {"model": model, "response_format": "verbose_json", "temperature": "0"}
         if language and task != "translate":
             data["language"] = language
+        return endpoint, data
+
+    def _transcribe_groq_model(self, model: str, wav_bytes: bytes, *, language, task, offset, chunk_dur):
+        endpoint, data = self._groq_request(model, language, task)
         resp = self._http().post(
             f"{_GROQ_BASE_URL}/{endpoint}",
-            headers={"Authorization": f"Bearer {self.groq_api_key}"},
+            headers={"Authorization": f"Bearer {self.settings.groq_api_key}"},
             files={"file": ("audio.wav", wav_bytes, "audio/wav")},
             data=data,
             timeout=HTTP_TIMEOUT_SEC,
@@ -314,37 +319,42 @@ class CloudWhisperEngine(BaseASREngine):
         return self._segments_from_payload(payload, offset, chunk_dur), payload.get("language") or language or ""
 
     def _transcribe_groq(self, wav_bytes, *, language, task, offset, chunk_dur):
-        return self._transcribe_groq_model(self.groq_model, wav_bytes, language, task, offset, chunk_dur)
+        model = self.settings.groq_model
+        return self._transcribe_groq_model(model, wav_bytes, language=language, task=task, offset=offset, chunk_dur=chunk_dur)
 
     def _transcribe_groq_turbo(self, wav_bytes, *, language, task, offset, chunk_dur):
-        return self._transcribe_groq_model(self.groq_turbo_model, wav_bytes, language, task, offset, chunk_dur)
+        model = self.settings.groq_turbo_model
+        return self._transcribe_groq_model(model, wav_bytes, language=language, task=task, offset=offset, chunk_dur=chunk_dur)
 
     def _transcribe_nvidia_nim(self, wav_bytes, *, language, task, offset, chunk_dur):
         # NIM wants a BCP-47-ish code or "multi"; a malformed caller language must not reach it.
         text, detected = self._nim_client().recognize(wav_bytes, language=normalize_language(language), task=task)
-        segments = [SegmentWrapper(start=offset, end=offset + chunk_dur, text=text)] if text else []
-        return segments, (language or detected or "")
+        return _text_segments(text, offset, chunk_dur), (language or detected or "")
+
+    def _cloudflare_post(self, wav_bytes: bytes, language: Optional[str], task: str) -> requests.Response:
+        """Turbo models take base64 JSON (with task/language); the others take raw audio bytes."""
+        cfg = self.settings
+        url = f"https://api.cloudflare.com/client/v4/accounts/{cfg.cloudflare_account_id}/ai/run/{cfg.cloudflare_model}"
+        headers = {"Authorization": f"Bearer {cfg.cloudflare_api_key}"}
+        if "turbo" not in cfg.cloudflare_model.lower():
+            headers["Content-Type"] = "application/octet-stream"
+            return self._http().post(url, headers=headers, data=wav_bytes, timeout=HTTP_TIMEOUT_SEC)
+        body = {"audio": base64.b64encode(wav_bytes).decode("ascii"), "task": task}
+        if language:
+            body["language"] = language
+        return self._http().post(url, headers=headers, json=body, timeout=HTTP_TIMEOUT_SEC)
 
     def _transcribe_cloudflare(self, wav_bytes, *, language, task, offset, chunk_dur):
-        url = f"https://api.cloudflare.com/client/v4/accounts/{self.cloudflare_account_id}/ai/run/{self.cloudflare_model}"
-        headers = {"Authorization": f"Bearer {self.cloudflare_api_key}"}
-        if "turbo" in self.cloudflare_model.lower():
-            body = {"audio": base64.b64encode(wav_bytes).decode("ascii"), "task": task}
-            if language:
-                body["language"] = language
-            resp = self._http().post(url, headers=headers, json=body, timeout=HTTP_TIMEOUT_SEC)
-        else:
-            headers["Content-Type"] = "application/octet-stream"
-            resp = self._http().post(url, headers=headers, data=wav_bytes, timeout=HTTP_TIMEOUT_SEC)
+        resp = self._cloudflare_post(wav_bytes, language, task)
         resp.raise_for_status()
         result = resp.json().get("result") or {}
-        lang = (result.get("transcription_info") or {}).get("language") or result.get("language")
-        return self._segments_from_payload(result, offset, chunk_dur), lang or language or ""
+        return self._segments_from_payload(result, offset, chunk_dur), _cloudflare_language(result, language)
 
-    def _transcribe_hf_inference(self, wav_bytes, *, language, task, offset, chunk_dur):
+    def _transcribe_hf_inference(self, wav_bytes, *, language, offset, chunk_dur, **_task_options):
+        # HF Inference has no task parameter: the hosted pipeline always transcribes.
         resp = self._http().post(
-            f"https://router.huggingface.co/hf-inference/models/{self.hf_model}",
-            headers={"Authorization": f"Bearer {self.hf_token}", "Content-Type": "audio/wav"},
+            f"https://router.huggingface.co/hf-inference/models/{self.settings.hf_model}",
+            headers={"Authorization": f"Bearer {self.settings.hf_token}", "Content-Type": "audio/wav"},
             data=wav_bytes,
             timeout=HTTP_TIMEOUT_SEC,
         )
@@ -353,8 +363,7 @@ class CloudWhisperEngine(BaseASREngine):
         if not isinstance(payload, dict):
             raise RuntimeError(f"Unexpected HF Inference payload type {type(payload).__name__}")
         text = str(payload.get("text") or "").strip()
-        segments = [SegmentWrapper(start=offset, end=offset + chunk_dur, text=text)] if text else []
-        return segments, payload.get("language") or language or ""
+        return _text_segments(text, offset, chunk_dur), payload.get("language") or language or ""
 
     _HANDLERS = {
         PROVIDER_GROQ: "_transcribe_groq",
@@ -373,14 +382,14 @@ class CloudWhisperEngine(BaseASREngine):
 
     # ------------------------------------------------------------------ public API
     def _max_chunk_for(self, provider: str) -> float:
-        return self.groq_max_chunk_sec if provider in _GROQ_PROVIDERS else self.max_chunk_sec
+        return self.settings.groq_max_chunk_sec if provider in GROQ_PROVIDERS else self.max_chunk_sec
 
     def _transcribe_with(self, provider: str, audio: np.ndarray, *, language, task, vad_filter, kwargs):
         # Groq takes long windows, so its own VAD pass is skipped; caller clips are still honoured.
         plan = nemo_chunking.plan(
             audio,
             clip_timestamps=kwargs.get("clip_timestamps"),
-            vad_filter=(False if provider in _GROQ_PROVIDERS else vad_filter),
+            vad_filter=(False if provider in GROQ_PROVIDERS else vad_filter),
             vad_parameters=kwargs.get("vad_parameters"),
             max_sec=self._max_chunk_for(provider),
         )
@@ -388,7 +397,8 @@ class CloudWhisperEngine(BaseASREngine):
         detected: Optional[str] = None
         sr = nemo_chunking.SAMPLE_RATE
         for start_sec, end_sec in plan:
-            chunk = audio[int(start_sec * sr):int(end_sec * sr)]
+            first, last = int(start_sec * sr), int(end_sec * sr)
+            chunk = audio[first:last]
             if chunk.size == 0:
                 continue
             segs, lang = self._call(
@@ -443,21 +453,19 @@ class CloudWhisperEngine(BaseASREngine):
         **kwargs,
     ) -> Tuple[Iterable[SegmentWrapper], InferenceInfo]:
         providers = self._ready_providers(task)
-        result = self._transcribe_cloud(providers, audio_path, language, task, vad_filter, kwargs) if providers else None
+        result = (
+            self._transcribe_cloud(providers, audio_path, language=language, task=task, vad_filter=vad_filter, kwargs=kwargs)
+            if providers
+            else None
+        )
         if result is not None:
             return result
-        return self._run_local(
-            "transcribe",
-            audio_path,
-            language=language,
-            task=task,
-            initial_prompt=initial_prompt,
-            vad_filter=vad_filter,
-            word_timestamps=word_timestamps,
-            **kwargs,
-        )
+        # Every option is forwarded to the local engine untouched, extras included.
+        local_options = {"language": language, "task": task, "initial_prompt": initial_prompt, "vad_filter": vad_filter}
+        local_options["word_timestamps"] = word_timestamps
+        return self._run_local("transcribe", audio_path, **local_options, **kwargs)
 
-    def _transcribe_cloud(self, providers, audio_path, language, task, vad_filter, kwargs):
+    def _transcribe_cloud(self, providers, audio_path, *, language, task, vad_filter, kwargs):
         """Cascade over ``providers``; ``(segments, info)`` from the first that succeeds, else None."""
         audio = nemo_chunking.decode(audio_path)
         duration = len(audio) / nemo_chunking.SAMPLE_RATE

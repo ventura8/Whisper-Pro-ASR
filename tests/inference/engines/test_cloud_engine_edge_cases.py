@@ -11,6 +11,7 @@ from unittest import mock
 import numpy as np
 import pytest
 
+import modules.inference.engines.cloud_whisper_engine as cwe
 from modules.core import utils
 from modules.inference.engines import (
     cloud_local_fallback,
@@ -19,7 +20,6 @@ from modules.inference.engines import (
     inference_worker,
     isolated_engine,
 )
-from modules.inference.engines import cloud_whisper_engine as cwe
 from modules.inference.engines.base import InferenceInfo, SegmentWrapper
 
 SR = 16000
@@ -27,9 +27,18 @@ SR = 16000
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    for key in ("CLOUD_WHISPER_ORDER", "GROQ_API_KEY", "NVIDIA_API_KEY", "CLOUDFLARE_API_KEY", "CLOUDFLARE_ACCOUNT_ID",
-                "HF_TOKEN", "PRIVACY_MODE", "CLOUD_DETECT_MAX_CONCURRENCY", "CLOUD_FALLBACK_IDLE_SEC",
-                cloud_provider_state.STATE_DIR_ENV):
+    for key in (
+        "CLOUD_WHISPER_ORDER",
+        "GROQ_API_KEY",
+        "NVIDIA_API_KEY",
+        "CLOUDFLARE_API_KEY",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "HF_TOKEN",
+        "PRIVACY_MODE",
+        "CLOUD_DETECT_MAX_CONCURRENCY",
+        "CLOUD_FALLBACK_IDLE_SEC",
+        cloud_provider_state.STATE_DIR_ENV,
+    ):
         monkeypatch.delenv(key, raising=False)
     utils.THREAD_CONTEXT.reset()
     cloud_provider_state.reset()
@@ -41,8 +50,9 @@ def _env(monkeypatch):
 @pytest.fixture
 def chunking():
     audio = np.full(2 * SR, 0.1, dtype=np.float32)
-    with mock.patch.object(cwe.nemo_chunking, "decode", return_value=audio), mock.patch.object(
-        cwe.nemo_chunking, "plan", return_value=[(0.0, 2.0)]
+    with (
+        mock.patch.object(cwe.nemo_chunking, "decode", return_value=audio),
+        mock.patch.object(cwe.nemo_chunking, "plan", return_value=[(0.0, 2.0)]),
     ):
         yield
 

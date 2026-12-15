@@ -112,6 +112,7 @@ def cooldown_remaining(provider: str) -> float:
 
 
 def is_cooling(provider: str) -> bool:
+    """Whether ``provider`` is benched here or by a peer worker."""
     return cooldown_remaining(provider) > 0.0
 
 

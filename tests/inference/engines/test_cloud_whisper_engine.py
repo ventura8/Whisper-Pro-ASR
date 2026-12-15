@@ -7,9 +7,8 @@ from unittest import mock
 import numpy as np
 import pytest
 
-from modules.inference.engines import cloud_provider_state
-from modules.inference.engines import cloud_whisper_engine as cwe
-from modules.inference.engines import engine_factory, nvidia_nim_engine
+import modules.inference.engines.cloud_whisper_engine as cwe
+from modules.inference.engines import cloud_provider_state, engine_factory, nvidia_nim_engine
 from modules.inference.engines.base import InferenceInfo, SegmentWrapper
 
 SR = 16000
@@ -17,9 +16,18 @@ SR = 16000
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    for key in ("CLOUD_WHISPER_ORDER", "GROQ_API_KEY", "NVIDIA_API_KEY", "CLOUDFLARE_API_KEY",
-                "CLOUDFLARE_ACCOUNT_ID", "HF_TOKEN", "NVIDIA_NIM_COOLDOWN_SEC", "NVIDIA_NIM_MAX_CHUNK_SEC",
-                "PRIVACY_MODE", cloud_provider_state.STATE_DIR_ENV):
+    for key in (
+        "CLOUD_WHISPER_ORDER",
+        "GROQ_API_KEY",
+        "NVIDIA_API_KEY",
+        "CLOUDFLARE_API_KEY",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "HF_TOKEN",
+        "NVIDIA_NIM_COOLDOWN_SEC",
+        "NVIDIA_NIM_MAX_CHUNK_SEC",
+        "PRIVACY_MODE",
+        cloud_provider_state.STATE_DIR_ENV,
+    ):
         monkeypatch.delenv(key, raising=False)
     cloud_provider_state.reset()
     yield
@@ -32,8 +40,9 @@ def _audio(seconds=2.0):
 
 @pytest.fixture
 def chunking():
-    with mock.patch.object(cwe.nemo_chunking, "decode", return_value=_audio()), mock.patch.object(
-        cwe.nemo_chunking, "plan", return_value=[(0.0, 2.0)]
+    with (
+        mock.patch.object(cwe.nemo_chunking, "decode", return_value=_audio()),
+        mock.patch.object(cwe.nemo_chunking, "plan", return_value=[(0.0, 2.0)]),
     ):
         yield
 
@@ -70,7 +79,7 @@ def test_nim_engine_is_single_provider_cloud_engine(monkeypatch):
     assert eng.order == ["nvidia-nim"]
     assert eng.cooldown_sec == nvidia_nim_engine.DEFAULT_NIM_COOLDOWN_SEC
     assert eng.max_chunk_sec == 12.0
-    assert nvidia_nim_engine._encode_wav_bytes is cwe._encode_wav_bytes
+    assert eng.provider_model("nvidia-nim") == cwe.NIM_MODEL_NAME
 
 
 def test_factory_routes_all_cloud_engines():
@@ -152,7 +161,9 @@ def test_segments_payload_tolerates_missing_times():
 def test_missing_local_engine_never_falls_back_to_cloud():
     from modules.core import config_resolution, engine_registry
 
-    installed = lambda e: engine_registry.is_cloud_engine(e)  # only cloud engines "installed"
+    def installed(e):
+        return engine_registry.is_cloud_engine(e)  # only cloud engines "installed"
+
     state = {"engine": "FASTER-WHISPER", "parts": []}
     with mock.patch.object(engine_registry, "engine_is_installed", side_effect=installed):
         config_resolution._fall_back_to_an_installed_engine(state, logger=mock.Mock())
