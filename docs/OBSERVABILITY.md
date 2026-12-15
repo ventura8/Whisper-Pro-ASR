@@ -38,7 +38,7 @@ The single source is `error_reporting.EVENTS`. `capture_event()` rejects any nam
 | Event | Level | Properties | Emitted from |
 | --- | --- | --- | --- |
 | `app.started` | info | `version`, `engine`, `device` | `whisper_pro_asr.lifespan` |
-| `task.completed` | info | `task_type`, `endpoint` (`asr` / `openai_transcriptions` / `openai_translations` / `detect_language` / `other`), `priority`, `unit_type`, `unit_name`, `language`, `language_probability`, `segments` (count), `audio_sec`, `total_sec`, `queue_sec`, `inference_sec`, `real_time_factor` (inference seconds per audio second) | `task_analytics.report_finished`, called once per task when the scheduler archives it (ASR and language detection, coalesced or not) |
+| `task.completed` | info | `task_type`, `endpoint` (`asr` / `openai_transcriptions` / `openai_translations` / `detect_language` / `other`), `priority`, `unit_type`, `unit_name`, `language`, `language_probability`, `segments` (count), `audio_sec`, `total_sec` (0 when the task has no valid start time), `queue_sec`, `inference_sec`, `real_time_factor` (inference seconds per audio second) | `task_analytics.report_finished`, called once per task when the scheduler archives it (ASR and language detection, coalesced or not) |
 | `task.preempted` | info | `unit_type` | `task_analytics.report_preempted`, when a running task pauses for a priority language-detection task |
 | `task.failed` | error | `status_code`, `context` | `scheduler.task_helpers.record_task_failure` |
 | `engine.init_failed` | error | `engine`, `unit`, `error` (exception class) | `runtime.init_failures.record_init_failure` |

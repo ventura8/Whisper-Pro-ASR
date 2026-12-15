@@ -94,12 +94,14 @@ def test_malformed_numbers_become_zero(sent: list, bad: Any) -> None:
     task_analytics.report_finished(task)
     props = sent[0][1]
     assert props["audio_sec"] == props["inference_sec"] == props["real_time_factor"] == 0.0
+    assert props["total_sec"] == 0.0  # not the seconds since 1970
     assert props["language"] == "none"
 
 
 def test_missing_records_fall_back_to_placeholders_safely(sent: list) -> None:
     task_analytics.report_finished({"status": "completed", "result": "not a dict"})
     props = sent[0][1]
+    assert props["total_sec"] == 0.0
     assert (props["task_type"], props["unit_type"], props["unit_name"]) == ("ASR/LD", "none", "none")
 
 
