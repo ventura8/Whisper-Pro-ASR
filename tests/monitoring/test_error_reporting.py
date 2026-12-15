@@ -233,8 +233,8 @@ def test_client_error_route_forwards_only_allowlisted_fields(client: TestClient,
 
 @pytest.mark.parametrize(
     "body",
-    [b"not json", b"[1]", b"x" * 5000, b"[" * 2000 + b"]" * 2000],
-    ids=["not-json", "not-object", "oversized", "too-deep"],
+    [b"not json", b"[1]", b"x" * 5000, b"[" * 2000 + b"]" * 2000, b""],
+    ids=["not-json", "not-object", "oversized", "too-deep", "empty"],
 )
 def test_client_error_route_rejects_bad_bodies(client: TestClient, monkeypatch: pytest.MonkeyPatch, body: bytes) -> None:
     seen = _capturing_route(monkeypatch)
@@ -246,6 +246,7 @@ def test_client_error_route_rejects_bad_bodies(client: TestClient, monkeypatch: 
     ("payload", "expected"),
     [
         ({"kind": "unhandledrejection", "page": "/analytics"}, ("unhandledrejection", "analytics")),
+        ({"kind": "error", "page": "/system/analytics"}, ("error", "analytics")),
         ({"kind": "error", "page": "/"}, ("error", "dashboard")),
         ({"kind": "sensitive-text", "page": "/secret/path"}, ("other", "other")),
         ({"kind": ["x"], "page": 7}, ("other", "other")),

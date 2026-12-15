@@ -223,7 +223,7 @@ _client_error_lock = threading.Lock()
 # Only these values reach Sentry tags; anything else is reported as "other".
 _CLIENT_ERROR_KINDS = frozenset({"error", "unhandledrejection"})
 # Page paths map to plain identifiers: a slash-led tag value would be redacted as a path.
-_CLIENT_ERROR_PAGES = {"/": "dashboard", "/dashboard": "dashboard", "/analytics": "analytics"}
+_CLIENT_ERROR_PAGES = {"/": "dashboard", "/dashboard": "dashboard", "/analytics": "analytics", "/system/analytics": "analytics"}
 
 
 def _allowed(value: object, allowed: frozenset) -> str:
@@ -251,7 +251,7 @@ def _parse_client_error(body: Optional[bytes]) -> Optional[dict]:
     if body is None:
         return None
     try:
-        payload = json.loads(body or b"{}")
+        payload = json.loads(body)
     except (ValueError, RecursionError):
         return None
     return payload if isinstance(payload, dict) else None

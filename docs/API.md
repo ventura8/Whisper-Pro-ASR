@@ -275,7 +275,7 @@ The response contains structured cumulative and daily statistics. Each breakdown
 
 ### `POST /system/client-error`
 
-Used by the dashboard to report its own uncaught JS errors. The body is JSON `{"kind", "message", "page"}` and may be at most 4 KB. The endpoint always returns `204`. When crash reporting is on (the default), it sends a `dashboard.js_error` event to Sentry with only `kind` and `page`; when it is turned off, it does nothing. See [OBSERVABILITY.md](OBSERVABILITY.md).
+Used by the dashboard to report its own uncaught JS errors. The body is JSON such as `{"kind": "error", "page": "/analytics"}` and may be at most 4 KB. `kind` is `error` or `unhandledrejection`; `page` is the dashboard's path: `/` or `/dashboard`, or `/analytics` or `/system/analytics`. Anything else is reported as `other`. The endpoint always returns `204`, whether or not anything was reported. When crash reporting is on (the default), it sends a `dashboard.js_error` event to Sentry with the `kind` and a `page` tag of `dashboard`, `analytics` or `other`. Any other field, such as a message, is never forwarded. An empty, malformed or oversized body, or a report beyond 30 per minute, produces no event. When reporting is turned off, it does nothing. See [OBSERVABILITY.md](OBSERVABILITY.md).
 
 ### `GET/POST /system/settings`
 
