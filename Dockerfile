@@ -66,6 +66,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
 
 ARG POETRY_VERSION=2.5.1
+# NVIDIA NIM (Riva gRPC) client for the cloud ASR engines; see the deps-cuda install note.
+ARG NVIDIA_RIVA_CLIENT_VERSION=2.20.0
 # Keep in sync with PIP_VERSION in scripts/ci/dependencies.env
 ARG PIP_VERSION=26.3
 ENV PIP_BREAK_SYSTEM_PACKAGES=1
@@ -182,6 +184,9 @@ RUN --mount=type=cache,target=/root/.cache \
   # is the part of that contention this file controls.
   poetry config installer.max-workers 2 && \
   PYTHONDONTWRITEBYTECODE=1 poetry install --without dev --with ml && \
+  # NVIDIA NIM client + grpcio runtime, installed with --no-deps: protobuf and typing_extensions
+  # are already installed by Poetry, and riva-client's grpcio-tools pin conflicts with protobuf 7.x.
+  PYTHONDONTWRITEBYTECODE=1 python3 -m pip install --no-cache-dir --no-deps "nvidia-riva-client==${NVIDIA_RIVA_CLIENT_VERSION}" "grpcio>=1.67.1" && \
   # Remove ambiguous global ONNX Runtime installs pulled transitively. Every target
   # gets its runtime from /app/libs/<vendor> instead.
   (python3 -m pip uninstall -y onnxruntime onnxruntime-openvino onnxruntime-gpu || true) && \
@@ -208,6 +213,8 @@ RUN --mount=type=cache,target=/root/.cache \
   # is the part of that contention this file controls.
   poetry config installer.max-workers 2 && \
   PYTHONDONTWRITEBYTECODE=1 poetry install --without dev --with ml && \
+  # NVIDIA NIM client + grpcio runtime, installed with --no-deps (see deps-cuda).
+  PYTHONDONTWRITEBYTECODE=1 python3 -m pip install --no-cache-dir --no-deps "nvidia-riva-client==${NVIDIA_RIVA_CLIENT_VERSION}" "grpcio>=1.67.1" && \
   (python3 -m pip uninstall -y onnxruntime onnxruntime-openvino onnxruntime-gpu || true) && \
   # Swap the CUDA-bundling torch for the CPU build, in this same layer.
   # Versions come from the installed distributions, not from parsing pyproject.toml. That

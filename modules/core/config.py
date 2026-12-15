@@ -592,7 +592,7 @@ HALLUCINATION_REPETITION_THRESHOLD = int(os.environ.get("HALLUCINATION_REPETITIO
 
 
 # --- [SUBTITLE PROMO CARD] ---
-SUBTITLE_PROMO_ENABLED = os.environ.get("SUBTITLE_PROMO_ENABLED", "true").lower() == "true"
+SUBTITLE_PROMO_ENABLED = os.environ.get("SUBTITLE_PROMO_ENABLED", "false").lower() == "true"
 SUBTITLE_PROMO_TEXT = os.environ.get("SUBTITLE_PROMO_TEXT", "Made with Whisper Pro ASR")
 try:
     SUBTITLE_PROMO_DURATION = float(os.environ.get("SUBTITLE_PROMO_DURATION", "3.0"))

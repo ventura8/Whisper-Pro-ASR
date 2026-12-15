@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+from typing import Any, Optional
 
 ENGINE_FASTER_WHISPER = "FASTER-WHISPER"
 ENGINE_INTEL_WHISPER = "INTEL-WHISPER"
@@ -12,6 +13,29 @@ ENGINE_WHISPERX = "WHISPERX"
 #: companion for detection and for everything outside that set (see nemo_onnx_engine).
 ENGINE_PARAKEET = "PARAKEET"
 ENGINE_CANARY = "CANARY"
+ENGINE_NVIDIA_NIM = "NVIDIA-NIM"
+ENGINE_CLOUD_WHISPER = "CLOUD-WHISPER"
+ENGINE_GROQ = "GROQ"
+ENGINE_CLOUDFLARE = "CLOUDFLARE"
+ENGINE_HF_INFERENCE = "HF-INFERENCE"
+
+#: Cloud ASR engine -> CloudWhisperEngine provider list (comma-separated, cascade order).
+#: None means the full CLOUD_WHISPER_ORDER cascade. Every cloud engine falls back to the
+#: unit's local hardware once its providers are exhausted. Shared by engine_factory and the
+#: dashboard telemetry so both agree on which providers serve a unit.
+CLOUD_ENGINE_PROVIDERS: dict[str, Optional[str]] = {
+    ENGINE_CLOUD_WHISPER: None,
+    ENGINE_NVIDIA_NIM: "nvidia-nim",
+    ENGINE_GROQ: "groq",
+    ENGINE_CLOUDFLARE: "cloudflare",
+    ENGINE_HF_INFERENCE: "hf-inference",
+}
+
+
+def is_cloud_engine(engine: Any) -> bool:
+    """Whether ``engine`` dispatches ASR to external cloud providers."""
+    return str(engine or "").strip().upper() in CLOUD_ENGINE_PROVIDERS
+
 
 #: Order matters beyond display: config_resolution falls back to the first *installed*
 #: engine in this order when the requested one is missing, so the NeMo engines go last and
@@ -23,6 +47,11 @@ SUPPORTED_ASR_ENGINES = (
     ENGINE_WHISPERX,
     ENGINE_PARAKEET,
     ENGINE_CANARY,
+    ENGINE_NVIDIA_NIM,
+    ENGINE_CLOUD_WHISPER,
+    ENGINE_GROQ,
+    ENGINE_CLOUDFLARE,
+    ENGINE_HF_INFERENCE,
 )
 
 #: The engines built on onnx-asr: one composite engine per unit, NeMo model plus Whisper
@@ -32,7 +61,18 @@ NEMO_ENGINES = frozenset({ENGINE_PARAKEET, ENGINE_CANARY})
 #: Engines that honour ``clip_timestamps``. The pipeline hands its speech regions to the
 #: decoder as clips only for these: an engine that silently dropped them would decode the
 #: whole file as one span while the pipeline believed otherwise (see speech_clips).
-CLIP_TIMESTAMP_ENGINES = frozenset({ENGINE_FASTER_WHISPER, ENGINE_PARAKEET, ENGINE_CANARY})
+CLIP_TIMESTAMP_ENGINES = frozenset(
+    {
+        ENGINE_FASTER_WHISPER,
+        ENGINE_PARAKEET,
+        ENGINE_CANARY,
+        ENGINE_NVIDIA_NIM,
+        ENGINE_CLOUD_WHISPER,
+        ENGINE_GROQ,
+        ENGINE_CLOUDFLARE,
+        ENGINE_HF_INFERENCE,
+    }
+)
 
 #: Engines that execute ASR on an Intel GPU through OpenVINO -- Intel-Whisper natively, the
 #: NeMo engines through ONNX Runtime's OpenVINO execution provider.
@@ -154,6 +194,11 @@ ENGINE_UNIT_SUPPORT: dict[str, tuple[str, ...]] = {
     # in the pool for vocal separation and run NeMo on the CPU execution provider.
     ENGINE_PARAKEET: ("CUDA", "GPU", "CPU"),
     ENGINE_CANARY: ("CUDA", "GPU", "CPU"),
+    ENGINE_NVIDIA_NIM: ("GPU", "NPU", "CUDA", "AMD", "CPU"),
+    ENGINE_CLOUD_WHISPER: ("GPU", "NPU", "CUDA", "AMD", "CPU"),
+    ENGINE_GROQ: ("GPU", "NPU", "CUDA", "AMD", "CPU"),
+    ENGINE_CLOUDFLARE: ("GPU", "NPU", "CUDA", "AMD", "CPU"),
+    ENGINE_HF_INFERENCE: ("GPU", "NPU", "CUDA", "AMD", "CPU"),
 }
 
 
@@ -210,6 +255,11 @@ ENGINE_REQUIRED_MODULE: dict[str, str] = {
     ENGINE_WHISPERX: "whisperx",
     ENGINE_PARAKEET: "onnx_asr",
     ENGINE_CANARY: "onnx_asr",
+    ENGINE_NVIDIA_NIM: "riva.client",
+    ENGINE_CLOUD_WHISPER: "requests",
+    ENGINE_GROQ: "requests",
+    ENGINE_CLOUDFLARE: "requests",
+    ENGINE_HF_INFERENCE: "requests",
 }
 
 

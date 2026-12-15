@@ -24,7 +24,7 @@ from collections.abc import Iterator
 from multiprocessing.connection import Connection
 from typing import Any, Optional
 
-from modules.inference.engines import worker_runtime
+from modules.inference.engines import cloud_request_policy, worker_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -304,6 +304,26 @@ def _detect_language(handle: str, audio_path: str) -> dict[str, Any]:
     }
 
 
+def _with_cloud_policy(handler):
+    """Apply the parent's per-request ``local_only`` flag around one non-streaming call."""
+
+    def wrapped(*args: Any, local_only: bool = False, **kwargs: Any) -> Any:
+        with cloud_request_policy.scope(local_only):
+            return handler(*args, **kwargs)
+
+    return wrapped
+
+
+def _stream_with_cloud_policy(handler):
+    """As _with_cloud_policy, held for the whole stream: the engine runs while it is consumed."""
+
+    def wrapped(*args: Any, local_only: bool = False, **kwargs: Any) -> Iterator[dict[str, Any]]:
+        with cloud_request_policy.scope(local_only):
+            yield from handler(*args, **kwargs)
+
+    return wrapped
+
+
 def worker_main(conn: Connection) -> None:
     """Entry point for the spawned process."""
     worker_runtime.configure_worker_logging("worker")
@@ -315,12 +335,12 @@ def worker_main(conn: Connection) -> None:
             "unload_model": _unload_model,
             "unload_all": _unload_all,
             "loaded_handles": _loaded_handles,
-            "detect_language": _detect_language,
+            "detect_language": _with_cloud_policy(_detect_language),
             "release_region_audio": _release_region_audio,
         },
         stream_handlers={
-            "transcribe": _transcribe,
-            "detect_language_batch": _detect_language_batch,
-            "detect_language_regions": _detect_language_regions,
+            "transcribe": _stream_with_cloud_policy(_transcribe),
+            "detect_language_batch": _stream_with_cloud_policy(_detect_language_batch),
+            "detect_language_regions": _stream_with_cloud_policy(_detect_language_regions),
         },
     )

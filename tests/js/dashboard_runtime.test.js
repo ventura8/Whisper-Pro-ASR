@@ -277,6 +277,16 @@ describe("runtime.js", () => {
       expect(html).toContain("Intel GPU");
     });
 
+    it("does not mark a cloud-offloaded local card used just because its slot holds a task", () => {
+      const tasks = [{ task_id: "t", unit_id: "GPU", status: "active", stage: "Transcribing" }];
+      const ready = { id: "GPU", type: "GPU", cloud_offloaded: true, whisper_status: "ready", uvr_status: "ready" };
+      expect(context._resolveHardwareUsage(ready, { telemetry: { hardware_util: {} }, tasks }).isUsed).toBe(false);
+      const fellBack = { ...ready, whisper_status: "busy" };
+      expect(context._resolveHardwareUsage(fellBack, { telemetry: { hardware_util: {} }, tasks }).isUsed).toBe(true);
+      const plain = { id: "GPU", type: "GPU" };
+      expect(context._resolveHardwareUsage(plain, { telemetry: { hardware_util: {} }, tasks }).isUsed).toBe(true);
+    });
+
     it("labels the two stages by what they do, not by the model that happens to do it", () => {
       // "Whisper" and "UVR" were both third-party MODEL names, and both are configurable
       // (ASR_MODEL / VOCAL_SEPARATION_MODEL) -- so the badges could be flatly wrong.

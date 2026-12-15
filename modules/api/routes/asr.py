@@ -48,6 +48,7 @@ class RequestParams(TypedDict, total=False):
     word_timestamps: bool
     force_transcription: Optional[bool]
     clean_audio: Optional[bool]
+    local_only: bool
     max_line_width: Optional[int]
     max_line_count: Optional[int]
 
@@ -153,6 +154,7 @@ def _build_worker_context(
         "clean_audio": params.get("clean_audio"),
         "input_flags": getattr(utils.THREAD_CONTEXT, "input_flags", None),
         "audio_source_mode": getattr(utils.THREAD_CONTEXT, "audio_source_mode", None),
+        "local_only": bool(params.get("local_only")),
     }
 
 
@@ -163,6 +165,8 @@ def _apply_worker_context(worker_context: dict[str, Any]) -> None:
     utils.THREAD_CONTEXT.clean_audio = worker_context["clean_audio"]
     utils.THREAD_CONTEXT.input_flags = worker_context.get("input_flags")
     utils.THREAD_CONTEXT.audio_source_mode = worker_context.get("audio_source_mode")
+    # Forces local hardware for this request even with a cloud engine (cloud_request_policy).
+    utils.THREAD_CONTEXT.local_only = bool(worker_context.get("local_only"))
 
 
 def _perform_transcription_task(
@@ -356,6 +360,7 @@ def _apply_prompt_and_format_flags(
     params["word_timestamps"] = _parse_bool_param(query_params, form_data, "word_timestamps", False)
     # None means "the deployment's ASR_FORCE_TRANSCRIPTION"; a request may turn it either way.
     params["force_transcription"] = _parse_bool_param(query_params, form_data, "force_transcription", None)
+    params["local_only"] = bool(_parse_bool_param(query_params, form_data, "local_only", False))
     clean_audio = _parse_bool_param(query_params, form_data, "clean_audio", None)
     if clean_audio is None:
         clean_audio = _parse_bool_param(query_params, form_data, "vocal_separation", None)
