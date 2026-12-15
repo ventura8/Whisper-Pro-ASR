@@ -128,7 +128,7 @@ async def transcribe(
         msg, code = routes_utils.handle_error(e)
         return JSONResponse(content={"error": msg}, status_code=code)
     finally:
-        await anyio.to_thread.run_sync(routes_utils.cleanup_files)
+        await routes_utils.cleanup_files_shielded()
         model_manager.decrement_active_session()
 
 
