@@ -206,6 +206,18 @@ OpenAI-compatible transcription endpoint. Behaves identically to `/asr` with `ta
 
 ---
 
+## Error responses
+
+The transcription and language-detection routes (`/asr`, `/v1/audio/*`, `/detect-language` and its `/detectlang` alias) and the system routes for log download and settings turn an exception into JSON, `{"error": "<message>"}`, with the HTTP status below. Other refusals keep their own bodies, such as authentication, request validation, size limits, a route's own 404 for an unknown id, or the log download's `Log file not found` when no log file exists yet (no exception and nothing internal in it).
+
+| status | when | message |
+| --- | --- | --- |
+| `400` | a parameter the caller can fix (`ValueError`); transcription and language detection only | its own text, e.g. what was wrong with `task` |
+| `404` | a file is missing (`FileNotFoundError`), usually the one the request named | `Not found (error id 1a2b3c4d)` |
+| `500` | anything else, including a `ValueError` on the log-download and settings routes | `Service error (error id 1a2b3c4d)` |
+
+Since 2026-12-15, `404` and `500` bodies carry no exception text: it could name internal paths. The 8-character error id appears in the service log: a `500` at ERROR with the full exception and traceback; a `404`, a client-side condition, at WARNING with the exception (its traceback at DEBUG). Quote it when reporting a problem. Before that change, those bodies were `Service Error: <exception>` and the bare exception text.
+
 ## System Management Endpoints
 
 ### `GET /analytics`

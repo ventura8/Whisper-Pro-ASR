@@ -1,7 +1,9 @@
 """Integration tests for system-level routes."""
 
 import json
+import logging
 import os
+import re
 from unittest import mock
 
 import pytest
@@ -167,16 +169,47 @@ def test_system_routes_render_dashboard(client):
         assert b"Dashboard" in response.data
 
 
-def test_system_routes_download_logs_error(client):
-    """Cover exception in download_logs."""
+def _logged_under_the_body_id(body: str, prefix: str, caplog, detail: str) -> None:
+    """The body is exactly ``<prefix> (error id <8 hex>)``, and that id's log line carries ``detail``."""
+    match = re.fullmatch(rf"{prefix} \(error id ([0-9a-f]{{8}})\)", body)
+    assert match, body
+    lines = [r.getMessage() for r in caplog.records if f"Error {match.group(1)} (HTTP" in r.getMessage()]
+    assert len(lines) == 1 and detail in lines[0]
+
+
+def test_system_routes_download_logs_error(client, caplog):
+    """An unexpected error reading the log: 500 with a generic body; the detail is logged under its id."""
     with (
         mock.patch("os.path.exists", return_value=True),
         mock.patch("builtins.open", side_effect=OSError("Disk Error")),
+        caplog.at_level(logging.DEBUG),
     ):
         response = client.get("/logs/download", headers=_admin_headers())
-        assert response.status_code == 500
-        data = json.loads(response.data)
-        assert "Disk Error" in data["error"]
+    assert response.status_code == 500
+    _logged_under_the_body_id(json.loads(response.data)["error"], "Service error", caplog, "Disk Error")
+
+
+def test_a_missing_log_file_is_a_404_without_its_path(client, caplog):
+    """The log download keeps its 404 for a missing file, with a generic body; the path stays in the log."""
+    with (
+        mock.patch("os.path.exists", return_value=True),
+        mock.patch("builtins.open", side_effect=FileNotFoundError("/app/data/logs/whisper.log")),
+        caplog.at_level(logging.DEBUG),
+    ):
+        response = client.get("/logs/download", headers=_admin_headers())
+    assert response.status_code == 404
+    _logged_under_the_body_id(json.loads(response.data)["error"], "Not found", caplog, "/app/data/logs/whisper.log")
+
+
+def test_a_settings_update_that_hits_a_missing_file_is_a_404(client, caplog):
+    """The settings route maps FileNotFoundError to 404 like the log download, as API.md says."""
+    with (
+        mock.patch.object(system, "_update_settings_impl", side_effect=FileNotFoundError("/app/data/settings.json")),
+        caplog.at_level(logging.DEBUG),
+    ):
+        response = client.post("/system/settings", data=json.dumps({"a": 1}), content_type="application/json", headers=_admin_headers())
+    assert response.status_code == 404
+    _logged_under_the_body_id(json.loads(response.data)["error"], "Not found", caplog, "/app/data/settings.json")
 
 
 def test_system_routes_update_settings_missing_data(client):

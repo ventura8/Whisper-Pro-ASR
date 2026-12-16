@@ -216,7 +216,7 @@ def test_settings_route_returns_an_error_when_the_switch_fails(client: TestClien
     monkeypatch.setattr(error_reporting, "set_enabled", fail)
     response = client.post("/system/settings", json={"crash_reporting_enabled": False}, headers=_ADMIN)
     assert response.status_code == 500
-    assert "could not start" in response.json()["error"]
+    assert response.json()["error"].startswith("Service error (error id ") and "could not start" not in response.json()["error"]
 
 
 def test_settings_route_reports_and_changes_the_switch(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
