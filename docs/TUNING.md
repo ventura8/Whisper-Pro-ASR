@@ -52,7 +52,7 @@ Then rebuild: `docker compose up -d --build`
 
 ## Long Movies (4h+)
 
-- **Intel ASR Chunking & Streaming**: For Intel Whisper runtime workloads, set `INTEL_ASR_CHUNK_DURATION` (default `300` seconds) to chunk audio processing. This keeps long jobs bounded and preserves continuous progress metrics. `INTEL-WHISPER` accelerates ASR on Intel GPUs; Intel NPUs are for vocal isolation, so with no Intel GPU, `INTEL-WHISPER` decodes with `FASTER-WHISPER` on the CPU (logged).
+- **Intel ASR Chunking & Streaming**: For Intel Whisper runtime workloads, set `INTEL_ASR_CHUNK_DURATION` (default `300` seconds) to chunk audio processing. This keeps long jobs bounded and preserves continuous progress metrics. `INTEL-WHISPER` accelerates ASR on Intel GPUs. On a host with no Intel GPU or NPU, it decodes with `FASTER-WHISPER` instead (logged), on CUDA where the host has it, otherwise on the CPU. An NPU unit runs the Intel engine, which falls back to OpenVINO on the CPU when the NPU can't execute the model.
 - **Intel segment timing**: see [Intel segment timing](#intel-segment-timing) below.
 - **UVR Preprocessing Chunking**: Set `UVR_CHUNK_DURATION` (default `600` seconds / 10 minutes) to segment vocal separation. This caps peak RAM utilization and enables periodic chunk-level progress updates on the dashboard.
 - **Bazarr timeout**: Set to `36000` (10 hours) for high reliability.
@@ -153,7 +153,7 @@ The service supports multiple ASR backend engines to run inference. You can conf
   Intel/AMD units remain available for preprocessing. An explicit `ASR_DEVICE` constrains
   that unit selection, and an explicit engine selects an engine-specific backend.
 - **`FASTER-WHISPER`**: Uses the CTranslate2 engine, and is what `AUTO` resolves to. This is the recommended choice for general CPU and NVIDIA CUDA environments, offering extremely fast processing and low memory footprint.
-- **`INTEL-WHISPER`**: Uses the Intel Whisper engine (`IntelWhisperEngine`) on Intel Integrated/Arc GPUs. Intel NPUs accelerate vocal isolation only; with no Intel GPU, `INTEL-WHISPER` decodes with `FASTER-WHISPER` on the CPU (logged).
+- **`INTEL-WHISPER`**: Uses the Intel Whisper engine (`IntelWhisperEngine`) on Intel Integrated/Arc GPUs. On a host with no Intel GPU or NPU, `INTEL-WHISPER` decodes with `FASTER-WHISPER` instead (logged), on CUDA where the host has it, otherwise on the CPU. An NPU unit runs the Intel engine, which falls back to OpenVINO on the CPU when the NPU can't execute the model.
 - **`OPENAI-WHISPER`**: Uses the reference OpenAI Whisper Python backend.
 - **`WHISPERX`**: Uses the WhisperX backend, supporting batch inference.
 - **`PARAKEET`** / **`CANARY`**: NVIDIA NeMo models on onnx-asr, with a Whisper companion for language detection and the languages they do not cover (see the README). Tuning knobs:
