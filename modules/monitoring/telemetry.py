@@ -9,7 +9,7 @@ import time
 from collections import deque
 from typing import Any
 
-from modules.core import config, logging_setup, model_provisioning, utils
+from modules.core import config, logging_setup, model_precision, model_provisioning, utils
 from modules.inference import scheduler
 from modules.inference.runtime import model_manager, preprocessor_pool
 from modules.monitoring import execution_status, history_manager, metrics_discovery
@@ -191,7 +191,8 @@ def get_service_stats() -> dict[str, Any]:
                 "status": whisper_status,
                 "model": utils.get_pretty_model_name(config.MODEL_ID),
                 "device": config.DEVICE,
-                "compute_type": config.COMPUTE_TYPE,
+                "compute_type": model_precision.whisper_compute_type(),
+                "precision_by_engine": model_precision.precision_by_engine(),
             },
             "uvr": {"status": uvr_status, "model": utils.get_pretty_model_name(config.VOCAL_SEPARATION_MODEL)},
         },
