@@ -5,6 +5,7 @@ from unittest import mock
 import pytest
 
 from modules.core import model_precision, model_provisioning
+from modules.inference.runtime import model_manager
 
 _FP16_IR = b"""<?xml version="1.0"?>
 <net name="decoder" version="11">
@@ -95,11 +96,32 @@ def test_unreadable_ir_falls_back_to_the_name(tmp_path):
 def test_nemo_engines_report_their_quantization(quantization, expected):
     """Parakeet and Canary report the onnx-asr export they load."""
     with (
-        mock.patch.multiple("modules.core.config", ASR_ENGINE="PARAKEET", DEVICE="GPU", COMPUTE_TYPE="int8"),
+        mock.patch.multiple("modules.core.config", ASR_ENGINE="PARAKEET", DEVICE="GPU", COMPUTE_TYPE="int8", HARDWARE_UNITS=[]),
         mock.patch("modules.core.config_nemo.quantization_for", return_value=quantization) as quantization_for,
     ):
         assert model_precision.whisper_compute_type() == expected
     quantization_for.assert_called_once_with("GPU")
+
+
+def test_nemo_pool_with_two_exports_reports_both():
+    """NEMO_QUANTIZATION=AUTO on NPU + CUDA loads int8 on the NPU and fp32 on CUDA: both are listed."""
+    units = [{"type": "NPU", "id": "NPU", "name": "NPU"}, {"type": "CUDA", "id": "cuda:0", "name": "CUDA 0"}]
+    with (
+        mock.patch.multiple("modules.core.config", ASR_ENGINE="PARAKEET", DEVICE="CUDA", HARDWARE_UNITS=units, HYBRID_ENGINES=False),
+        mock.patch("modules.core.config_nemo.NEMO_QUANTIZATION", "AUTO"),
+    ):
+        assert model_precision.whisper_compute_type() == "int8/fp32"
+        assert model_precision.precision_by_engine() == {"PARAKEET": "int8/fp32"}
+
+
+def test_nemo_pool_on_one_export_reports_it_once():
+    """Two units on the same export report it once."""
+    units = [{"type": "CUDA", "id": "cuda:0", "name": "CUDA 0"}, {"type": "CUDA", "id": "cuda:1", "name": "CUDA 1"}]
+    with (
+        mock.patch.multiple("modules.core.config", ASR_ENGINE="CANARY", DEVICE="CUDA", HARDWARE_UNITS=units, HYBRID_ENGINES=False),
+        mock.patch("modules.core.config_nemo.NEMO_QUANTIZATION", "AUTO"),
+    ):
+        assert model_precision.whisper_compute_type() == "fp32"
 
 
 @pytest.mark.parametrize("compute_type", ["float16", "int8", "int8_float16"])
@@ -158,8 +180,48 @@ def test_a_failed_read_is_retried(tmp_path):
         assert model_precision.whisper_compute_type() == "int8"
 
 
-@pytest.mark.parametrize(("device", "expected"), [("CPU", "fp32"), ("GPU", "fp16"), ("CUDA", "fp16")])
-def test_openai_whisper_reports_its_own_precision(device, expected):
-    """openai-whisper runs fp16 except on CPU, whatever the CTranslate2 COMPUTE_TYPE says."""
-    with mock.patch.multiple("modules.core.config", ASR_ENGINE="OPENAI-WHISPER", DEVICE=device, COMPUTE_TYPE="int8"):
+def _engine_on(device):
+    return mock.MagicMock(device=device)
+
+
+@pytest.mark.parametrize(
+    ("device", "expected"), [("CPU", "fp32"), ("NPU", "fp32"), ("CUDA", "fp16"), ("GPU", "unverified"), ("AMD", "unverified")]
+)
+def test_openai_whisper_before_load(device, expected):
+    """Before load, only the fixed answers are predicted; an Intel or AMD GPU waits for the engine."""
+    with (
+        mock.patch.multiple("modules.core.config", ASR_ENGINE="OPENAI-WHISPER", DEVICE=device, COMPUTE_TYPE="int8"),
+        mock.patch.dict(model_manager.MODEL_POOL, {}, clear=True),
+    ):
         assert model_precision.whisper_compute_type() == expected
+
+
+@pytest.mark.parametrize(
+    ("devices", "expected"),
+    [(["xpu"], "fp16"), (["cpu"], "fp32"), (["cuda:0"], "fp16"), (["cuda", "cpu"], "fp16/fp32"), ([None, "xpu"], "fp16")],
+)
+def test_openai_whisper_reports_the_loaded_device(devices, expected):
+    """Loaded engines answer: an Intel GPU with no XPU torch landed on the CPU and reads fp32."""
+    pool = {f"unit{index}": _engine_on(device) for index, device in enumerate(devices)}
+    with (
+        mock.patch.multiple("modules.core.config", ASR_ENGINE="OPENAI-WHISPER", DEVICE="GPU", COMPUTE_TYPE="int8"),
+        mock.patch.dict(model_manager.MODEL_POOL, pool, clear=True),
+    ):
+        assert model_precision.whisper_compute_type() == expected
+
+
+def test_openai_whisper_status_never_imports_torch():
+    """The status process reads the pool it already holds; it never asks torch."""
+    imported = []
+
+    def record(name):
+        imported.append(name)
+        return model_manager
+
+    with (
+        mock.patch.multiple("modules.core.config", ASR_ENGINE="OPENAI-WHISPER", DEVICE="GPU"),
+        mock.patch.dict(model_manager.MODEL_POOL, {"u": _engine_on("xpu")}, clear=True),
+        mock.patch("modules.core.model_precision.importlib.import_module", side_effect=record),
+    ):
+        assert model_precision.whisper_compute_type() == "fp16"
+    assert imported == ["modules.inference.runtime.model_manager"]

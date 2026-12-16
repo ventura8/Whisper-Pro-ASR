@@ -11,6 +11,7 @@ compute type the engine really runs, after the CPU fallback to ``int8``.
 
 from __future__ import annotations
 
+import importlib
 import logging
 import os
 import re
@@ -30,6 +31,8 @@ _CONST_TYPE = re.compile(rb'type="Const"[^>]*>\s*<data\b[^>]*?element_type="([a-
 _QUANTIZED_TYPES = ((b"u4", "int4"), (b"i4", "int4"), (b"nf4", "int4"), (b"u8", "int8"), (b"i8", "int8"))
 _FLOAT_TYPES = ((b"f16", "fp16"), (b"bf16", "bf16"), (b"f32", "fp32"))
 _NAME_HINTS = ("int4", "int8", "fp16", "fp32")
+#: Imported lazily: modules.core sits below the runtime, which the status process has loaded.
+_MODEL_MANAGER = "modules.inference.runtime.model_manager"
 #: Parsed IRs by path: ``(mtime_ns, size, precision)``. Only successful parses are kept, so
 #: an IR that could not be read is read again on the next poll.
 _IR_CACHE: dict[str, tuple[int, int, str]] = {}
@@ -56,13 +59,46 @@ def _intel_precision(engine: str) -> str:
     return _openvino_precision(str(config.model_id_for_engine(engine)))
 
 
-def _nemo_precision(_engine: str) -> str:
-    return config_nemo.quantization_for(config.DEVICE) or "fp32"
+def _nemo_precision(engine: str) -> str:
+    """The onnx-asr export each unit running ``engine`` loads, e.g. ``int8/fp32`` for NPU + CUDA.
+
+    The export is chosen per unit (``NEMO_QUANTIZATION=AUTO``: int8 on CPU-EP units, fp32
+    elsewhere), so a pool with both kinds of unit runs both, and both are listed.
+    """
+    quantizations = config_nemo.quantizations_for(_units_running(engine))
+    return "/".join(quantization or "fp32" for quantization in quantizations)
+
+
+def _units_running(engine: str) -> list[dict]:
+    """The pool's units that run ``engine``; before the pool exists, the configured device."""
+    units = [unit for unit in config.HARDWARE_UNITS if config.engine_for_unit(unit) == engine]
+    return units or [{"type": config.DEVICE}]
 
 
 def _openai_whisper_precision(_engine: str) -> str:
-    """openai-whisper decodes at fp16 by default and falls back to fp32 on CPU itself."""
-    return "fp32" if str(config.DEVICE).upper() == "CPU" else "fp16"
+    """fp16 on the device torch gave the engine, fp32 where that is the CPU.
+
+    Once loaded, each engine reports its own device (the isolated worker's proxy asks the
+    worker), so an Intel GPU whose image has no XPU torch reads ``fp32``. Before that, only
+    the devices whose answer is fixed are predicted: torch is never imported here, and on an
+    Intel or AMD GPU the answer depends on the image's torch build.
+    """
+    devices = _loaded_devices()
+    if devices:
+        return "/".join(sorted({"fp32" if device.startswith("cpu") else "fp16" for device in devices}))
+    return _OPENAI_WHISPER_BEFORE_LOAD.get(str(config.DEVICE).upper(), "unverified")
+
+
+#: Before load: the CPU and the NPU (torch has no NPU backend) decode at fp32, a CUDA unit at
+#: fp16 with the CUDA image's torch. An Intel or AMD GPU is known only once the engine loads.
+_OPENAI_WHISPER_BEFORE_LOAD = {"CPU": "fp32", "NPU": "fp32", "CUDA": "fp16"}
+
+
+def _loaded_devices() -> list[str]:
+    """The device each loaded engine reports (``/status`` already holds the pool)."""
+    pool = getattr(importlib.import_module(_MODEL_MANAGER), "MODEL_POOL", {})
+    devices = (str(getattr(engine, "device", "") or "").strip().lower() for engine in pool.values())
+    return [device for device in devices if device]
 
 
 def _ctranslate2_compute_type(_engine: str = "") -> str:
