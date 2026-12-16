@@ -172,7 +172,7 @@ async def _run_detection_internal(
         msg, code = routes_utils.handle_error(e, "LD")
         return JSONResponse(content={"error": msg}, status_code=code), (None, (msg, code))
     finally:
-        await anyio.to_thread.run_sync(routes_utils.cleanup_files)
+        await routes_utils.cleanup_files_shielded()
         model_manager.decrement_active_session()
 
 

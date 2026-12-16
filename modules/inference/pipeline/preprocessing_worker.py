@@ -30,6 +30,7 @@ heartbeats; the parent cancels between heartbeats and the thread's yield callbac
 at its next chunk. A plain request/response call would have silently dropped preemption.
 """
 
+import contextlib
 import importlib
 import logging
 import os
@@ -110,6 +111,18 @@ def _state(handle: str) -> dict[str, Any]:
     }
 
 
+def remove_intermediates(tracked: list, keep: tuple) -> None:
+    """Delete the files a separation tracked in this worker, except ``keep`` (the stem it returns, and its input).
+
+    The parent tracks and removes the returned stem with the request; on an error or a cancel
+    there is no stem to keep, so everything goes.
+    """
+    for path in tracked:
+        if path and path not in keep:
+            with contextlib.suppress(OSError):
+                os.remove(path)
+
+
 def _separate(handle: str, audio_path: str, force: bool = False, stage: str = "Vocal Separation") -> Iterator[dict[str, Any]]:
     """Run separation on a thread, heartbeating so cancellation still works.
 
@@ -126,6 +139,11 @@ def _separate(handle: str, audio_path: str, force: bool = False, stage: str = "V
             raise _Cancelled()
 
     def _run():
+        # The files separation writes here (the 44.1 kHz stereo copy UVR reads) are tracked in
+        # this process, where no request's cleanup ever sees them: they leaked one per isolated
+        # request. Track them on a list of the thread's own and remove them below.
+        tracked, utils = [], importlib.import_module("modules.core.utils")
+        token = utils.REQUEST_TRACKED_FILES_VAR.set(tracked)
         try:
             outcome["path"] = manager.preprocess_audio(audio_path, force=force, yield_cb=_yield_cb, stage=stage)
         except _Cancelled:
@@ -135,6 +153,9 @@ def _separate(handle: str, audio_path: str, force: bool = False, stage: str = "V
         # error. `_ANY_EXCEPTION` avoids the ruff/pylint suppressions this repo bans.
         except _ANY_EXCEPTION as exc:
             outcome["error"] = f"{type(exc).__name__}: {exc}"
+        finally:
+            remove_intermediates(tracked, keep=(outcome.get("path"), audio_path))
+            utils.REQUEST_TRACKED_FILES_VAR.reset(token)
 
     thread = threading.Thread(target=_run, name="uvr-separate", daemon=True)
     thread.start()
@@ -145,10 +166,20 @@ def _separate(handle: str, audio_path: str, force: bool = False, stage: str = "V
                 yield {"event": "tick"}
         if "error" in outcome:
             raise RuntimeError(outcome["error"])
+        outcome["handed_over"] = True  # from here the parent owns the result and removes it
         yield {"event": "result", "path": outcome.get("path", audio_path)}
     finally:
         abort.set()
         thread.join(timeout=30)
+        _remove_unclaimed(outcome, audio_path)
+
+
+def _remove_unclaimed(outcome: dict[str, Any], audio_path: str) -> None:
+    """Remove a separated stem the parent never received (the stream closed before the result)."""
+    path = outcome.get("path")
+    if path and path != audio_path and not outcome.get("handed_over"):
+        with contextlib.suppress(OSError):
+            os.remove(path)
 
 
 def worker_main(conn: Connection) -> None:
