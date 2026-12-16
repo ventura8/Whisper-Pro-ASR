@@ -400,7 +400,7 @@ def generic_error(err, context: str, status_code: int = 500):
     error_id = secrets.token_hex(4)
     if status_code == 404:
         logger.warning("[%s] Error %s (HTTP 404): %s", context, error_id, err)
-        logger.debug("[%s] Error %s traceback:\n%s", context, error_id, traceback.format_exc())
+        logger.debug("[%s] Error %s traceback:", context, error_id, exc_info=err)
     else:
         logger.error("[%s] Error %s (HTTP %d): %s\n%s", context, error_id, status_code, err, traceback.format_exc())
     return f"{_GENERIC_MESSAGES.get(status_code, 'Service error')} (error id {error_id})", status_code

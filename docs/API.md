@@ -212,7 +212,7 @@ The transcription and language-detection routes (`/asr`, `/v1/audio/*`, `/detect
 
 | status | when | message |
 | --- | --- | --- |
-| `400` | a parameter the caller can fix (`ValueError`); transcription and language detection only | its own text, e.g. what was wrong with `task` |
+| `400` | a `ValueError`; transcription and language detection only. It's meant for the caller's input, and is usually something they can fix | the `ValueError`'s own text, e.g. what was wrong with `task` |
 | `404` | a file is missing (`FileNotFoundError`), usually the one the request named | `Not found (error id 1a2b3c4d)` |
 | `500` | anything else, including a `ValueError` on the log-download and settings routes | `Service error (error id 1a2b3c4d)` |
 
