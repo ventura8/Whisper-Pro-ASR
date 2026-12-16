@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import secrets
 import traceback
 from typing import Optional
 
@@ -371,18 +372,38 @@ def cleanup_files(*args):
 
 
 def handle_error(err, context="ASR"):
-    """Centralized error handling for routes."""
-    status_code = 500
+    """Centralized error handling for routes: ``(message, status)`` for the JSON error body.
+
+    A ``ValueError`` is the caller's mistake: 400 with its own message, which says what to fix.
+    Anything else is 404 (``FileNotFoundError``) or 500 with a generic message and an error id,
+    logged under that id (:func:`generic_error`: a 500 at ERROR with its traceback, a 404 at
+    WARNING with the traceback at DEBUG). Exception text can name
+    internal paths, so it never goes into a 404 or 500 body (CodeQL py/stack-trace-exposure).
+    """
     if isinstance(err, ValueError):
         logger.warning("[%s] Invalid parameter: %s", context, err)
-        status_code = 400
-    elif isinstance(err, FileNotFoundError):
-        status_code = 404
-    else:
-        logger.error("%s CRITICAL: %s\n%s", context.upper(), err, traceback.format_exc())
+        return str(err), 400
+    return generic_error(err, context, 404 if isinstance(err, FileNotFoundError) else 500)
 
-    msg = str(err) if status_code != 500 else f"Service Error: {str(err)}"
-    return msg, status_code
+
+#: The body's message for a status that gets no exception text.
+_GENERIC_MESSAGES = {404: "Not found", 500: "Service error"}
+
+
+def generic_error(err, context: str, status_code: int = 500):
+    """``(message, status)`` for an error the caller can't act on: a generic message with an error id.
+
+    The id (8 hex characters) is in the log line that has the exception, so a report quoting it
+    leads to the cause. A 500 is logged at ERROR with its traceback. A 404 is a client-side
+    condition that polling clients can produce often: WARNING, with the traceback at DEBUG.
+    """
+    error_id = secrets.token_hex(4)
+    if status_code == 404:
+        logger.warning("[%s] Error %s (HTTP 404): %s", context, error_id, err)
+        logger.debug("[%s] Error %s traceback:", context, error_id, exc_info=err)
+    else:
+        logger.error("[%s] Error %s (HTTP %d): %s\n%s", context, error_id, status_code, err, traceback.format_exc())
+    return f"{_GENERIC_MESSAGES.get(status_code, 'Service error')} (error id {error_id})", status_code
 
 
 def initialize_task_context(local_path=None, audio_file=None, is_priority=False, video_file=None):

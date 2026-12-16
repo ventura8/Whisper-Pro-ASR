@@ -4,13 +4,17 @@ import asyncio
 import concurrent.futures
 import io
 import json
+import logging
+import re
 from unittest import mock
 
+import pytest
 from fastapi import FastAPI
 
 from modules.api.routes import asr as routes_asr
 from modules.api.routes import detect_coalescing
 from modules.api.routes.asr import get_request_params
+from modules.api.support import request_utils as routes_utils
 from modules.api.support.request_utils import cleanup_files
 from modules.core import config, utils
 from tests.conftest import FlaskCompatibleClient
@@ -150,7 +154,7 @@ class TestDetectLanguageEndpoint:
                 mock_ld.side_effect = Exception("Detection error")
                 response = routes_client.post(f"/detect-language?local_path={test_file}")
                 assert response.status_code == 500
-                assert b"Error" in response.data
+                assert b"Service error (error id " in response.data and b"Detection error" not in response.data
 
     def test_detect_language_exception(self, routes_client, tmp_path):
         """Test detect-language handles exceptions."""
@@ -163,7 +167,7 @@ class TestDetectLanguageEndpoint:
                 mock_ld.side_effect = Exception("Detection error")
                 response = routes_client.post(f"/detect-language?local_path={test_file}")
                 assert response.status_code == 500
-                assert b"Error" in response.data
+                assert b"Service error (error id " in response.data and b"Detection error" not in response.data
 
     def test_detect_language_uses_inflight_result_for_duplicate_local_path(self, routes_client, tmp_path):
         """Duplicate local-path requests should wait for in-flight result instead of spawning new work."""
@@ -423,7 +427,7 @@ class TestASREndpoint:
                 mock_wav.return_value = str(test_file)
                 response = routes_client.post(f"/asr?local_path={test_file}")
                 assert response.status_code == 500
-                assert b"Error" in response.data
+                assert b"Service error (error id " in response.data and b"Transcription error" not in response.data
 
     def test_asr_post_exception_generic(self, routes_client, tmp_path):
         """Test ASR handles generic exceptions."""
@@ -507,3 +511,56 @@ class TestASREndpoint:
         mock_request2.url.path = "/asr"
         params2 = get_request_params(mock_request2, {})
         assert params2["task"] == "translate"
+
+
+#: (exception, status, body prefix, log level) for the generic error bodies.
+_ERROR_CASES = [(RuntimeError, 500, "Service error", logging.ERROR), (FileNotFoundError, 404, "Not found", logging.WARNING)]
+
+
+class TestErrorBodiesNameNoInternals:
+    """A 404 or 500 body has a generic message and an error id; the log line has the same id and the exception."""
+
+    SECRET_PATH = "/media/private/Show (2020)/episode.mkv"
+
+    def _body_and_log(self, response, caplog, level):
+        """The body has no internals; one line at ``level`` has the id and the exception (404: WARNING, 500: ERROR)."""
+        body = response.json()["error"]
+        error_id = re.search(r"error id ([0-9a-f]{8})\)$", body).group(1)
+        assert self.SECRET_PATH not in body and "Traceback" not in body
+        # generic_error's own line ("Error <id> (HTTP ...)"); the detect path also records the task failure.
+        logged = [r for r in caplog.records if f"Error {error_id} (HTTP" in r.getMessage() and r.levelno >= logging.WARNING]
+        assert len(logged) == 1 and self.SECRET_PATH in logged[0].getMessage() and logged[0].levelno == level
+        return body
+
+    @pytest.mark.parametrize("case", _ERROR_CASES)
+    def test_asr(self, routes_client, tmp_path, caplog, case):
+        """/asr: the exception's path stays in the log."""
+        error, status, message, level = case
+        test_file = tmp_path / "test.mp3"
+        test_file.write_bytes(b"fake audio data")
+        with mock.patch("modules.api.routes.asr.model_manager") as mock_mm, caplog.at_level(logging.DEBUG):
+            mock_mm.is_engine_initialized.return_value = True
+            mock_mm.run_transcription.side_effect = error(f"cannot open {self.SECRET_PATH}")
+            with mock.patch("modules.core.utils.convert_to_wav", return_value=str(test_file)):
+                response = routes_client.post(f"/asr?local_path={test_file}")
+        assert response.status_code == status
+        assert self._body_and_log(response, caplog, level).startswith(f"{message} (error id ")
+
+    @pytest.mark.parametrize("case", _ERROR_CASES)
+    def test_detect_language(self, routes_client, tmp_path, caplog, case):
+        """/detect-language: the same."""
+        error, status, message, level = case
+        test_file = tmp_path / "test.mp3"
+        test_file.write_bytes(b"fake audio data")
+        with mock.patch("modules.api.routes.detect.model_manager") as mock_mm, caplog.at_level(logging.DEBUG):
+            mock_mm.is_engine_initialized.return_value = True
+            with mock.patch("modules.inference.pipeline.language_detection.run_voting_detection") as mock_ld:
+                mock_ld.side_effect = error(f"cannot open {self.SECRET_PATH}")
+                response = routes_client.post(f"/detect-language?local_path={test_file}")
+        assert response.status_code == status
+        assert self._body_and_log(response, caplog, level).startswith(f"{message} (error id ")
+
+    def test_a_bad_parameter_keeps_its_message(self):
+        """400 is the caller's mistake: its message says what to fix."""
+        msg, code = routes_utils.handle_error(ValueError("task must be transcribe or translate"))
+        assert (msg, code) == ("task must be transcribe or translate", 400)
