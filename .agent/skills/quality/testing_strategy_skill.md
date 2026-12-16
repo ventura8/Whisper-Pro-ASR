@@ -45,6 +45,7 @@ no direct JS equivalent) and apply to `tests/**/*.py`, not to `tests/js/*.test.j
    - throughput: max concurrent workers
 5. Validate wait policy explicitly: priority/preemption paths do not fail on scheduler timeout, and queued waits unblock correctly when resources/events are released.
 6. Add at least one stress-style regression for queue contention when scheduler behavior changes.
+7. Assert ordering only where the scheduler sets it. Same-tier FIFO is enforced at unit acquisition (`scheduler.ordering.has_earlier_task`), not in `wait_for_priority()`, so an order of `waited` events after staggered sleeps measures thread timing. Release the tasks together onto a single unit and assert the order the unit is taken in (`test_detect_language_tasks_processed_in_fifo_order`); check such a test by breaking the rule in the scheduler and seeing it fail.
 
 ## Task Status Display Regression Testing
 
