@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest import mock
 
+import anyio
 import pytest
 from fastapi import UploadFile
 
@@ -507,28 +508,29 @@ def test_cancelled_middleware_cleanup_still_resets_and_logs(monkeypatch: pytest.
     request = SimpleNamespace(state=SimpleNamespace(tracked_files=[str(tracked)]))
     logged = []
     started = threading.Event()
+    release = threading.Event()
     real_cleanup = routes_utils.utils.cleanup_tracked_files
 
-    def cleanup_and_signal(request):
+    def blocked_cleanup(cleanup_request):
         started.set()
-        real_cleanup(request)
+        assert release.wait(timeout=5), "test must release the blocked cleanup"
+        real_cleanup(cleanup_request)
 
-    monkeypatch.setattr(routes_utils.utils, "cleanup_tracked_files", cleanup_and_signal)
+    monkeypatch.setattr(routes_utils.utils, "cleanup_tracked_files", blocked_cleanup)
 
     async def worker():
         token = routes_utils.utils.REQUEST_TRACKED_FILES_VAR.set(request.state.tracked_files)
         await routes_utils.finish_request_cleanup(request, token, lambda: logged.append("done"))
-        assert routes_utils.utils.REQUEST_TRACKED_FILES_VAR.get() is None
 
     async def scenario():
-        task = asyncio.create_task(worker())
-        assert await asyncio.to_thread(started.wait, 5)
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        with anyio.CancelScope() as scope:
+            async with anyio.create_task_group() as group:
+                group.start_soon(worker)
+                assert await asyncio.to_thread(started.wait, 5)
+                scope.cancel()
+                release.set()
+        assert routes_utils.utils.REQUEST_TRACKED_FILES_VAR.get() is None
 
-    asyncio.run(scenario())
+    anyio.run(scenario)
     assert not tracked.exists()
     assert logged == ["done"]
