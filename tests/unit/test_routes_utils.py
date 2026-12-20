@@ -474,3 +474,37 @@ def test_blocked_cleanup_does_not_stop_another_request(monkeypatch: pytest.Monke
         release.set()
 
     asyncio.run(scenario())
+
+
+def test_cancelled_middleware_cleanup_still_resets_and_logs(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """Cancellation during cleanup must still remove files, reset the registry, and log completion."""
+    tracked = tmp_path / "upload_cancel.wav"
+    tracked.write_bytes(b"audio")
+    request = SimpleNamespace(state=SimpleNamespace(tracked_files=[str(tracked)]))
+    logged = []
+    started = threading.Event()
+    real_cleanup = routes_utils.utils.cleanup_tracked_files
+
+    def cleanup_and_signal(request):
+        started.set()
+        real_cleanup(request)
+
+    monkeypatch.setattr(routes_utils.utils, "cleanup_tracked_files", cleanup_and_signal)
+
+    async def worker():
+        token = routes_utils.utils.REQUEST_TRACKED_FILES_VAR.set(request.state.tracked_files)
+        await routes_utils.finish_request_cleanup(request, token, lambda: logged.append("done"))
+        assert routes_utils.utils.REQUEST_TRACKED_FILES_VAR.get() is None
+
+    async def scenario():
+        task = asyncio.create_task(worker())
+        assert await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(scenario())
+    assert not tracked.exists()
+    assert logged == ["done"]

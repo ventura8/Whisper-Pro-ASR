@@ -186,9 +186,11 @@ if __name__ != "__mp_main__":
                 # Keep filesystem cleanup off the event loop. A shielded worker that hit the
                 # 30 s cap may still be blocked on exists/remove; this fallback must not
                 # retry those calls on the loop.
-                await routes_utils.cleanup_request_files(request)
-                utils.REQUEST_TRACKED_FILES_VAR.reset(token)
-                _log_request_complete(request, response, log_func)
+                await routes_utils.finish_request_cleanup(
+                    request,
+                    token,
+                    lambda: _log_request_complete(request, response, log_func),
+                )
 
             return response
 

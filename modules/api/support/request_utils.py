@@ -367,6 +367,16 @@ async def cleanup_request_files(request) -> None:
         await anyio.to_thread.run_sync(utils.cleanup_tracked_files, request, abandon_on_cancel=True)
 
 
+async def finish_request_cleanup(request, token, log_complete) -> None:
+    """Run shielded cleanup, then always reset the request registry and log completion."""
+    try:
+        with anyio.CancelScope(shield=True):
+            await cleanup_request_files(request)
+    finally:
+        utils.REQUEST_TRACKED_FILES_VAR.reset(token)
+        log_complete()
+
+
 async def cleanup_files_shielded() -> None:
     """:func:`cleanup_files` on a worker thread, shielded so a cancelled request (the client went away)
     still removes its files, and capped at 30 s so a cancel can't hang on it. The middleware's own
