@@ -62,11 +62,20 @@ def _redact_exception(record: logging.LogRecord) -> None:
         record.stack_info = error_reporting.redact(record.stack_info)
 
 
+_SECRET_KEY_PARTS = ("authorization", "api_key", "admin_api_key", "cookie", "token", "dsn", "password", "secret")
+
+
+def _redact_extra_value(key: str, value: Any) -> str:
+    if any(part in key.lower() for part in _SECRET_KEY_PARTS):
+        return "[scrubbed]"
+    return error_reporting.redact(value)[:200]
+
+
 def _redact_extras(record: logging.LogRecord) -> None:
     for key, value in list(record.__dict__.items()):
-        if key in _RECORD_FIELDS or key.startswith("_"):
+        if key in _RECORD_FIELDS:
             continue
-        record.__dict__[key] = error_reporting.redact(value)[:200]
+        record.__dict__[key] = _redact_extra_value(key, value)
 
 
 def _redact_record(record: logging.LogRecord) -> bool:

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from logtail.frame import LogtailContext, create_frame
 
 from modules.core import betterstack_logs
 from modules.monitoring import error_reporting
@@ -105,6 +106,27 @@ def test_redacting_handler_leaves_the_original_record_intact() -> None:
     assert record.task_ctx == "[Private Clip.mkv] ASR"
     assert inner.records[0].getMessage() == "opened [path]"
     assert inner.records[0].task_ctx == "[task]"
+
+
+def test_logtail_serialization_omits_filenames_secrets_and_exception_paths() -> None:
+    """Serialized Logtail frames must not carry filenames, bare secrets, or exception paths."""
+    inner = _FakeHandler()
+    handler = betterstack_logs._RedactingHandler(inner)
+    record = logging.LogRecord("whisper", logging.ERROR, __file__, 1, "failed", (), None)
+    record.task_ctx = "[Private Clip.mkv] ASR"
+    record._media_name = "Private Clip.mkv"
+    record.api_key = "super-secret-value"
+    record.exc_text = "RuntimeError: missing /media/Private Clip.mkv"
+    handler.emit(record)
+    outbound = inner.records[0]
+    frame = create_frame(outbound, logging.Formatter().format(outbound), LogtailContext(), include_extra_attributes=True)
+    serialized = str(frame)
+    assert "Private Clip.mkv" not in serialized
+    assert "super-secret-value" not in serialized
+    assert "/media/" not in serialized
+    assert record.exc_text == "RuntimeError: missing /media/Private Clip.mkv"
+    assert record._media_name == "Private Clip.mkv"
+    assert record.api_key == "super-secret-value"
 
 
 def test_emit_analytics_logs_structured_event(monkeypatch: pytest.MonkeyPatch) -> None:
