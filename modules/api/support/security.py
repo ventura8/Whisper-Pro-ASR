@@ -76,8 +76,13 @@ def get_cors_origins() -> list[str]:
 
 
 def get_api_key() -> str:
-    """Retrieve global API key from environment."""
-    return os.environ.get("API_KEY", os.environ.get("WHISPER_API_KEY", "")).strip()
+    """Retrieve global API key from environment.
+
+    An empty ``API_KEY`` counts as unset, so ``WHISPER_API_KEY`` still applies: compose
+    forwards ``API_KEY=${API_KEY:-}``, which would otherwise hide the alias and leave a
+    deployment that uses it unauthenticated.
+    """
+    return (os.environ.get("API_KEY", "").strip() or os.environ.get("WHISPER_API_KEY", "")).strip()
 
 
 def get_admin_api_key() -> str:
@@ -201,8 +206,9 @@ def verify_api_request(request: Request) -> Optional[tuple[str, int]]:
 
 
 MISSING_API_KEY_WARNING = (
-    "[Security] API_KEY is not set: /status, /history and the transcription routes are "
-    "reachable without authentication. Set API_KEY before publishing the service beyond localhost."
+    "[Security] API_KEY is not set: /status, /history, /analytics (and their /system aliases), the "
+    "transcription routes (/asr, /v1/audio/*) and language detection (/detect-language, /detectlang) "
+    "are reachable without authentication. Set API_KEY before publishing the service beyond localhost."
 )
 MISSING_ADMIN_KEY_WARNING = (
     "[Security] ADMIN_API_KEY is not set: settings, purge and log-download routes are guarded "
