@@ -133,31 +133,29 @@ def _configured_ctranslate2_devices(engine: str) -> list[str]:
     return [_ctranslate2_unit_device(str(unit.get("type", "")).strip().lower()) for unit in _units_running(engine)]
 
 
-def _ctranslate2_devices(engine: str) -> list[str]:
-    name = engine or "FASTER-WHISPER"
-    loaded = _loaded_devices(name)
+def _ctranslate2_devices(engine: str, loaded: list[str]) -> list[str]:
     if loaded:
         return [_ctranslate2_unit_device(device) for device in loaded]
-    return _configured_ctranslate2_devices(name)
+    return _configured_ctranslate2_devices(engine)
 
 
-def _whisperx_unverified(engine: str) -> bool:
-    return engine == "WHISPERX" and not _loaded_devices(engine)
-
-
-def _reported_compute_types(engine: str) -> list[str]:
+def _reported_compute_types(devices: list[str]) -> list[str]:
     compute = str(config.COMPUTE_TYPE)
-    return [_unit_compute_type("cpu" if device.startswith("cpu") else device, compute) for device in _ctranslate2_devices(engine)]
+    return [_unit_compute_type("cpu" if device.startswith("cpu") else device, compute) for device in devices]
 
 
 def _ctranslate2_compute_type(engine: str = "") -> str:
     """``COMPUTE_TYPE`` as CTranslate2 runs it: half precision falls back to int8 on CPU."""
     name = engine or "FASTER-WHISPER"
+    # One snapshot: a worker unload between the WhisperX check and the precision
+    # conversion must not fall back to the configured CUDA unit and invent float16.
+    loaded = _loaded_devices(name)
     # WhisperX asks its worker which device it can use. Until that engine is loaded,
     # a CUDA unit type is not evidence that the worker will run float16.
-    if _whisperx_unverified(name):
+    if name == "WHISPERX" and not loaded:
         return "unverified"
-    return "/".join(dict.fromkeys(_reported_compute_types(name))) or str(config.COMPUTE_TYPE)
+    devices = _ctranslate2_devices(name, loaded)
+    return "/".join(dict.fromkeys(_reported_compute_types(devices))) or str(config.COMPUTE_TYPE)
 
 
 def _openvino_precision(model_dir: str) -> str:

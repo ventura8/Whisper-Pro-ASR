@@ -215,6 +215,29 @@ def test_whisperx_reports_the_worker_cpu_fallback():
         assert model_precision.whisper_compute_type() == "int8"
 
 
+def test_whisperx_precision_uses_one_device_snapshot() -> None:
+    """A worker unload after the first pool read must not invent CUDA float16."""
+    reads = {"count": 0}
+
+    def devices(_engine: str = "") -> list[str]:
+        reads["count"] += 1
+        return ["cpu"] if reads["count"] == 1 else []
+
+    with (
+        mock.patch.multiple(
+            "modules.core.config",
+            ASR_ENGINE="WHISPERX",
+            COMPUTE_TYPE="float16",
+            ASR_ENGINE_DEVICE="cuda",
+            HARDWARE_UNITS=[{"id": "cuda:0", "type": "CUDA"}],
+            HYBRID_ENGINES=False,
+        ),
+        mock.patch.object(model_precision, "_loaded_devices", side_effect=devices),
+    ):
+        assert model_precision.whisper_compute_type() == "int8"
+    assert reads["count"] == 1
+
+
 def test_loaded_devices_ignore_other_engines_on_a_hybrid_host():
     """A loaded Intel engine must not change the CTranslate2 precision of Faster-Whisper."""
     with (

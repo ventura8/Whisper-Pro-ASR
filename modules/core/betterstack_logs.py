@@ -65,8 +65,13 @@ def _redact_exception(record: logging.LogRecord) -> None:
 _SECRET_KEY_PARTS = ("authorization", "api_key", "admin_api_key", "cookie", "token", "dsn", "password", "secret")
 
 
+def _secret_key(key: str) -> str:
+    """Treat ``api-key`` and ``x-api-key`` as the same secret name as ``api_key``."""
+    return key.lower().replace("-", "_")
+
+
 def _redact_extra_value(key: str, value: Any) -> str:
-    if any(part in key.lower() for part in _SECRET_KEY_PARTS):
+    if any(part in _secret_key(key) for part in _SECRET_KEY_PARTS):
         return "[scrubbed]"
     return error_reporting.redact(value)[:200]
 

@@ -520,7 +520,12 @@ def test_cancelled_middleware_cleanup_still_resets_and_logs(monkeypatch: pytest.
 
     async def worker():
         token = routes_utils.utils.REQUEST_TRACKED_FILES_VAR.set(request.state.tracked_files)
-        await routes_utils.finish_request_cleanup(request, token, lambda: logged.append("done"))
+        try:
+            await routes_utils.finish_request_cleanup(request, token, lambda: logged.append("done"))
+        finally:
+            # The request ContextVar is only observable on this task. Assert the reset
+            # here so a cancelled finish_request_cleanup cannot skip the check.
+            assert routes_utils.utils.REQUEST_TRACKED_FILES_VAR.get() is None
 
     async def scenario():
         with anyio.CancelScope() as scope:
@@ -529,7 +534,6 @@ def test_cancelled_middleware_cleanup_still_resets_and_logs(monkeypatch: pytest.
                 assert await asyncio.to_thread(started.wait, 5)
                 scope.cancel()
                 release.set()
-        assert routes_utils.utils.REQUEST_TRACKED_FILES_VAR.get() is None
 
     anyio.run(scenario)
     assert not tracked.exists()

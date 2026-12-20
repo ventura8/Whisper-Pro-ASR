@@ -24,7 +24,7 @@ _REAL_FIFO_WAIT = concurrency._is_task_waiting_for_earlier_fifo
 _REAL_LOOP_STEP = concurrency._loop_step_acquire
 
 
-def _record_fifo_checkpoint():
+def _record_fifo_checkpoint() -> None:
     ctx = getattr(_FIFO_CHECKPOINT, "current", None)
     if ctx is None:
         return
@@ -33,7 +33,7 @@ def _record_fifo_checkpoint():
         events.append(f"prio_{task_num}_acquiring")
 
 
-def _loop_step_with_checkpoint(task_id, is_priority, queued_added):
+def _loop_step_with_checkpoint(task_id: object, is_priority: bool, queued_added: bool) -> tuple:
     """Record the checkpoint once this worker is inside the acquisition loop."""
     _record_fifo_checkpoint()
     return _REAL_LOOP_STEP(task_id, is_priority, queued_added)
@@ -247,19 +247,36 @@ def _assert_detect_language_fifo_events(events):
     assert _units_taken(events) == ["prio_0", "prio_1", "prio_2"]
 
 
-def _assert_every_priority_phase(events, count):
+def _assert_every_priority_phase(events: list[str], count: int) -> None:
     """Every priority task registered, waited, took a unit and finished."""
     for phase in ("registered", "waited", "done"):
         assert all(f"prio_{idx}_{phase}" in events for idx in range(count)), phase
     assert all(any(e.startswith(f"prio_{idx}_unit_") for e in events) for idx in range(count))
 
 
-def _units_taken(events):
+def _units_taken(events: list[str]) -> list[str]:
     """The tasks in the order they took the unit."""
     return [event.split("_unit_")[0] for event in events if "_unit_" in event]
 
 
-def _release_latest_first(threads, proceed_events, events, lock, join_timeout=10.0):
+def _wait_for_acquisition(idx: int, events: list[str], lock: threading.Lock, timeout: float = 2.0) -> bool:
+    """True once worker ``idx`` has entered the acquisition loop, else False after ``timeout``."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with lock:
+            if f"prio_{idx}_acquiring" in events:
+                return True
+        time.sleep(0.005)
+    return False
+
+
+def _release_latest_first(
+    threads: list[threading.Thread],
+    proceed_events: list[threading.Event],
+    events: list[str],
+    lock: threading.Lock,
+    join_timeout: float = 10.0,
+) -> None:
     """Release the latest task first and let it reach unit acquisition before releasing the earlier ones.
 
     Released in arrival order, the threads usually reach acquisition in that order anyway, so the
@@ -267,19 +284,17 @@ def _release_latest_first(threads, proceed_events, events, lock, join_timeout=10
     first, a later task is already waiting at acquisition when an earlier one arrives: only the
     gate makes the earlier one take the unit first.
     """
-    for idx in reversed(range(len(proceed_events))):
-        proceed_events[idx].set()
-        deadline = time.monotonic() + 2.0
-        reached = False
-        while time.monotonic() < deadline:
-            with lock:
-                if f"prio_{idx}_acquiring" in events:
-                    reached = True
-                    break
-            time.sleep(0.005)
-        assert reached, f"prio_{idx} never reached unit acquisition"
-    for thread in threads:
-        thread.join(timeout=join_timeout)
+    try:
+        for idx in reversed(range(len(proceed_events))):
+            proceed_events[idx].set()
+            assert _wait_for_acquisition(idx, events, lock), f"prio_{idx} never reached unit acquisition"
+    finally:
+        # A missed checkpoint must still unblock workers waiting on proceed_events, and
+        # the joins must finish before the test-wide acquisition patch is restored.
+        for event in proceed_events:
+            event.set()
+        for thread in threads:
+            thread.join(timeout=join_timeout)
 
 
 def _assert_detect_language_preempts_asr_events(events):
@@ -510,9 +525,9 @@ def test_detect_language_tasks_processed_in_fifo_order():
     """Detect-language (priority) tasks get the hardware in arrival order, however their threads run.
 
     The order is the scheduler's: a priority task waits for a unit while an earlier one is still
-    waiting (scheduler.ordering.has_earlier_task). All three are released at once onto a single
-    unit, so the order the units are taken in is the order the scheduler hands them out, not the
-    order the threads happen to wake up in.
+    waiting (scheduler.ordering.has_earlier_task). The latest task is released first and must
+    reach acquisition before the earlier ones, so the order the units are taken in is the order
+    the scheduler hands them out, not the order the threads happen to wake up in.
     """
     _setup_units([{"id": "GPU.0", "type": "GPU", "name": "Intel GPU"}])
 

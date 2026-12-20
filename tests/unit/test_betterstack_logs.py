@@ -139,6 +139,27 @@ def test_logtail_serialization_omits_filenames_secrets_and_exception_paths() -> 
     assert record.api_key == "super-secret-value"
 
 
+def test_logtail_serialization_scrubs_hyphenated_api_key_extras() -> None:
+    """Hyphenated secret names must be scrubbed the same way as api_key."""
+    inner = _FakeHandler()
+    handler = betterstack_logs._RedactingHandler(inner)
+    record = logging.LogRecord("whisper", logging.INFO, __file__, 1, "auth", (), None)
+    setattr(record, "api-key", "hyphen-secret-value")
+    setattr(record, "x-api-key", "header-secret-value")
+    record.unit_type = "CUDA"
+    handler.emit(record)
+    outbound = inner.records[0]
+    frame = create_frame(outbound, logging.Formatter().format(outbound), LogtailContext(), include_extra_attributes=True)
+    serialized = str(frame)
+    assert "hyphen-secret-value" not in serialized
+    assert "header-secret-value" not in serialized
+    assert outbound.__dict__["api-key"] == "[scrubbed]"
+    assert outbound.__dict__["x-api-key"] == "[scrubbed]"
+    assert outbound.unit_type == "CUDA"
+    assert getattr(record, "api-key") == "hyphen-secret-value"
+    assert getattr(record, "x-api-key") == "header-secret-value"
+
+
 def test_logtail_serialization_redacts_a_live_exception_and_keeps_the_original() -> None:
     """A live exc_info must be scrubbed in the shipped frame and kept on the original record."""
     inner = _FakeHandler()
