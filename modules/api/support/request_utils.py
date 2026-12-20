@@ -362,8 +362,8 @@ _CLEANUP_TIMEOUT_SEC = 30
 
 
 async def cleanup_request_files(request) -> None:
-    """Middleware fallback cleanup, off the event loop and capped so a blocked remove cannot pin the request."""
-    with anyio.move_on_after(_CLEANUP_TIMEOUT_SEC):
+    """Middleware fallback cleanup, shielded from cancellation, off the event loop, and capped at 30 s."""
+    with anyio.move_on_after(_CLEANUP_TIMEOUT_SEC, shield=True):
         await anyio.to_thread.run_sync(utils.cleanup_tracked_files, request, abandon_on_cancel=True)
 
 

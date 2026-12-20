@@ -19,6 +19,18 @@ from modules.inference import scheduler
 from modules.inference.runtime import concurrency, model_manager
 
 _HW_PATCHER = None
+_FIFO_CHECKPOINT = threading.local()
+_REAL_ACQUIRE = concurrency._acquire_unit_for_task
+
+
+def _acquire_with_checkpoint(is_priority):
+    """Record the acquisition checkpoint for the current FIFO worker, then take the unit."""
+    ctx = getattr(_FIFO_CHECKPOINT, "current", None)
+    if ctx is not None:
+        events, lock, task_num = ctx
+        with lock:
+            events.append(f"prio_{task_num}_acquiring")
+    return _REAL_ACQUIRE(is_priority)
 
 
 def _setup_units(hw_list):
@@ -136,21 +148,16 @@ def _run_fifo_priority_task(task_num, registration_events, proceed_events, *, ev
             with lock:
                 events.append(f"prio_{task_num}_waited")
 
-            real_acquire = concurrency._acquire_unit_for_task
-
-            def acquire_with_checkpoint(is_priority):
-                """Record the checkpoint inside the acquisition path, then take the unit."""
-                with lock:
-                    events.append(f"prio_{task_num}_acquiring")
-                return real_acquire(is_priority)
-
-            with mock.patch.object(concurrency, "_acquire_unit_for_task", acquire_with_checkpoint):
+            _FIFO_CHECKPOINT.current = (events, lock, task_num)
+            try:
                 with model_manager.model_lock_ctx(priority=True) as (_, unit_id):
                     with lock:
                         events.append(f"prio_{task_num}_unit_{unit_id}")
                     time.sleep(delay)
                     with lock:
                         events.append(f"prio_{task_num}_done")
+            finally:
+                _FIFO_CHECKPOINT.current = None
     finally:
         model_manager.decrement_active_session()
 
@@ -513,21 +520,21 @@ def test_detect_language_tasks_processed_in_fifo_order():
         utils.STANDARD_FFMPEG_COND.notify_all()
 
     with _auto_confirm_priority_waits():
-        # Start 3 priority tasks in sequence
-        threads, proceed_events = _start_fifo_tasks(
-            3,
-            partial(
-                _run_fifo_priority_task,
-                events=events,
-                acquisition_order=acquisition_order,
-                lock=lock,
-                delay=0.02,
-            ),
-        )
-        _release_latest_first(threads, proceed_events, events, lock)
+        # One patch for the whole test: per-worker patches can restore out of order and
+        # leave a wrapper installed for later tests.
+        with mock.patch.object(concurrency, "_acquire_unit_for_task", _acquire_with_checkpoint):
+            threads, proceed_events = _start_fifo_tasks(
+                3,
+                partial(
+                    _run_fifo_priority_task,
+                    events=events,
+                    acquisition_order=acquisition_order,
+                    lock=lock,
+                    delay=0.02,
+                ),
+            )
+            _release_latest_first(threads, proceed_events, events, lock)
 
-        # Verify all tasks completed
-        assert all(not t.is_alive() for t in threads)
-        # Verify all tasks went through registration and acquisition
-        assert len(acquisition_order) == 3
-        _assert_detect_language_fifo_events(events)
+            assert all(not t.is_alive() for t in threads)
+            assert len(acquisition_order) == 3
+            _assert_detect_language_fifo_events(events)
