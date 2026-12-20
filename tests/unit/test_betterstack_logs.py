@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from types import SimpleNamespace
 from typing import Any
 
@@ -74,6 +75,23 @@ def test_redact_record_scrubs_paths_and_drops_audit_lines() -> None:
     assert record.getMessage() == "opened [path]"
     audit = logging.LogRecord("whisper", logging.INFO, __file__, 1, "[Security Audit] login", (), None)
     assert betterstack_logs._redact_record(audit) is False
+
+
+def test_redact_record_scrubs_task_ctx_extras_and_exceptions() -> None:
+    """Filenames on task_ctx, extras, and exception text never leave the process."""
+    record = logging.LogRecord("whisper", logging.ERROR, __file__, 1, "failed", (), None)
+    record.task_ctx = "[Private Clip.mkv] ASR"
+    record.media_name = "Private Clip.mkv"
+    try:
+        raise RuntimeError("missing /media/Private Clip.mkv")
+    except RuntimeError:
+        record.exc_info = sys.exc_info()
+    assert betterstack_logs._redact_record(record) is True
+    assert record.task_ctx == "[task]"
+    assert record.media_name == "[file]"
+    assert record.exc_info is None
+    assert "[path]" in (record.exc_text or "")
+    assert "Private Clip.mkv" not in (record.exc_text or "")
 
 
 def test_emit_analytics_logs_structured_event(monkeypatch: pytest.MonkeyPatch) -> None:

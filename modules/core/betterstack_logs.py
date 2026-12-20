@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_INGESTING_HOST = "s3000337.eu-central-1a.betterstackdata.com"
 _FALSE_VALUES = frozenset({"0", "false", "no", "off"})
 _HANDLER_MARK = "_betterstack_logs"
+_RECORD_FIELDS = frozenset(logging.makeLogRecord({}).__dict__) | {"message", "asctime", "task_ctx"}
 
 
 def enabled() -> bool:
@@ -43,12 +44,50 @@ def _attached_handler() -> logging.Handler | None:
     return None
 
 
+def _redact_task_ctx(record: logging.LogRecord) -> None:
+    ctx = getattr(record, "task_ctx", "")
+    if ctx and ctx != "System":
+        record.task_ctx = "[task]"
+
+
+def _redact_exception(record: logging.LogRecord) -> None:
+    if record.exc_info:
+        record.exc_text = error_reporting.redact(logging.Formatter().formatException(record.exc_info))
+        record.exc_info = None
+    elif record.exc_text:
+        record.exc_text = error_reporting.redact(record.exc_text)
+    if record.stack_info:
+        record.stack_info = error_reporting.redact(record.stack_info)
+
+
+def _redact_extras(record: logging.LogRecord) -> None:
+    for key, value in list(record.__dict__.items()):
+        if key in _RECORD_FIELDS or key.startswith("_"):
+            continue
+        record.__dict__[key] = error_reporting.redact(value)[:200]
+
+
 def _redact_record(record: logging.LogRecord) -> bool:
     if "[Security Audit]" in str(record.getMessage()):
         return False
     record.msg = error_reporting.redact(record.getMessage())
     record.args = ()
+    _redact_task_ctx(record)
+    _redact_exception(record)
+    _redact_extras(record)
     return True
+
+
+class _RedactingHandler(logging.Handler):
+    """Redact a record at emit time, after other handlers have annotated it."""
+
+    def __init__(self, inner: logging.Handler) -> None:
+        super().__init__(level=inner.level)
+        self._inner = inner
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if _redact_record(record):
+            self._inner.emit(record)
 
 
 def attach() -> bool:
@@ -60,9 +99,9 @@ def attach() -> bool:
     handler = _build_handler()
     if handler is None:
         return False
-    setattr(handler, _HANDLER_MARK, True)
-    handler.addFilter(_redact_record)
-    logging.root.addHandler(handler)
+    wrapped = _RedactingHandler(handler)
+    setattr(wrapped, _HANDLER_MARK, True)
+    logging.root.addHandler(wrapped)
     error_reporting.register_analytics_sink(emit_analytics)
     logger.info("[Better Stack] Log shipping enabled (opt out with LOGTAIL_ENABLED=false)")
     return True
