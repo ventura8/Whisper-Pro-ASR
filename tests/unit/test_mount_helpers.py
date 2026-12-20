@@ -64,7 +64,7 @@ def test_resolve_temp_dir_falls_back_when_temp_dir_not_writable(caplog):
     as root:root mode 755 (no tmpfs mode=1777), disk_usage would succeed, and every
     Bazarr upload then failed to materialize as "No audio source provided".
     """
-    with mock.patch("modules.core.mount_helpers.is_path_writable", return_value=False):
+    with mock.patch("modules.core.mount_helpers.is_path_writable", side_effect=lambda path: path == "/persistent/temp"):
         with mock.patch("modules.core.mount_helpers.shutil.disk_usage") as usage:
             with caplog.at_level(logging.WARNING):
                 res = mount_helpers.resolve_temp_dir("/tmp/whisper", "/persistent/temp", min_free_bytes=100 * 1024 * 1024)
@@ -162,6 +162,15 @@ def test_resolve_temp_dir_handles_os_error():
     ):
         res = mount_helpers.resolve_temp_dir("/tmp", "/persistent", min_free_bytes=100 * 1024 * 1024)
         assert res == "/persistent"
+
+
+def test_resolve_temp_dir_uses_owned_fallback_when_persistent_is_unwritable(tmp_path, monkeypatch):
+    """Both configured temp dirs unwritable must not hand callers a PermissionError path."""
+    owned = tmp_path / "whisper-runtime" / "temp"
+    monkeypatch.setattr(mount_helpers.tempfile, "gettempdir", lambda: str(tmp_path))
+    with mock.patch("modules.core.mount_helpers.is_path_writable", side_effect=lambda path: os.path.abspath(path) == str(owned)):
+        res = mount_helpers.resolve_temp_dir(str(tmp_path / "unwritable"), str(tmp_path / "also-unwritable"), min_free_bytes=1)
+    assert os.path.abspath(res) == str(owned)
 
 
 def test_resolve_temp_dir_relative_persistent_dir():

@@ -270,10 +270,10 @@ def _client_error_allowed() -> bool:
 
 @router.post("/system/client-error", status_code=204)
 async def report_client_error(request: Request) -> Response:
-    """Forward an uncaught dashboard JS error to Sentry as ``dashboard.js_error``.
+    """Forward an uncaught dashboard JS error to Better Stack as ``dashboard.js_error``.
 
     Only an allowlisted error kind and page are forwarded (anything else becomes "other") --
-    never the free-text message, which can quote anything. A no-op when Sentry is disabled; size-capped and rate-limited.
+    never the free-text message, which can quote anything. A no-op when reporting is disabled; size-capped and rate-limited.
     """
     if not error_reporting.is_enabled() or not _client_error_allowed():
         return Response(status_code=204)

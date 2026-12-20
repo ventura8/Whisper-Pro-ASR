@@ -35,7 +35,7 @@ def test_record_task_failure_persists_error_and_logs():
     """Failed tasks should expose error payloads and execution logs in history."""
     with (
         mock.patch("modules.inference.scheduler.task_helpers.update_task_metadata") as update_mock,
-        mock.patch("modules.inference.scheduler.task_helpers.logger.error") as log_mock,
+        mock.patch("modules.inference.scheduler.task_helpers.logger.warning") as log_mock,
     ):
         model_manager.record_task_failure("No audio source provided", 400, context="LD")
 

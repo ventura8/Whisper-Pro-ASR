@@ -12,7 +12,7 @@ import sys
 import threading
 from logging.handlers import TimedRotatingFileHandler
 
-from modules.core import config, config_nemo, engine_registry, utils
+from modules.core import betterstack_logs, config, config_nemo, engine_registry, utils
 from modules.core.constants import INTEL_ENV_KEYS
 
 # Thread-safe global log buffer for dashboard visibility
@@ -31,6 +31,7 @@ def setup_logging():
     _reapply_filters_to_root_handlers()
     _ensure_log_buffer_attached()
     _ensure_file_handler_attached()
+    betterstack_logs.attach()
 
 
 def _resolve_log_level():

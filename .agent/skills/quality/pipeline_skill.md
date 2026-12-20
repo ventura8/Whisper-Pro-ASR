@@ -123,7 +123,8 @@ scripts/audit_hardware.ps1         # Windows / Docker Desktop (WSL2) host
 ```
 
 The tool probes NVIDIA (`nvidia-smi` plus a real `docker run --gpus all ... nvidia-smi`
-probe), Intel/AMD render nodes and their GID (`/dev/dri/renderD*`),
+probe; on Windows the PowerShell audit caches the probe process handle so `ExitCode` is
+populated after `WaitForExit` and a working GPU is not reported as a CPU host), Intel/AMD render nodes and their GID (`/dev/dri/renderD*`),
 the Intel NPU (`/dev/accel`, absent on iGPU/Arc-only hosts), the AMD ROCm node
 (`/dev/kfd`), `lspci` vendor IDs (8086 Intel, 10de NVIDIA, 1002 AMD), `intel_gpu_top`
 availability and free build space, then prints a recommended `BUILD_TARGET` and the

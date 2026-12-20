@@ -126,14 +126,20 @@ services:
       # Older name for API_KEY, used when API_KEY is empty (security.get_api_key).
       - WHISPER_API_KEY=${WHISPER_API_KEY:-}
       - ADMIN_API_KEY=${ADMIN_API_KEY:-}
-      # Sentry crash reporting + analytics events are ON by default (docs/OBSERVABILITY.md).
+      # Better Stack crash reporting + analytics events are ON by default (docs/OBSERVABILITY.md).
       # Opt out with SENTRY_ENABLED=false (or the dashboard Settings switch).
       - SENTRY_ENABLED=${SENTRY_ENABLED:-true}
-      # Optional: report to your own Sentry project instead of the project's.
+      # Optional: report to a different DSN instead of the project's Better Stack application.
       - SENTRY_DSN=${SENTRY_DSN:-}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
       - SENTRY_TRACES_SAMPLE_RATE=${SENTRY_TRACES_SAMPLE_RATE:-0.0}
       - SENTRY_PROFILES_SAMPLE_RATE=${SENTRY_PROFILES_SAMPLE_RATE:-0.0}
+      # Better Stack Logs are ON by default (docs/OBSERVABILITY.md).
+      # Opt out with LOGTAIL_ENABLED=false.
+      - LOGTAIL_ENABLED=${LOGTAIL_ENABLED:-true}
+      # Optional: override the project's Better Stack Logs source.
+      - LOGTAIL_SOURCE_TOKEN=${LOGTAIL_SOURCE_TOKEN:-}
+      - LOGTAIL_INGESTING_HOST=${LOGTAIL_INGESTING_HOST:-s3000337.eu-central-1a.betterstackdata.com}
       # CORS and the model allowlist (README "Security"); empty means unset.
       - CORS_ORIGINS=${CORS_ORIGINS:-}
       - CORS_ALLOW_ALL=${CORS_ALLOW_ALL:-false}

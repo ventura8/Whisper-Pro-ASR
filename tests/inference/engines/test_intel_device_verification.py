@@ -18,7 +18,7 @@ from unittest import mock
 
 import pytest
 
-from modules.inference.engines import intel_engine
+from modules.inference.engines import intel_cpu_fallback, intel_engine
 
 
 def _engine(device):
@@ -87,10 +87,10 @@ def test_verification_can_be_switched_off():
 
 
 def test_fallback_reports_failure_rather_than_claiming_the_cpu():
-    """_fallback_to_cpu must not rewrite self.device when the load did not happen."""
+    """CPU fallback must not rewrite self.device when the load did not happen."""
     engine = _engine("NPU")
 
     with mock.patch.object(intel_engine, "_init_intel_pipeline", side_effect=OSError("plugin missing")):
-        assert engine._fallback_to_cpu(engine.model_path) is False
+        assert intel_cpu_fallback.fallback_to_cpu(engine, engine.model_path, engine._load_pipeline, "plugin missing") is False
 
     assert engine.device == "NPU"

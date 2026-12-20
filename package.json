@@ -1,6 +1,6 @@
 {
   "name": "whisper-pro-asr-frontend-quality",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "private": true,
   "type": "commonjs",
   "scripts": {
@@ -18,20 +18,20 @@
     "quality:frontend": "npm run lint:html && npm run lint:js && npm run lint:js:complexity && npm run lint:css && npm run lint:toml && npm audit --audit-level=low && npm run test:js && npm run test:e2e && npm run test:e2e:real"
   },
   "devDependencies": {
-    "@playwright/mcp": "^0.0.85",
-    "@playwright/test": "^1.65.1",
-    "@vitest/coverage-v8": "5.1.0",
+    "@playwright/mcp": "^0.0.88",
+    "@playwright/test": "^1.66.1",
+    "@vitest/coverage-v8": "5.1.2",
     "braces": "file:vendor/npm/braces",
     "esbuild": "0.28.2",
-    "eslint": "10.15.0",
-    "globals": "17.14.0",
-    "html-validate": "11.21.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
+    "html-validate": "11.29.0",
     "htmlhint": "1.9.2",
-    "jsdom": "31.0.1",
-    "markdownlint-cli2": "^0.24.1",
-    "stylelint": "18.0.0",
-    "stylelint-config-standard": "41.0.0",
-    "vitest": "5.1.0"
+    "jsdom": "31.3.0",
+    "markdownlint-cli2": "^0.25.0",
+    "stylelint": "18.2.0",
+    "stylelint-config-standard": "41.1.0",
+    "vitest": "5.1.2"
   },
   "overrides": {
     "esbuild": "0.28.2",

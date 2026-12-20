@@ -184,6 +184,7 @@ def test_contention_blocks_are_global_not_thread_local():
     plain mutual exclusion across ALL threads uniformly -- consistent with
     "it's a lock", not with "thread-local reentrant" semantics.
     """
+    model_manager.MODEL_POOL["CPU"] = mock.MagicMock()
     scheduler.STATE.model_lock.acquire()  # Simulate an outer holder (any thread).
 
     results: list[str] = []

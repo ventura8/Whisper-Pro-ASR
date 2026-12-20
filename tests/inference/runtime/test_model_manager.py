@@ -30,6 +30,7 @@ def test_model_lock_ctx_success():
 
 def test_model_lock_ctx_contention():
     """Test contention tracking in model_lock_ctx."""
+    model_manager.MODEL_POOL["CPU"] = mock.MagicMock()
     scheduler.STATE.model_lock.acquire()  # Busy
 
     results = []

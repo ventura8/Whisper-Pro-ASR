@@ -161,5 +161,5 @@ def test_init_options_hide_the_host_name(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_init_options_fall_back_to_the_image_edition(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("BUILD_TARGET", raising=False)
     monkeypatch.setenv("WHISPER_IMAGE_EDITION", "cpu")
-    options = error_reporting._init_options("dsn", "1.6.2", type("L", (), {"LoggingIntegration": staticmethod(lambda **kw: kw)}))
+    options = error_reporting._init_options("dsn", "1.6.3", type("L", (), {"LoggingIntegration": staticmethod(lambda **kw: kw)}))
     assert options["server_name"] == "cpu"

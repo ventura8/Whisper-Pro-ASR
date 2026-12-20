@@ -122,14 +122,48 @@ def _is_custom_mount_point(mount_point: str, system_roots: set[str]) -> bool:
     return True
 
 
+def ensure_dir_best_effort(path: str) -> str:
+    """Create ``path`` when possible; return it even if creation fails."""
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        pass
+    return path
+
+
+def owned_temp_fallback() -> str:
+    """Last-resort whisper-owned directory when configured temp dirs are unwritable.
+
+    Never publish bare ``tempfile.gettempdir()`` (usually ``/tmp``) as ``TEMP_DIR``.
+    That value feeds ``get_approved_roots()`` for caller ``local_path`` / ``video_file``
+    and cleanup keyed off ``TEMP_DIR``, so allowlisting the shared system temp root
+    would expose unrelated files. Keep the boundary to a dedicated subdirectory.
+    """
+    return ensure_dir_best_effort(os.path.join(tempfile.gettempdir(), "whisper-runtime", "temp"))
+
+
+def _persistent_or_owned_temp(resolved_persistent: str) -> str:
+    """Use persistent temp when it is writable; otherwise a whisper-owned directory.
+
+    Returning an unwritable persistent path used to surface as PermissionError on the
+    first NamedTemporaryFile of language detection, and as a failed upload materialize.
+    """
+    if is_path_writable(resolved_persistent) or _try_candidate_dir(resolved_persistent):
+        return resolved_persistent
+    owned = owned_temp_fallback()
+    _try_candidate_dir(owned)
+    logger.warning("[Config] Persistent temp %s is not writable; using %s.", resolved_persistent, owned)
+    return owned
+
+
 def _fallback_unwritable_temp(resolved_temp: str, resolved_persistent: str) -> str:
+    chosen = _persistent_or_owned_temp(resolved_persistent)
     logger.warning(
-        "[Config] Temp directory %s is not writable; falling back to persistent temp %s "
-        "(compose should mount /tmp/whisper as tmpfs with mode=1777).",
+        "[Config] Temp directory %s is not writable; falling back to %s (compose should mount /tmp/whisper as tmpfs with mode=1777).",
         resolved_temp,
-        resolved_persistent,
+        chosen,
     )
-    return resolved_persistent
+    return chosen
 
 
 def _select_temp_by_free_space(resolved_temp: str, resolved_persistent: str, threshold: int) -> str:
@@ -159,9 +193,9 @@ def _select_temp_by_free_space(resolved_temp: str, resolved_persistent: str, thr
                 free // (1024 * 1024),
                 persistent_free // (1024 * 1024),
             )
-        return resolved_persistent
+        return _persistent_or_owned_temp(resolved_persistent)
     except OSError:
-        return resolved_persistent
+        return _persistent_or_owned_temp(resolved_persistent)
 
 
 def resolve_temp_dir(temp_dir: str, persistent_dir: str, min_free_bytes: int, required_bytes: int = 0) -> str:

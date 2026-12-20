@@ -198,6 +198,23 @@ def setup_concurrency_harness(
         scheduler.STATE.engine_initialized = True
         _populate_initial_model_pools(hw_list)
 
+        # Idle-timeout tests unload the mock pools and then send traffic that lazy-reloads.
+        # The test image has no weights at ./model_cache/whisper, so a real create_engine
+        # would fail before the lock/reload behaviour under test can run.
+        patch_engine = mock.patch(
+            "modules.inference.engines.engine_factory.create_engine",
+            return_value=mock.MagicMock(),
+        )
+        patch_engine.start()
+        started_patchers.append(patch_engine)
+
+        patch_prep = mock.patch(
+            "modules.inference.pipeline.preprocessing.create_manager",
+            return_value=mock.MagicMock(),
+        )
+        patch_prep.start()
+        started_patchers.append(patch_prep)
+
         patch_telemetry = mock.patch(
             "modules.inference.runtime.model_manager._read_reclamation_memory_snapshot",
             return_value={"app_memory_gb": 0.5, "cuda_vram_mb": None},

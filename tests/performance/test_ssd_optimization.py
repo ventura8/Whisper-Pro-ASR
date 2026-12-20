@@ -98,10 +98,11 @@ class TestSSDOptimization:
                 assert res == config_module.PERSISTENT_TEMP_DIR
 
     def test_get_temp_dir_unwritable_fallback(self):
-        """Unwritable TEMP_DIR falls back even when free-space looks fine."""
+        """Unwritable TEMP_DIR and persistent temp fall back to a whisper-owned directory."""
         with mock.patch("modules.core.mount_helpers.is_path_writable", return_value=False):
             with mock.patch("modules.core.config.TEMP_DIR", "/tmp/whisper"):
-                assert config_module.get_temp_dir() == config_module.PERSISTENT_TEMP_DIR
+                owned = os.path.join(tempfile.gettempdir(), "whisper-runtime", "temp")
+                assert config_module.get_temp_dir() == owned
 
 
 class TestTempDirNeverRaises:

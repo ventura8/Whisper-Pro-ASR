@@ -364,6 +364,31 @@ def _request_event_processor(event: dict, _hint: Any) -> dict:
     return event
 
 
+def test_redact_leaves_huggingface_repo_ids_readable() -> None:
+    text = "Faster-Whisper Model (Systran/faster-whisper-large-v3)"
+    assert error_reporting.redact(text) == text
+
+
+def test_before_send_keeps_info_analytics() -> None:
+    event = {"message": "task.completed", "level": "info", "tags": {"event": "task.completed", "unit_type": "CUDA"}}
+    kept = error_reporting.before_send(event, None)
+    assert kept is not None and kept["message"] == "task.completed"
+    assert kept["tags"]["event"] == "task.completed"
+
+
+def test_before_send_keeps_error_analytics() -> None:
+    event = {"message": "task.failed", "level": "error", "tags": {"event": "task.failed", "status_code": "500"}}
+    kept = error_reporting.before_send(event, None)
+    assert kept is not None and kept["message"] == "task.failed"
+
+
+def test_before_send_redacts_task_ctx_filenames() -> None:
+    event = {"extra": {"task_ctx": "[Top Gear Episode.mkv]", "note": "opened /media/x.mkv"}}
+    extra = error_reporting.before_send(event, None)["extra"]
+    assert extra["task_ctx"] == "[task]"
+    assert extra["note"] == "opened [path]"
+
+
 def test_before_send_leaves_the_v1_6_1_task_and_hardware_tags_readable() -> None:
     """Every tag is redacted, but 1.6.1's coarse task and hardware tags carry nothing to remove."""
     tags = {

@@ -36,8 +36,8 @@ jobs:
 
       - name: Enforce Up-to-date Poetry Lock File
         env:
-          PIP_VERSION: "26.3"
-          POETRY_VERSION: "2.4.1"
+          PIP_VERSION: "26.3.1"
+          POETRY_VERSION: "2.5.3"
         run: |
           docker run --rm \
             -u "$(id -u):$(id -g)" \
@@ -157,7 +157,7 @@ jobs:
         id: base
         env:
           OPENVINO_BASE: >-
-            openvino/ubuntu24_runtime:2026.3.1@sha256:fdfa0f1c42f69b4cbf010999482a32279ac04a07b2fb53f449e67246dcb5f1df
+            openvino/ubuntu24_runtime:2026.5.1@sha256:10c6bdf111559f1022c50e1cce245e33cda9364433fdddfdb1d7f971425a71b0
           UBUNTU_BASE: >-
             ubuntu:24.04@sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a2ab987517
         run: |
@@ -781,7 +781,7 @@ jobs:
         id: base
         env:
           OPENVINO_BASE: >-
-            openvino/ubuntu24_runtime:2026.3.1@sha256:fdfa0f1c42f69b4cbf010999482a32279ac04a07b2fb53f449e67246dcb5f1df
+            openvino/ubuntu24_runtime:2026.5.1@sha256:10c6bdf111559f1022c50e1cce245e33cda9364433fdddfdb1d7f971425a71b0
           UBUNTU_BASE: >-
             ubuntu:24.04@sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a2ab987517
         run: |

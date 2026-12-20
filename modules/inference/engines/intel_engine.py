@@ -10,7 +10,7 @@ from typing import Any, List, Optional, Tuple
 import numpy as np
 
 from modules.core import config, model_integrity, model_provisioning, utils
-from modules.inference.engines import intel_timing, intel_window_pad, intel_words
+from modules.inference.engines import intel_cpu_fallback, intel_timing, intel_window_pad, intel_words
 from modules.inference.pipeline import vad
 
 logger = logging.getLogger(__name__)
@@ -140,9 +140,21 @@ class IntelWhisperEngine:
             self._load_pipeline(model_path, device)
         except (RuntimeError, ValueError, ImportError, OSError) as e:
             self._log_init_error(model_path, e)
-            if not self._maybe_retry_pipeline(model_path, device):
+            if not self._maybe_retry_pipeline(model_path, device) and not self._fallback_accelerator_to_cpu(model_path, device, e):
                 raise
         self._verify_device_executes(model_path)
+
+    def _fallback_accelerator_to_cpu(self, model_path: str, device: str, error: Exception) -> bool:
+        """GPU/NPU load failures recover on CPU; a CPU request has nowhere left to go."""
+        if str(device).upper() == "CPU":
+            return False
+        detail = str(error).replace("\n", " ")[:200]
+        return intel_cpu_fallback.fallback_to_cpu(
+            self,
+            model_path,
+            self._load_pipeline,
+            f"{device} could not initialize ({detail}).",
+        )
 
     def _verify_device_executes(self, model_path: str) -> None:
         """Prove the device can actually run inference, not merely build a pipeline.
@@ -179,35 +191,16 @@ class IntelWhisperEngine:
             "OpenVINO IR is dynamic-shaped and the NPU plugin requires static upper bounds.",
             detail,
         )
-        if not self._fallback_to_cpu(model_path):
+        if not intel_cpu_fallback.fallback_to_cpu(
+            self,
+            model_path,
+            self._load_pipeline,
+            "this NPU unit cannot execute the model. The NPU remains available for UVR preprocessing.",
+        ):
             raise RuntimeError(
                 "Intel NPU cannot execute this model (dynamic input shapes) and the CPU "
                 "fallback could not be loaded either. Re-run with ASR_DEVICE=GPU."
             )
-
-    def _fallback_to_cpu(self, model_path: str) -> bool:
-        """Move ASR to the CPU rather than serve 500s, and say so loudly.
-
-        CPU, not the iGPU, and deliberately so. This engine is serving an NPU unit on a
-        machine whose GPU unit is already running ASR; sending this one to the GPU too
-        would put both units on one device and serialise them. The NPU keeps doing what it
-        is good for -- UVR preprocessing -- while ASR for this unit runs on the CPU, so the
-        two units genuinely proceed in parallel.
-
-        A silent fallback is the failure mode this project keeps getting bitten by, so this
-        logs at ERROR and rewrites self.device, and the status then reports what really ran.
-        """
-        try:
-            self._load_pipeline(model_path, "CPU")
-        except (RuntimeError, ValueError, ImportError, OSError) as e:
-            logger.exception("[Intel] Fallback to CPU also failed: %s", e)
-            return False
-        self.device = "CPU"
-        logger.error(
-            "[Intel] ASR FALLING BACK to the CPU for this NPU unit; the NPU cannot execute "
-            "this model. The NPU remains available for UVR preprocessing."
-        )
-        return True
 
     def _maybe_retry_pipeline(self, model_path: str, device: str) -> bool:
         if not self._restore_corrupted_model(model_path):

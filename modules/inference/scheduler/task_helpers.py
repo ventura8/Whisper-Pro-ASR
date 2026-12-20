@@ -81,8 +81,13 @@ def record_task_failure(state: Any, msg: str, code: int = 400, context: str = "T
         result=error_payload,
         response_json=error_payload,
     )
-    logger.error("[%s] %s", context, msg)
-    error_reporting.capture_event("task.failed", level="error", status_code=code, context=context)
+    # 4xx is the caller's media or parameters; logging it at ERROR opened a Sentry Issue
+    # for every invalid upload. 5xx stays ERROR so real service failures still report.
+    if code >= 500:
+        logger.error("[%s] %s", context, msg)
+        error_reporting.capture_event("task.failed", level="error", status_code=code, context=context)
+    else:
+        logger.warning("[%s] %s", context, msg)
 
 
 def ensure_failed_task_payload(task: dict[str, Any]) -> None:

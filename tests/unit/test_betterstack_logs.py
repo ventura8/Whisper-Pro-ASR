@@ -1,0 +1,150 @@
+"""Better Stack Logs handler attachment, redaction and opt-out."""
+
+from __future__ import annotations
+
+import logging
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from modules.core import betterstack_logs
+from modules.monitoring import error_reporting
+
+
+class _FakeHandler(logging.Handler):
+    """Collect emitted records for assertions."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+@pytest.fixture(autouse=True)
+def _reset_handler() -> Any:
+    """Detach any Better Stack handler left by a previous test."""
+    handler = betterstack_logs._attached_handler()
+    if handler is not None:
+        logging.root.removeHandler(handler)
+    error_reporting.register_analytics_sink(None)
+    yield
+    handler = betterstack_logs._attached_handler()
+    if handler is not None:
+        logging.root.removeHandler(handler)
+    error_reporting.register_analytics_sink(None)
+
+
+def test_attach_is_skipped_when_opted_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    """LOGTAIL_ENABLED=false leaves the root logger unchanged."""
+    monkeypatch.setenv("LOGTAIL_ENABLED", "false")
+    assert betterstack_logs.attach() is False
+    assert betterstack_logs._attached_handler() is None
+
+
+def test_attach_requires_a_source_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without LOGTAIL_SOURCE_TOKEN the handler is not attached."""
+    monkeypatch.setenv("LOGTAIL_ENABLED", "true")
+    monkeypatch.delenv("LOGTAIL_SOURCE_TOKEN", raising=False)
+    assert betterstack_logs.attach() is False
+
+
+def test_attach_adds_handler_without_replacing_existing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Better Stack handler is added beside existing handlers."""
+    monkeypatch.setenv("LOGTAIL_ENABLED", "true")
+    monkeypatch.setenv("LOGTAIL_SOURCE_TOKEN", "token")
+    existing = logging.StreamHandler()
+    logging.root.addHandler(existing)
+    monkeypatch.setattr(betterstack_logs, "_build_handler", _FakeHandler)
+    try:
+        assert betterstack_logs.attach() is True
+        assert existing in logging.root.handlers
+        assert betterstack_logs._attached_handler() in logging.root.handlers
+        assert betterstack_logs.attach() is True
+    finally:
+        logging.root.removeHandler(existing)
+
+
+def test_redact_record_scrubs_paths_and_drops_audit_lines() -> None:
+    """Paths are redacted and security-audit lines stay local."""
+    record = logging.LogRecord("whisper", logging.INFO, __file__, 1, "opened /media/Private Clip.mkv", (), None)
+    assert betterstack_logs._redact_record(record) is True
+    assert record.getMessage() == "opened [path]"
+    audit = logging.LogRecord("whisper", logging.INFO, __file__, 1, "[Security Audit] login", (), None)
+    assert betterstack_logs._redact_record(audit) is False
+
+
+def test_emit_analytics_logs_structured_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Analytics events become structured log lines once the handler is attached."""
+    monkeypatch.setenv("LOGTAIL_ENABLED", "true")
+    handler = _FakeHandler()
+    setattr(handler, betterstack_logs._HANDLER_MARK, True)
+    logging.root.addHandler(handler)
+    module_logger = logging.getLogger("modules.core.betterstack_logs")
+    module_logger.addHandler(handler)
+    try:
+        betterstack_logs.emit_analytics("task.completed", level="info", unit_type="CUDA")
+        assert handler.records[-1].getMessage() == "task.completed"
+        assert handler.records[-1].event == "task.completed"
+        assert handler.records[-1].unit_type == "CUDA"
+    finally:
+        module_logger.removeHandler(handler)
+        logging.root.removeHandler(handler)
+
+
+def test_default_host_matches_the_configured_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ingesting host defaults to the project's Better Stack source."""
+    monkeypatch.delenv("LOGTAIL_INGESTING_HOST", raising=False)
+    assert betterstack_logs._ingesting_host() == f"https://{betterstack_logs.DEFAULT_INGESTING_HOST}"
+    monkeypatch.setenv("LOGTAIL_INGESTING_HOST", "https://logs.example")
+    assert betterstack_logs._ingesting_host() == "https://logs.example"
+
+
+def test_build_handler_uses_logtail(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A configured token builds the real Logtail handler class."""
+    monkeypatch.setenv("LOGTAIL_SOURCE_TOKEN", "token")
+    built: dict[str, str] = {}
+
+    def _make_handler(source_token: str, host: str) -> _FakeHandler:
+        built["token"] = source_token
+        built["host"] = host
+        return _FakeHandler()
+
+    monkeypatch.setattr(
+        betterstack_logs.importlib,
+        "import_module",
+        lambda _name: SimpleNamespace(LogtailHandler=_make_handler),
+    )
+    handler = betterstack_logs._build_handler()
+    assert isinstance(handler, _FakeHandler)
+    assert built == {"token": "token", "host": f"https://{betterstack_logs.DEFAULT_INGESTING_HOST}"}
+
+
+def test_build_handler_handles_missing_or_broken_logtail(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Import and constructor failures disable shipping instead of crashing startup."""
+    monkeypatch.setenv("LOGTAIL_SOURCE_TOKEN", "token")
+
+    def _missing(_name: str) -> None:
+        raise ImportError("missing")
+
+    def _broken(**_kw: str) -> None:
+        raise ValueError("bad host")
+
+    monkeypatch.setattr(betterstack_logs.importlib, "import_module", _missing)
+    assert betterstack_logs._build_handler() is None
+    monkeypatch.setattr(
+        betterstack_logs.importlib,
+        "import_module",
+        lambda _name: SimpleNamespace(LogtailHandler=_broken),
+    )
+    assert betterstack_logs._build_handler() is None
+
+
+def test_emit_analytics_is_a_noop_without_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Analytics log lines are skipped when shipping is off or unattached."""
+    monkeypatch.setenv("LOGTAIL_ENABLED", "false")
+    betterstack_logs.emit_analytics("task.completed")
+    monkeypatch.setenv("LOGTAIL_ENABLED", "true")
+    betterstack_logs.emit_analytics("task.completed")

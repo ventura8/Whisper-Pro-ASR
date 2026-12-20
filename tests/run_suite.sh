@@ -54,13 +54,13 @@ ensure_hadolint() {
 		return 0
 	fi
 
-	HADOLINT_VERSION="${HADOLINT_VERSION:-2.15.1}"
-	HADOLINT_SHA256="${HADOLINT_SHA256:-c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507}"
+	HADOLINT_VERSION="${HADOLINT_VERSION:-2.17.0}"
+	HADOLINT_SHA256="${HADOLINT_SHA256:-f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3}"
 	target_dir="${HOME}/.local/bin"
 	mkdir -p "$target_dir"
 	target_file="${target_dir}/hadolint"
 	tmp_file="$(mktemp)"
-	url="https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-Linux-x86_64"
+	url="https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64"
 
 	if command -v wget >/dev/null 2>&1; then
 		wget -q -O "$tmp_file" "$url"

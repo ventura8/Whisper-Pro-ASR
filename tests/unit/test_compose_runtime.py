@@ -137,4 +137,3 @@ def test_documented_settings_are_forwarded_with_the_code_defaults(name, default)
 def test_build_target_is_left_to_the_image():
     """The image's own edition fills the build_target tag (v1.6.2), so compose doesn't set it."""
     assert "BUILD_TARGET" not in _env()
-

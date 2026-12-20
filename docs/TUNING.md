@@ -52,7 +52,7 @@ Then rebuild: `docker compose up -d --build`
 
 ## Long Movies (4h+)
 
-- **Intel ASR Chunking & Streaming**: For Intel Whisper runtime workloads, set `INTEL_ASR_CHUNK_DURATION` (default `300` seconds) to chunk audio processing. This keeps long jobs bounded and preserves continuous progress metrics. `INTEL-WHISPER` accelerates ASR on Intel GPUs. On a host with no Intel GPU or NPU, it decodes with `FASTER-WHISPER` instead (logged), on CUDA where the host has it, otherwise on the CPU. An NPU unit runs the Intel engine, which falls back to OpenVINO on the CPU when the NPU can't execute the model.
+- **Intel ASR Chunking & Streaming**: For Intel Whisper runtime workloads, set `INTEL_ASR_CHUNK_DURATION` (default `300` seconds) to chunk audio processing. This keeps long jobs bounded and preserves continuous progress metrics. `INTEL-WHISPER` accelerates ASR on Intel GPUs. On a host with no Intel GPU or NPU, it decodes with `FASTER-WHISPER` instead (logged), on CUDA where the host has it, otherwise on the CPU. An NPU unit runs the Intel engine, which falls back to OpenVINO on the CPU when the NPU can't execute the model. A GPU unit whose OpenVINO context cannot initialize also falls back to the CPU.
 - **Intel segment timing**: see [Intel segment timing](#intel-segment-timing) below.
 - **UVR Preprocessing Chunking**: Set `UVR_CHUNK_DURATION` (default `600` seconds / 10 minutes) to segment vocal separation. This caps peak RAM utilization and enables periodic chunk-level progress updates on the dashboard.
 - **Bazarr timeout**: Set to `36000` (10 hours) for high reliability.
@@ -153,7 +153,7 @@ The service supports multiple ASR backend engines to run inference. You can conf
   Intel/AMD units remain available for preprocessing. An explicit `ASR_DEVICE` constrains
   that unit selection, and an explicit engine selects an engine-specific backend.
 - **`FASTER-WHISPER`**: Uses the CTranslate2 engine, and is what `AUTO` resolves to. This is the recommended choice for general CPU and NVIDIA CUDA environments, offering extremely fast processing and low memory footprint.
-- **`INTEL-WHISPER`**: Uses the Intel Whisper engine (`IntelWhisperEngine`) on Intel Integrated/Arc GPUs. On a host with no Intel GPU or NPU, `INTEL-WHISPER` decodes with `FASTER-WHISPER` instead (logged), on CUDA where the host has it, otherwise on the CPU. An NPU unit runs the Intel engine, which falls back to OpenVINO on the CPU when the NPU can't execute the model.
+- **`INTEL-WHISPER`**: Uses the Intel Whisper engine (`IntelWhisperEngine`) on Intel Integrated/Arc GPUs. On a host with no Intel GPU or NPU, `INTEL-WHISPER` decodes with `FASTER-WHISPER` instead (logged), on CUDA where the host has it, otherwise on the CPU. An NPU unit runs the Intel engine, which falls back to OpenVINO on the CPU when the NPU can't execute the model. A GPU unit whose OpenVINO context cannot initialize also falls back to the CPU.
 - **`OPENAI-WHISPER`**: Uses the reference OpenAI Whisper Python backend.
 - **`WHISPERX`**: Uses the WhisperX backend, supporting batch inference.
 - **`PARAKEET`** / **`CANARY`**: NVIDIA NeMo models on onnx-asr, with a Whisper companion for language detection and the languages they do not cover (see the README). Tuning knobs:
@@ -220,7 +220,7 @@ remounts tmpfs, so permissions from the image layer are not retained.
 
 - **Default (2GB)**: Sufficient for 95% of use cases (including ≤4h movies).
 - **Large (4GB+)**: Recommended if you frequently process 4h+ movies or 4K videos with large upload sizes.
-- **Dynamic Fallback**: If the free space in the RAM-disk drops below `WHISPER_TEMP_MIN_FREE_MB` (default `2048` MB), or if the estimated audio size exceeds the tmpfs capacity factoring in a 1.5× headroom multiplier, the service automatically falls back to persistent storage (`PERSISTENT_TEMP_DIR` / SSD) to prevent ENOSPC crashes.
+- **Dynamic Fallback**: If the free space in the RAM-disk drops below `WHISPER_TEMP_MIN_FREE_MB` (default `2048` MB), or if the estimated audio size exceeds the tmpfs capacity factoring in a 1.5× headroom multiplier, the service automatically falls back to persistent storage (`PERSISTENT_TEMP_DIR` / SSD) to prevent ENOSPC crashes. If that persistent directory is also unwritable, runtime uses `{temp}/whisper-runtime/temp` rather than handing callers a path that raises `PermissionError`.
 
 ## Intel segment timing
 
