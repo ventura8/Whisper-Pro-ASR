@@ -194,7 +194,7 @@ def test_handle_error_filenotfound():
     """Verify error status mapping for FileNotFoundError."""
     msg, code = routes_utils.handle_error(FileNotFoundError("not found"))
     assert code == 404
-    assert "not found" in msg
+    assert msg.startswith("Not found (error id ") and "not found" not in msg
 
 
 def test_extract_local_path_from_form_data():

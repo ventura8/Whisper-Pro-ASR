@@ -13,6 +13,7 @@ import anyio
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from modules.api.support import request_utils as routes_utils
 from modules.api.support import security
 from modules.core import config, config_nemo, engine_registry, logging_setup, utils
 from modules.inference.runtime import model_manager
@@ -318,8 +319,8 @@ def download_logs(request: Request):
         }
         return Response(content=content, media_type="text/plain", headers=headers)
     except (RuntimeError, OSError, ValueError, KeyError, AttributeError, TypeError) as e:
-        logger.exception("[System] Log download error: %s", e)
-        return JSONResponse(content={"error": str(e)}, status_code=500)
+        msg, code = routes_utils.generic_error(e, "System", 404 if isinstance(e, FileNotFoundError) else 500)
+        return JSONResponse(content={"error": msg}, status_code=code)
 
 
 def _resolve_log_path(log_name: str) -> Optional[str]:
@@ -373,7 +374,8 @@ async def update_settings(request: Request):
     try:
         return await _update_settings_impl(request)
     except (RuntimeError, OSError, ValueError, KeyError, AttributeError, TypeError) as e:
-        return JSONResponse(content={"error": str(e)}, status_code=500)
+        msg, code = routes_utils.generic_error(e, "System", 404 if isinstance(e, FileNotFoundError) else 500)
+        return JSONResponse(content={"error": msg}, status_code=code)
 
 
 async def _update_settings_impl(request: Request):
