@@ -39,13 +39,18 @@ def _result(task: dict[str, Any]) -> dict[str, Any]:
     return result if isinstance(result, dict) else {}
 
 
+def _since(start: float) -> float:
+    """Seconds since ``start``; 0.0 when the task has no valid start time."""
+    return round(max(0.0, time.time() - start), 1) if start > 0 else 0.0
+
+
 def _timings(task: dict[str, Any], result: dict[str, Any]) -> dict[str, float]:
     perf = result.get("performance") if isinstance(result.get("performance"), dict) else {}
     audio = _number(task.get("video_duration")) or _number(result.get("video_duration_sec"))
     inference = _number(perf.get("inference_sec"))
     return {
         "audio_sec": round(audio, 1),
-        "total_sec": round(max(0.0, time.time() - _number(task.get("start_time"))), 1),
+        "total_sec": _since(_number(task.get("start_time"))),
         "queue_sec": round(_number(perf.get("queue_sec")), 1),
         "inference_sec": round(inference, 1),
         # Inference time per second of audio: below 1.0 is faster than real time.
