@@ -9,6 +9,7 @@ import os
 import traceback
 from typing import Optional
 
+import anyio
 from fastapi import Request
 
 from modules.api.support.audio_standardization import get_clean_wav_or_error
@@ -354,6 +355,14 @@ def log_audio_source_mode(worker_context: dict) -> None:
     mode = worker_context.get("audio_source_mode")
     if mode:
         logger.info("[System] %s", mode)
+
+
+async def cleanup_files_shielded() -> None:
+    """:func:`cleanup_files` on a worker thread, shielded so a cancelled request (the client went away)
+    still removes its files, and capped at 30 s so a cancel can't hang on it. The middleware's own
+    cleanup runs after it either way."""
+    with anyio.move_on_after(30, shield=True):
+        await anyio.to_thread.run_sync(cleanup_files, abandon_on_cancel=True)
 
 
 def cleanup_files(*args):
