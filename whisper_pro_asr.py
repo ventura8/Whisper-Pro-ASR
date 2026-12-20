@@ -18,6 +18,7 @@ if __name__ != "__mp_main__":
     from typing import AsyncGenerator, Awaitable, Callable
     from urllib.parse import quote
 
+    import anyio
     import uvicorn
     from fastapi import FastAPI, Request, Response
     from fastapi.middleware.cors import CORSMiddleware
@@ -179,7 +180,10 @@ if __name__ != "__mp_main__":
                 auth_response = security.api_key_rejection_response(request)
                 response = auth_response if auth_response is not None else await call_next(request)
             finally:
-                utils.cleanup_tracked_files(request)
+                # Keep filesystem cleanup off the event loop. A shielded worker that hit the
+                # 30 s cap may still be blocked on exists/remove; this fallback must not
+                # retry those calls on the loop.
+                await anyio.to_thread.run_sync(utils.cleanup_tracked_files, request)
                 utils.REQUEST_TRACKED_FILES_VAR.reset(token)
                 _log_request_complete(request, response, log_func)
 

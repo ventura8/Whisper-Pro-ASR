@@ -127,7 +127,14 @@ def test_nemo_pool_on_one_export_reports_it_once():
 @pytest.mark.parametrize("compute_type", ["float16", "int8", "int8_float16"])
 def test_ctranslate2_on_cuda_keeps_the_configured_compute_type(compute_type):
     """Faster-Whisper's compute type is the real setting on CUDA, so it is reported as it is."""
-    with mock.patch.multiple("modules.core.config", ASR_ENGINE="FASTER-WHISPER", COMPUTE_TYPE=compute_type, ASR_ENGINE_DEVICE="cuda"):
+    with mock.patch.multiple(
+        "modules.core.config",
+        ASR_ENGINE="FASTER-WHISPER",
+        COMPUTE_TYPE=compute_type,
+        ASR_ENGINE_DEVICE="cuda",
+        HARDWARE_UNITS=[{"type": "CUDA"}],
+        HYBRID_ENGINES=False,
+    ):
         assert model_precision.whisper_compute_type() == compute_type
 
 
@@ -136,8 +143,42 @@ def test_ctranslate2_on_cuda_keeps_the_configured_compute_type(compute_type):
 )
 def test_ctranslate2_on_cpu_reports_the_int8_fallback(compute_type, expected):
     """On CPU, half precision falls back to int8 in the engine factory; /status says so."""
-    with mock.patch.multiple("modules.core.config", ASR_ENGINE="WHISPERX", COMPUTE_TYPE=compute_type, ASR_ENGINE_DEVICE="cpu"):
+    with mock.patch.multiple(
+        "modules.core.config",
+        ASR_ENGINE="WHISPERX",
+        COMPUTE_TYPE=compute_type,
+        ASR_ENGINE_DEVICE="cpu",
+        HARDWARE_UNITS=[{"type": "CPU"}],
+        HYBRID_ENGINES=False,
+    ):
         assert model_precision.whisper_compute_type() == expected
+
+
+def test_ctranslate2_reports_each_unit_precision():
+    """A CUDA unit keeps float16 while a CPU unit of the same engine reports the int8 fallback."""
+    with mock.patch.multiple(
+        "modules.core.config",
+        ASR_ENGINE="FASTER-WHISPER",
+        COMPUTE_TYPE="float16",
+        ASR_ENGINE_DEVICE="cuda",
+        HARDWARE_UNITS=[{"type": "CUDA"}, {"type": "CPU"}],
+        HYBRID_ENGINES=False,
+    ):
+        assert model_precision.whisper_compute_type() == "float16/int8"
+
+
+def test_loaded_devices_snapshots_the_pool():
+    """A pool mutation during iteration must not fail /status."""
+    pool = {"a": _engine_on("cuda")}
+
+    class _Mutating(dict):
+        def values(self):
+            snapshot = list(super().values())
+            self["b"] = _engine_on("cpu")
+            return snapshot
+
+    with mock.patch.object(model_manager, "MODEL_POOL", _Mutating(pool)):
+        assert model_precision._loaded_devices() == ["cuda"]
 
 
 def test_precision_by_engine_covers_a_hybrid_host(tmp_path):
@@ -149,6 +190,8 @@ def test_precision_by_engine_covers_a_hybrid_host(tmp_path):
         COMPUTE_TYPE="float16",
         ASR_ENGINE_DEVICE="cuda",
         engines_in_use=mock.MagicMock(return_value=["FASTER-WHISPER", "INTEL-WHISPER"]),
+        HARDWARE_UNITS=[{"type": "CUDA"}, {"type": "GPU"}],
+        HYBRID_ENGINES=True,
         model_id_for_engine=mock.MagicMock(return_value=str(tmp_path)),
     ):
         assert model_precision.precision_by_engine() == {"FASTER-WHISPER": "float16", "INTEL-WHISPER": "fp16"}

@@ -150,7 +150,7 @@ def test_a_shared_system_temp_root_is_never_swept(tmp_path, monkeypatch):
     now = 1_000_000.0
     other = _file(tmp_path / "tmpother.wav", 1000, 7 * 3600, now)
     monkeypatch.setattr(temp_sweep.tempfile, "tempdir", str(tmp_path))
-    assert temp_sweep.sweep([str(tmp_path), "/tmp", "/var/tmp"], now=now) == (0, 0)
+    assert temp_sweep.sweep([str(tmp_path), "/tmp", "/var/tmp", "/dev/shm"], now=now) == (0, 0)
     assert other.exists()
 
 

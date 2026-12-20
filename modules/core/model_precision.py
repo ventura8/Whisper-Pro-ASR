@@ -97,16 +97,30 @@ _OPENAI_WHISPER_BEFORE_LOAD = {"CPU": "fp32", "NPU": "fp32", "CUDA": "fp16"}
 def _loaded_devices() -> list[str]:
     """The device each loaded engine reports (``/status`` already holds the pool)."""
     pool = getattr(importlib.import_module(_MODEL_MANAGER), "MODEL_POOL", {})
-    devices = (str(getattr(engine, "device", "") or "").strip().lower() for engine in pool.values())
+    # Snapshot first: load and unload mutate the pool while /status is reading it.
+    engines = list(pool.values())
+    devices = (str(getattr(engine, "device", "") or "").strip().lower() for engine in engines)
     return [device for device in devices if device]
 
 
-def _ctranslate2_compute_type(_engine: str = "") -> str:
-    """``COMPUTE_TYPE`` as CTranslate2 runs it: half precision falls back to int8 on CPU."""
-    compute = str(config.COMPUTE_TYPE)
-    if config.ASR_ENGINE_DEVICE == "cpu" and "float16" in compute:
+def _unit_compute_type(device: str, compute: str) -> str:
+    if device == "cpu" and "float16" in compute:
         return "int8"
     return compute
+
+
+def _ctranslate2_devices(engine: str) -> list[str]:
+    loaded = _loaded_devices()
+    if loaded:
+        return loaded
+    return [str(unit.get("type", "")).strip().lower() for unit in _units_running(engine or "FASTER-WHISPER")]
+
+
+def _ctranslate2_compute_type(engine: str = "") -> str:
+    """``COMPUTE_TYPE`` as CTranslate2 runs it: half precision falls back to int8 on CPU."""
+    compute = str(config.COMPUTE_TYPE)
+    types = [_unit_compute_type("cpu" if device.startswith("cpu") else device, compute) for device in _ctranslate2_devices(engine)]
+    return "/".join(dict.fromkeys(types)) or compute
 
 
 def _openvino_precision(model_dir: str) -> str:

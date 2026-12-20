@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import threading
-import time
 
 import pytest
 
@@ -198,10 +197,13 @@ def test_a_stem_the_parent_never_received_is_removed(writing_manager, tmp_path, 
     """The stream closed (a cancel) before the result went out: nobody else knows the stem, so it goes."""
     monkeypatch.setattr(preprocessing_worker, "_HEARTBEAT_SEC", 0.01)
     real = writing_manager.preprocess_audio
+    started = threading.Event()
+    release = threading.Event()
 
     def slow(*args, **kwargs):
-        """Separate after a pause, so the stream yields a heartbeat first."""
-        time.sleep(0.2)
+        """Hold separation until the test has observed a heartbeat."""
+        started.set()
+        assert release.wait(timeout=5), "test must release the fake manager"
         return real(*args, **kwargs)
 
     writing_manager.preprocess_audio = slow
@@ -209,6 +211,11 @@ def test_a_stem_the_parent_never_received_is_removed(writing_manager, tmp_path, 
     source.write_bytes(b"source")
     stream = preprocessing_worker._separate("test:0", str(source))
     assert next(stream) == {"event": "tick"}
-    stream.close()
+    assert started.wait(timeout=5)
+    closer = threading.Thread(target=stream.close)
+    closer.start()
+    release.set()
+    closer.join(timeout=5)
+    assert not closer.is_alive()
     assert not (tmp_path / "tmpprep_(Vocals).wav").exists() and not (tmp_path / "tmpprep.wav").exists()
     assert source.exists()

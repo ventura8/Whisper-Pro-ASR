@@ -256,14 +256,14 @@ def run_transcription(
         was_auto_detect = (not language) if kwargs.get("auto_detected") is None else kwargs["auto_detected"]
         # The montage's "multilingual suspected" flag is discarded on purpose: computed from a
         # handful of windows, it reads a code-switching film as monolingual (config_segmentation).
-        language, _suspected = _detect_language_after_isolation(language, processed_path, model)
-        # A translation is English whatever was spoken, so a named language there is the main
-        # audio, not the output: every language in the file is translated from itself. Only a
-        # transcription in a named language is decoded as one -- that is what was asked to read
-        # -- unless transcription is forced, which translates the other languages instead.
-        follows_switches = was_auto_detect or decode_options.translates(task) or forced
-
         try:
+            language, _suspected = _detect_language_after_isolation(language, processed_path, model)
+            # A translation is English whatever was spoken, so a named language there is the main
+            # audio, not the output: every language in the file is translated from itself. Only a
+            # transcription in a named language is decoded as one -- that is what was asked to read
+            # -- unless transcription is forced, which translates the other languages instead.
+            follows_switches = was_auto_detect or decode_options.translates(task) or forced
+
             params = {
                 "language": language,
                 "task": task,

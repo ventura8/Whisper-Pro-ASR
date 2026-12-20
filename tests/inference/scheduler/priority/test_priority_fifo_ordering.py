@@ -135,6 +135,7 @@ def _run_fifo_priority_task(task_num, registration_events, proceed_events, *, ev
             model_manager.wait_for_priority()
             with lock:
                 events.append(f"prio_{task_num}_waited")
+                events.append(f"prio_{task_num}_acquiring")
 
             with model_manager.model_lock_ctx(priority=True) as (_, unit_id):
                 with lock:
@@ -248,12 +249,14 @@ def _release_latest_first(threads, proceed_events, events, lock, join_timeout=10
     for idx in reversed(range(len(proceed_events))):
         proceed_events[idx].set()
         deadline = time.monotonic() + 2.0
+        reached = False
         while time.monotonic() < deadline:
             with lock:
-                if f"prio_{idx}_waited" in events:
+                if f"prio_{idx}_acquiring" in events:
+                    reached = True
                     break
             time.sleep(0.005)
-        time.sleep(0.05)  # past wait_for_priority: now at (or in) the unit acquisition
+        assert reached, f"prio_{idx} never reached unit acquisition"
     for thread in threads:
         thread.join(timeout=join_timeout)
 

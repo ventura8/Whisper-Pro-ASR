@@ -47,7 +47,7 @@ def _remove(path: str) -> bool:
 #: Built from path parts only because Bandit's B108 flags a "/tmp" literal as a predictable temp
 #: path; this is the opposite case, a deny-list nothing is written to, and the repo bans inline
 #: Bandit suppressions.
-SHARED_ROOTS = tuple(os.path.join(os.sep, *parts) for parts in (("tmp",), ("var", "tmp")))
+SHARED_ROOTS = tuple(os.path.join(os.sep, *parts) for parts in (("tmp",), ("var", "tmp"), ("dev", "shm")))
 
 
 def _own(directory: str) -> bool:
