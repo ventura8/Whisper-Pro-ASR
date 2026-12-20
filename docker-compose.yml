@@ -132,6 +132,14 @@ services:
       # Optional: report to your own Sentry project instead of the project's.
       - SENTRY_DSN=${SENTRY_DSN:-}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
+      - SENTRY_TRACES_SAMPLE_RATE=${SENTRY_TRACES_SAMPLE_RATE:-0.0}
+      - SENTRY_PROFILES_SAMPLE_RATE=${SENTRY_PROFILES_SAMPLE_RATE:-0.0}
+      # CORS and the model allowlist (README "Security"); empty means unset.
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
+      - CORS_ALLOW_ALL=${CORS_ALLOW_ALL:-false}
+      - ALLOWED_MODELS=${ALLOWED_MODELS:-}
+      # Prove an NPU can execute before reporting it (README).
+      - VERIFY_RUNTIME=${VERIFY_RUNTIME:-true}
 
       # --- [ENGINE CONFIGURATION] ---
       # Hardware Target: AUTO (Resolves CUDA -> AMD -> Intel GPU -> Intel NPU -> CPU),
@@ -248,6 +256,12 @@ services:
       # non-speech content to strip -- which is not what the test corpus represents.
       - ENABLE_VOCAL_SEPARATION=${ENABLE_VOCAL_SEPARATION:-false}
       - ENABLE_LD_PREPROCESSING=true
+      # VAD threshold used during language identification (0.0 to 1.0).
+      - LD_VAD_THRESHOLD=${LD_VAD_THRESHOLD:-0.3}
+      # UVR separation chunk length in seconds (0 disables chunking).
+      - UVR_CHUNK_DURATION=${UVR_CHUNK_DURATION:-600}
+      # Back-to-back identical segments allowed before the repetition filter drops the rest.
+      - HALLUCINATION_REPETITION_THRESHOLD=${HALLUCINATION_REPETITION_THRESHOLD:-15}
       # Coalesce identical concurrent /detect-language requests (same local_path).
       - ENABLE_LD_REQUEST_COALESCING=true
       - SMART_SAMPLING_SEARCH=false

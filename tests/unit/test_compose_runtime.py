@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 COMPOSE_PATH = Path(__file__).parents[2] / "docker-compose.yml"
@@ -114,3 +115,26 @@ def test_both_api_key_names_reach_the_container():
     assert env["API_KEY"] == "${API_KEY:-}"
     assert env["WHISPER_API_KEY"] == "${WHISPER_API_KEY:-}"
     assert env["ADMIN_API_KEY"] == "${ADMIN_API_KEY:-}"
+
+
+@pytest.mark.parametrize(
+    ("name", "default"),
+    [
+        ("CORS_ORIGINS", ""),
+        ("CORS_ALLOW_ALL", "false"),
+        ("ALLOWED_MODELS", ""),
+        ("VERIFY_RUNTIME", "true"),
+        ("LD_VAD_THRESHOLD", "0.3"),
+        ("UVR_CHUNK_DURATION", "600"),
+        ("HALLUCINATION_REPETITION_THRESHOLD", "15"),
+    ],
+)
+def test_documented_settings_are_forwarded_with_the_code_defaults(name, default):
+    """Settings the README documents reach the container; a value in .env alone never does."""
+    assert _env()[name] == f"${{{name}:-{default}}}"
+
+
+def test_build_target_is_left_to_the_image():
+    """The image's own edition fills the build_target tag (v1.6.2), so compose doesn't set it."""
+    assert "BUILD_TARGET" not in _env()
+
