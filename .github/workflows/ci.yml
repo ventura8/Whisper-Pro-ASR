@@ -313,7 +313,12 @@ jobs:
         # Only on pull_request: the action posts a PR comment (pull-requests: write).
         # On push it tries a commit comment, which needs contents: write and is not
         # useful for our PR-centric review flow -- skip it so push CI stays green.
-        if: (success() || failure()) && github.event_name == 'pull_request'
+        # Not on PRs from forks either: their GITHUB_TOKEN is read-only, the comment is
+        # refused, and the job failed although the tests passed. The coverage stays in
+        # the job log and the step summary above.
+        if: >-
+          (success() || failure()) && github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
         uses: MishaKav/pytest-coverage-comment@d46d9d594f3e1d11008ed19939deb7a139b18751  # v1.11.1
         with:
           pytest-coverage-path: ./reports/coverage_output.txt
