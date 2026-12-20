@@ -20,17 +20,23 @@ from modules.inference.runtime import concurrency, model_manager
 
 _HW_PATCHER = None
 _FIFO_CHECKPOINT = threading.local()
-_REAL_ACQUIRE = concurrency._acquire_unit_for_task
+_REAL_FIFO_WAIT = concurrency._is_task_waiting_for_earlier_fifo
+_REAL_LOOP_STEP = concurrency._loop_step_acquire
 
 
-def _acquire_with_checkpoint(is_priority):
-    """Record the acquisition checkpoint for the current FIFO worker, then take the unit."""
+def _record_fifo_checkpoint():
     ctx = getattr(_FIFO_CHECKPOINT, "current", None)
-    if ctx is not None:
-        events, lock, task_num = ctx
-        with lock:
-            events.append(f"prio_{task_num}_acquiring")
-    return _REAL_ACQUIRE(is_priority)
+    if ctx is None:
+        return
+    events, lock, task_num = ctx
+    with lock:
+        events.append(f"prio_{task_num}_acquiring")
+
+
+def _loop_step_with_checkpoint(task_id, is_priority, queued_added):
+    """Record the checkpoint once this worker is inside the acquisition loop."""
+    _record_fifo_checkpoint()
+    return _REAL_LOOP_STEP(task_id, is_priority, queued_added)
 
 
 def _setup_units(hw_list):
@@ -522,7 +528,7 @@ def test_detect_language_tasks_processed_in_fifo_order():
     with _auto_confirm_priority_waits():
         # One patch for the whole test: per-worker patches can restore out of order and
         # leave a wrapper installed for later tests.
-        with mock.patch.object(concurrency, "_acquire_unit_for_task", _acquire_with_checkpoint):
+        with mock.patch.object(concurrency, "_loop_step_acquire", _loop_step_with_checkpoint):
             threads, proceed_events = _start_fifo_tasks(
                 3,
                 partial(

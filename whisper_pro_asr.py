@@ -77,7 +77,10 @@ if __name__ != "__mp_main__":
     async def lifespan(fastapi_app: FastAPI) -> AsyncGenerator[None, None]:
         """Manage application startup and shutdown lifecycle hooks."""
         _warm_up_torch_stack()
-        temp_sweep.sweep([config.TEMP_DIR, config.PERSISTENT_TEMP_DIR, mount_helpers.owned_temp_fallback()])
+        sweep_dirs = [config.TEMP_DIR, config.PERSISTENT_TEMP_DIR, mount_helpers.owned_temp_fallback()]
+        for directory in sweep_dirs:
+            temp_sweep.mark_owned(directory)
+        temp_sweep.sweep(sweep_dirs)
         model_manager.init_pool()
 
         # Models are not baked into the image; fetch them into the persistent cache

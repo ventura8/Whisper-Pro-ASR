@@ -467,9 +467,10 @@ def test_blocked_cleanup_does_not_stop_another_request(monkeypatch: pytest.Monke
         async def other_request():
             progressed.set()
 
+        await cleanup
+        assert not release.is_set()
         await other_request()
         await asyncio.wait_for(progressed.wait(), timeout=1)
-        await cleanup
         release.set()
 
     asyncio.run(scenario())

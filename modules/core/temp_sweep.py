@@ -54,10 +54,30 @@ def _path_parts(directory: str) -> list[str]:
     return [part.lower() for part in os.path.realpath(directory).replace("\\", "/").split("/") if part]
 
 
-def _marked_owned(parts: list[str]) -> bool:
-    if any("whisper" in part for part in parts):
-        return True
-    return len(parts) >= 2 and parts[-1] == "temp" and parts[-2] == "model_cache"
+_OWNED_MARKER = ".whisper-owned"
+
+
+def _temp_leaf(parts: list[str]) -> bool:
+    return len(parts) >= 2 and parts[-1] == "temp" and parts[-2] in {"model_cache", "whisper-runtime"}
+
+
+def _dedicated_leaf(parts: list[str]) -> bool:
+    if not parts:
+        return False
+    return parts[-1].startswith("whisper") or _temp_leaf(parts)
+
+
+def mark_owned(directory: str) -> None:
+    """Write the ownership marker into a dedicated service temp directory."""
+    if not directory or not _dedicated_leaf(_path_parts(directory)):
+        return
+    try:
+        os.makedirs(directory, exist_ok=True)
+        marker = os.path.join(directory, _OWNED_MARKER)
+        with open(marker, "a", encoding="utf-8"):
+            os.utime(marker, None)
+    except OSError:
+        logger.debug("[System] Could not mark %s as a service temp directory.", directory)
 
 
 def _own(directory: str) -> bool:
@@ -65,7 +85,7 @@ def _own(directory: str) -> bool:
     shared = {os.path.realpath(path) for path in (*SHARED_ROOTS, tempfile.gettempdir())}
     if os.path.realpath(directory) in shared:
         return False
-    return _marked_owned(_path_parts(directory))
+    return os.path.isfile(os.path.join(directory, _OWNED_MARKER))
 
 
 def _candidates(directories: Iterable[str]) -> Iterator[str]:

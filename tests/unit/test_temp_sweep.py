@@ -20,6 +20,7 @@ def _owned(tmp_path):
     """A dedicated service temp directory the sweep is allowed to clean."""
     path = tmp_path / "whisper"
     path.mkdir()
+    temp_sweep.mark_owned(str(path))
     return path
 
 
@@ -167,6 +168,17 @@ def test_a_shared_system_temp_root_is_never_swept(tmp_path, monkeypatch):
     assert other.exists()
 
 
+def test_a_shared_directory_named_whisper_is_never_swept(tmp_path):
+    """A parent named whisper does not make a shared leaf directory service-owned."""
+    shared = tmp_path / "whisper" / "shared"
+    shared.mkdir(parents=True)
+    now = 1_000_000.0
+    other = _file(shared / "tmpother.wav", 1000, 7 * 3600, now)
+    temp_sweep.mark_owned(str(shared))
+    assert temp_sweep.sweep([str(shared)], now=now) == (0, 0)
+    assert other.exists()
+
+
 def test_an_unlisted_shared_directory_is_never_swept(tmp_path):
     """A configured path outside the denylist is still not service-owned."""
     shared = tmp_path / "scratch"
@@ -183,6 +195,8 @@ def test_glob_characters_in_a_directory_name_match_only_that_directory(tmp_path)
     odd, lookalike = tmp_path / "whisper[1]", tmp_path / "whisper1"
     odd.mkdir()
     lookalike.mkdir()
+    temp_sweep.mark_owned(str(odd))
+    temp_sweep.mark_owned(str(lookalike))
     gone = _file(odd / "tmpa.wav", 100, 7 * 3600, now)
     kept = _file(lookalike / "tmpb.wav", 100, 7 * 3600, now)
     assert temp_sweep.sweep([str(odd)], now=now) == (1, 100)

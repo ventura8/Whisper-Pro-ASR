@@ -139,6 +139,25 @@ def test_logtail_serialization_omits_filenames_secrets_and_exception_paths() -> 
     assert record.api_key == "super-secret-value"
 
 
+def test_logtail_serialization_redacts_a_live_exception_and_keeps_the_original() -> None:
+    """A live exc_info must be scrubbed in the shipped frame and kept on the original record."""
+    inner = _FakeHandler()
+    handler = betterstack_logs._RedactingHandler(inner)
+    record = logging.LogRecord("whisper", logging.ERROR, __file__, 1, "failed", (), None)
+    try:
+        raise RuntimeError("missing /media/Private Clip.mkv")
+    except RuntimeError:
+        record.exc_info = sys.exc_info()
+    handler.emit(record)
+    outbound = inner.records[0]
+    frame = create_frame(outbound, logging.Formatter().format(outbound), LogtailContext(), include_extra_attributes=True)
+    serialized = str(frame)
+    assert "Private Clip.mkv" not in serialized
+    assert "/media/" not in serialized
+    assert record.exc_info is not None
+    assert "Private Clip.mkv" in str(record.exc_info[1])
+
+
 def test_emit_analytics_logs_structured_event(monkeypatch: pytest.MonkeyPatch) -> None:
     """Analytics events become structured log lines once the handler is attached."""
     monkeypatch.setenv("LOGTAIL_ENABLED", "true")
