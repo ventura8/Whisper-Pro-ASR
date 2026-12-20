@@ -17,7 +17,7 @@ def _reset_state(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(error_reporting._STATE, "sdk", None)
     monkeypatch.setitem(error_reporting._STATE, "tags", {})
     monkeypatch.setitem(error_reporting._STATE, "state_dir", "")
-    for name in ("SENTRY_DSN", "SENTRY_ENVIRONMENT", "SENTRY_TRACES_SAMPLE_RATE"):
+    for name in ("SENTRY_DSN", "SENTRY_ENVIRONMENT", "SENTRY_TRACES_SAMPLE_RATE", "SENTRY_PROFILES_SAMPLE_RATE"):
         monkeypatch.delenv(name, raising=False)
     # Reporting is on by default; only tests that install a fake SDK lift the opt-out.
     monkeypatch.setenv("SENTRY_ENABLED", "false")
@@ -161,6 +161,20 @@ def test_before_send_scrubs_request_and_user() -> None:
     out = error_reporting.before_send(event, None)
     assert "data" not in out["request"] and "user" not in out
     assert out["request"]["headers"] == {"Accept": "a"}
+
+
+def test_before_send_drops_the_query_from_the_request_url() -> None:
+    """The SDK also puts the query in request.url, where local_path would carry a media path."""
+    event = {
+        "request": {"url": "http://host/asr?local_path=/media/films/x.mkv&output=srt", "query_string": "local_path=/media/films/x.mkv"}
+    }
+    assert error_reporting.before_send(event, None)["request"]["url"] == "http://host/asr"
+
+
+def test_before_send_redacts_every_tag() -> None:
+    """Tags set outside this module's helpers are redacted on the way out too."""
+    event = {"tags": {"source": "/media/films/x.mkv", "note": "api_key=SECRET /a/b.wav", "unit": "GPU"}}
+    assert error_reporting.before_send(event, None)["tags"] == {"source": "[path]", "note": "api_key=[scrubbed] [path]", "unit": "GPU"}
 
 
 def test_before_send_scrubs_extra() -> None:
@@ -347,3 +361,18 @@ def _request_event_processor(event: dict, _hint: Any) -> dict:
         "env": {"REMOTE_ADDR": "203.0.113.7"},
     }
     return event
+
+
+def test_before_send_leaves_the_v1_6_1_task_and_hardware_tags_readable() -> None:
+    """Every tag is redacted, but 1.6.1's coarse task and hardware tags carry nothing to remove."""
+    tags = {
+        "hardware_units": "Intel(R) Arc(TM) A380 Graphics (dGPU)",
+        "unit_types": "GPU",
+        "unit_name": "Intel(R) Arc(TM) A380 Graphics (dGPU)",
+        "build_target": "intel",
+        "endpoint": "asr",
+        "language": "en",
+        "cpu_count": "8",
+        "speed": "0.09",
+    }
+    assert error_reporting.before_send({"tags": dict(tags)}, None)["tags"] == tags
