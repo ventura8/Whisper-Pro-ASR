@@ -127,8 +127,6 @@ def _vad_tuning(kwargs: dict) -> tuple[float, int, int]:
 class IntelWhisperEngine:
     """ASR Engine using OpenVINO GenAI for Intel hardware acceleration."""
 
-    engine_type = "INTEL-WHISPER"
-
     #: engine_registry.ENGINE_INTEL_WHISPER (pinned by a test), for callers holding only the model.
     engine_type = "INTEL-WHISPER"
 
