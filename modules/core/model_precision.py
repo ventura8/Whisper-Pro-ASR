@@ -141,11 +141,23 @@ def _ctranslate2_devices(engine: str) -> list[str]:
     return _configured_ctranslate2_devices(name)
 
 
+def _whisperx_unverified(engine: str) -> bool:
+    return engine == "WHISPERX" and not _loaded_devices(engine)
+
+
+def _reported_compute_types(engine: str) -> list[str]:
+    compute = str(config.COMPUTE_TYPE)
+    return [_unit_compute_type("cpu" if device.startswith("cpu") else device, compute) for device in _ctranslate2_devices(engine)]
+
+
 def _ctranslate2_compute_type(engine: str = "") -> str:
     """``COMPUTE_TYPE`` as CTranslate2 runs it: half precision falls back to int8 on CPU."""
-    compute = str(config.COMPUTE_TYPE)
-    types = [_unit_compute_type("cpu" if device.startswith("cpu") else device, compute) for device in _ctranslate2_devices(engine)]
-    return "/".join(dict.fromkeys(types)) or compute
+    name = engine or "FASTER-WHISPER"
+    # WhisperX asks its worker which device it can use. Until that engine is loaded,
+    # a CUDA unit type is not evidence that the worker will run float16.
+    if _whisperx_unverified(name):
+        return "unverified"
+    return "/".join(dict.fromkeys(_reported_compute_types(name))) or str(config.COMPUTE_TYPE)
 
 
 def _openvino_precision(model_dir: str) -> str:

@@ -143,13 +143,16 @@ def test_ctranslate2_on_cuda_keeps_the_configured_compute_type(compute_type):
 )
 def test_ctranslate2_on_cpu_reports_the_int8_fallback(compute_type, expected):
     """On CPU, half precision falls back to int8 in the engine factory; /status says so."""
-    with mock.patch.multiple(
-        "modules.core.config",
-        ASR_ENGINE="WHISPERX",
-        COMPUTE_TYPE=compute_type,
-        ASR_ENGINE_DEVICE="cpu",
-        HARDWARE_UNITS=[{"type": "CPU"}],
-        HYBRID_ENGINES=False,
+    with (
+        mock.patch.multiple(
+            "modules.core.config",
+            ASR_ENGINE="WHISPERX",
+            COMPUTE_TYPE=compute_type,
+            ASR_ENGINE_DEVICE="cpu",
+            HARDWARE_UNITS=[{"id": "cpu:0", "type": "CPU"}],
+            HYBRID_ENGINES=False,
+        ),
+        mock.patch.dict(model_manager.MODEL_POOL, {"cpu:0": _engine_on("cpu")}, clear=True),
     ):
         assert model_precision.whisper_compute_type() == expected
 
@@ -178,6 +181,22 @@ def test_ctranslate2_reports_intel_unit_cpu_fallback():
         HYBRID_ENGINES=False,
     ):
         assert model_precision.whisper_compute_type() == "float16/int8"
+
+
+def test_whisperx_precision_is_unverified_before_the_worker_loads():
+    """A CUDA unit type is not enough: the WhisperX worker may still select the CPU."""
+    with (
+        mock.patch.multiple(
+            "modules.core.config",
+            ASR_ENGINE="WHISPERX",
+            COMPUTE_TYPE="float16",
+            ASR_ENGINE_DEVICE="cuda",
+            HARDWARE_UNITS=[{"id": "cuda:0", "type": "CUDA"}],
+            HYBRID_ENGINES=False,
+        ),
+        mock.patch.dict(model_manager.MODEL_POOL, {}, clear=True),
+    ):
+        assert model_precision.whisper_compute_type() == "unverified"
 
 
 def test_whisperx_reports_the_worker_cpu_fallback():

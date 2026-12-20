@@ -76,6 +76,16 @@ def test_redact_record_scrubs_paths_and_drops_audit_lines() -> None:
     assert record.getMessage() == "opened [path]"
     audit = logging.LogRecord("whisper", logging.INFO, __file__, 1, "[Security Audit] login", (), None)
     assert betterstack_logs._redact_record(audit) is False
+    access = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        "GET /asr?path=Private Clip.mkv",
+        (),
+        None,
+    )
+    assert betterstack_logs._redact_record(access) is False
 
 
 def test_redact_record_scrubs_task_ctx_extras_and_exceptions() -> None:

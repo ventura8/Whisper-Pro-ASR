@@ -79,7 +79,9 @@ def _redact_extras(record: logging.LogRecord) -> None:
 
 
 def _redact_record(record: logging.LogRecord) -> bool:
-    if "[Security Audit]" in str(record.getMessage()):
+    # Access records carry the request target, including query text. Errors already
+    # ignores uvicorn.access; Logs must not become a second export path for it.
+    if record.name == "uvicorn.access" or "[Security Audit]" in str(record.getMessage()):
         return False
     record.msg = error_reporting.redact(record.getMessage())
     record.args = ()
