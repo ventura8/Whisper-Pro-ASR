@@ -212,20 +212,50 @@ def _run_task_pair(first_worker, second_worker, events, lock, first_kwargs=None,
 
 def _assert_detect_language_fifo_events(events):
     """Assert the detect-language FIFO batch completed in order."""
-    assert all(f"prio_{idx}_registered" in events for idx in range(3))
-    assert all(f"prio_{idx}_waited" in events for idx in range(3))
-    assert all(any(e.startswith(f"prio_{idx}_unit_") for e in events) for idx in range(3))
-    assert all(f"prio_{idx}_done" in events for idx in range(3))
-
+    _assert_every_priority_phase(events, 3)
     _assert_events_in_order(
         events,
         [
             ("prio_0_registered", "prio_1_registered"),
             ("prio_1_registered", "prio_2_registered"),
-            ("prio_0_waited", "prio_1_waited"),
-            ("prio_1_waited", "prio_2_waited"),
         ],
     )
+    # The scheduler's order: the single unit is taken in arrival order. When the tasks pass
+    # wait_for_priority is up to the threads, so that is not asserted.
+    assert _units_taken(events) == ["prio_0", "prio_1", "prio_2"]
+
+
+def _assert_every_priority_phase(events, count):
+    """Every priority task registered, waited, took a unit and finished."""
+    for phase in ("registered", "waited", "done"):
+        assert all(f"prio_{idx}_{phase}" in events for idx in range(count)), phase
+    assert all(any(e.startswith(f"prio_{idx}_unit_") for e in events) for idx in range(count))
+
+
+def _units_taken(events):
+    """The tasks in the order they took the unit."""
+    return [event.split("_unit_")[0] for event in events if "_unit_" in event]
+
+
+def _release_latest_first(threads, proceed_events, events, lock, join_timeout=10.0):
+    """Release the latest task first and let it reach unit acquisition before releasing the earlier ones.
+
+    Released in arrival order, the threads usually reach acquisition in that order anyway, so the
+    order check passed without the FIFO gate (5 of 10 runs with the gate disabled). Released last to
+    first, a later task is already waiting at acquisition when an earlier one arrives: only the
+    gate makes the earlier one take the unit first.
+    """
+    for idx in reversed(range(len(proceed_events))):
+        proceed_events[idx].set()
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            with lock:
+                if f"prio_{idx}_waited" in events:
+                    break
+            time.sleep(0.005)
+        time.sleep(0.05)  # past wait_for_priority: now at (or in) the unit acquisition
+    for thread in threads:
+        thread.join(timeout=join_timeout)
 
 
 def _assert_detect_language_preempts_asr_events(events):
@@ -453,13 +483,14 @@ def test_asr_tasks_processed_in_fifo_order():
 
 
 def test_detect_language_tasks_processed_in_fifo_order():
-    """Multiple detect-language (priority) tasks must be processed in arrival order."""
-    _setup_units(
-        [
-            {"id": "CPU", "type": "CPU", "name": "Host CPU"},
-            {"id": "GPU.0", "type": "GPU", "name": "Intel GPU"},
-        ]
-    )
+    """Detect-language (priority) tasks get the hardware in arrival order, however their threads run.
+
+    The order is the scheduler's: a priority task waits for a unit while an earlier one is still
+    waiting (scheduler.ordering.has_earlier_task). All three are released at once onto a single
+    unit, so the order the units are taken in is the order the scheduler hands them out, not the
+    order the threads happen to wake up in.
+    """
+    _setup_units([{"id": "GPU.0", "type": "GPU", "name": "Intel GPU"}])
 
     acquisition_order = []
     events = []
@@ -482,7 +513,7 @@ def test_detect_language_tasks_processed_in_fifo_order():
                 delay=0.02,
             ),
         )
-        _release_fifo_tasks(threads, proceed_events)
+        _release_latest_first(threads, proceed_events, events, lock)
 
         # Verify all tasks completed
         assert all(not t.is_alive() for t in threads)
