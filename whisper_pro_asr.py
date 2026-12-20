@@ -18,7 +18,6 @@ if __name__ != "__mp_main__":
     from typing import AsyncGenerator, Awaitable, Callable
     from urllib.parse import quote
 
-    import anyio
     import uvicorn
     from fastapi import FastAPI, Request, Response
     from fastapi.middleware.cors import CORSMiddleware
@@ -30,6 +29,7 @@ if __name__ != "__mp_main__":
     from modules.api.routes import asr as routes_asr
     from modules.api.routes import detect as routes_detect
     from modules.api.routes import system as routes_system
+    from modules.api.support import request_utils as routes_utils
     from modules.api.support import security
 
     # CRITICAL: Bootstrap hardware path before ANY other first-party imports
@@ -183,7 +183,7 @@ if __name__ != "__mp_main__":
                 # Keep filesystem cleanup off the event loop. A shielded worker that hit the
                 # 30 s cap may still be blocked on exists/remove; this fallback must not
                 # retry those calls on the loop.
-                await anyio.to_thread.run_sync(utils.cleanup_tracked_files, request)
+                await routes_utils.cleanup_request_files(request)
                 utils.REQUEST_TRACKED_FILES_VAR.reset(token)
                 _log_request_complete(request, response, log_func)
 

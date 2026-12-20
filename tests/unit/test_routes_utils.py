@@ -1,8 +1,11 @@
 """Tests for modules/api/routes_utils.py."""
 
+import asyncio
 import io
 import os
+import threading
 from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -442,3 +445,31 @@ def test_handle_upload_keeps_the_file_name_out_of_info_logs(caplog: pytest.LogCa
         source_resolution.handle_upload(upload)
     named = [record for record in caplog.records if "interview" in record.getMessage()]
     assert named and all(record.levelname == "DEBUG" for record in named)
+
+
+def test_blocked_cleanup_does_not_stop_another_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cleanup stuck past the route timeout must not pin the event loop."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocked(_request):
+        started.set()
+        assert release.wait(timeout=5), "test must release the blocked cleanup"
+
+    monkeypatch.setattr(routes_utils, "_CLEANUP_TIMEOUT_SEC", 0.2)
+    monkeypatch.setattr(routes_utils.utils, "cleanup_tracked_files", blocked)
+
+    async def scenario():
+        cleanup = asyncio.create_task(routes_utils.cleanup_request_files(SimpleNamespace()))
+        assert await asyncio.to_thread(started.wait, 5)
+        progressed = asyncio.Event()
+
+        async def other_request():
+            progressed.set()
+
+        await other_request()
+        await asyncio.wait_for(progressed.wait(), timeout=1)
+        await cleanup
+        release.set()
+
+    asyncio.run(scenario())

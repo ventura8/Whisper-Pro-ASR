@@ -358,6 +358,15 @@ def log_audio_source_mode(worker_context: dict) -> None:
         logger.info("[System] %s", mode)
 
 
+_CLEANUP_TIMEOUT_SEC = 30
+
+
+async def cleanup_request_files(request) -> None:
+    """Middleware fallback cleanup, off the event loop and capped so a blocked remove cannot pin the request."""
+    with anyio.move_on_after(_CLEANUP_TIMEOUT_SEC):
+        await anyio.to_thread.run_sync(utils.cleanup_tracked_files, request, abandon_on_cancel=True)
+
+
 async def cleanup_files_shielded() -> None:
     """:func:`cleanup_files` on a worker thread, shielded so a cancelled request (the client went away)
     still removes its files, and capped at 30 s so a cancel can't hang on it. The middleware's own

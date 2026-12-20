@@ -16,48 +16,60 @@ def _file(path, size, age_sec, now):
     return path
 
 
+def _owned(tmp_path):
+    """A dedicated service temp directory the sweep is allowed to clean."""
+    path = tmp_path / "whisper"
+    path.mkdir()
+    return path
+
+
 def test_old_temp_wavs_go_and_recent_or_other_files_stay(tmp_path, caplog):
     """Only tmp*.wav and upload_* older than 6 h go; other names and recent files stay."""
+    owned = _owned(tmp_path)
     now = 1_800_000_000.0
-    old = _file(tmp_path / "tmpabc123.wav", 1000, 7 * 3600, now)
-    recent = _file(tmp_path / "tmpdef456.wav", 1000, 3600, now)
-    other = _file(tmp_path / "model.bin", 1000, 9 * 3600, now)
-    stem = _file(tmp_path / "vocals.wav", 1000, 9 * 3600, now)
+    old = _file(owned / "tmpabc123.wav", 1000, 7 * 3600, now)
+    recent = _file(owned / "tmpdef456.wav", 1000, 3600, now)
+    other = _file(owned / "model.bin", 1000, 9 * 3600, now)
+    stem = _file(owned / "vocals.wav", 1000, 9 * 3600, now)
     with caplog.at_level(logging.INFO, logger=temp_sweep.__name__):
-        assert temp_sweep.sweep([str(tmp_path)], now=now) == (1, 1000)
+        assert temp_sweep.sweep([str(owned)], now=now) == (1, 1000)
     assert not old.exists() and recent.exists() and other.exists() and stem.exists()
     assert "Removed 1 leftover temp file(s), 0.0 MB, older than 6 h." in caplog.text
 
 
 def test_subdirectories_are_left_alone(tmp_path):
     """Only files directly in the temp directories; preprocessing/ and the like are not walked."""
+    owned = _owned(tmp_path)
     now = 1_800_000_000.0
-    sub = tmp_path / "preprocessing"
+    sub = owned / "preprocessing"
     sub.mkdir()
     nested = _file(sub / "tmpzzz.wav", 10, 9 * 3600, now)
-    assert temp_sweep.sweep([str(tmp_path)], now=now) == (0, 0)
+    assert temp_sweep.sweep([str(owned)], now=now) == (0, 0)
     assert nested.exists()
 
 
 def test_the_same_directory_twice_or_missing_directories_are_fine(tmp_path):
     """TEMP_DIR and PERSISTENT_TEMP_DIR can be the same, or absent."""
+    owned = _owned(tmp_path)
     now = 1_800_000_000.0
-    _file(tmp_path / "tmp1.wav", 5, 9 * 3600, now)
-    assert temp_sweep.sweep([str(tmp_path), str(tmp_path) + "/", "", str(tmp_path / "missing")], now=now) == (1, 5)
+    _file(owned / "tmp1.wav", 5, 9 * 3600, now)
+    assert temp_sweep.sweep([str(owned), str(owned) + "/", "", str(owned / "missing")], now=now) == (1, 5)
 
 
 def test_nothing_to_remove_logs_nothing(tmp_path, caplog):
     """No log line when nothing was removed."""
+    owned = _owned(tmp_path)
     with caplog.at_level(logging.INFO, logger=temp_sweep.__name__):
-        assert temp_sweep.sweep([str(tmp_path)]) == (0, 0)
+        assert temp_sweep.sweep([str(owned)]) == (0, 0)
     assert "leftover" not in caplog.text
 
 
 def test_leftover_upload_copies_go_too(tmp_path):
     """An upload copied to disk (upload_<hex>.<ext>) that a cancelled request left."""
+    owned = _owned(tmp_path)
     now = 1_800_000_000.0
-    upload = _file(tmp_path / "upload_037ff44ccd2344748c5a23be997334cb.mka", 100, 7 * 3600, now)
-    assert temp_sweep.sweep([str(tmp_path)], now=now) == (1, 100)
+    upload = _file(owned / "upload_037ff44ccd2344748c5a23be997334cb.mka", 100, 7 * 3600, now)
+    assert temp_sweep.sweep([str(owned)], now=now) == (1, 100)
     assert not upload.exists()
 
 
@@ -124,9 +136,10 @@ def test_reset_outside_a_request_still_starts_a_list():
 
 def test_a_file_that_vanishes_or_cannot_be_removed_is_skipped(tmp_path, monkeypatch):
     """A file gone before its stat, or one os.remove refuses, isn't counted, and the sweep goes on."""
+    owned = _owned(tmp_path)
     now = 1_000_000.0
-    _file(tmp_path / "tmpgone.wav", 1000, 7 * 3600, now)
-    _file(tmp_path / "tmpkept.wav", 2000, 7 * 3600, now)
+    _file(owned / "tmpgone.wav", 1000, 7 * 3600, now)
+    _file(owned / "tmpkept.wav", 2000, 7 * 3600, now)
     real_stat = os.stat
 
     def stat(path, *args, **kwargs):
@@ -141,8 +154,8 @@ def test_a_file_that_vanishes_or_cannot_be_removed_is_skipped(tmp_path, monkeypa
 
     monkeypatch.setattr(temp_sweep.os, "stat", stat)
     monkeypatch.setattr(temp_sweep.os, "remove", remove)
-    assert temp_sweep.sweep([str(tmp_path)], now=now) == (0, 0)
-    assert (tmp_path / "tmpkept.wav").exists()
+    assert temp_sweep.sweep([str(owned)], now=now) == (0, 0)
+    assert (owned / "tmpkept.wav").exists()
 
 
 def test_a_shared_system_temp_root_is_never_swept(tmp_path, monkeypatch):
@@ -151,6 +164,16 @@ def test_a_shared_system_temp_root_is_never_swept(tmp_path, monkeypatch):
     other = _file(tmp_path / "tmpother.wav", 1000, 7 * 3600, now)
     monkeypatch.setattr(temp_sweep.tempfile, "tempdir", str(tmp_path))
     assert temp_sweep.sweep([str(tmp_path), "/tmp", "/var/tmp", "/dev/shm"], now=now) == (0, 0)
+    assert other.exists()
+
+
+def test_an_unlisted_shared_directory_is_never_swept(tmp_path):
+    """A configured path outside the denylist is still not service-owned."""
+    shared = tmp_path / "scratch"
+    shared.mkdir()
+    now = 1_000_000.0
+    other = _file(shared / "tmpother.wav", 1000, 7 * 3600, now)
+    assert temp_sweep.sweep([str(shared)], now=now) == (0, 0)
     assert other.exists()
 
 

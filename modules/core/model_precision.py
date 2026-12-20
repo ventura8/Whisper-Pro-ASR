@@ -83,7 +83,7 @@ def _openai_whisper_precision(_engine: str) -> str:
     the devices whose answer is fixed are predicted: torch is never imported here, and on an
     Intel or AMD GPU the answer depends on the image's torch build.
     """
-    devices = _loaded_devices()
+    devices = _loaded_devices("OPENAI-WHISPER")
     if devices:
         return "/".join(sorted({"fp32" if device.startswith("cpu") else "fp16" for device in devices}))
     return _OPENAI_WHISPER_BEFORE_LOAD.get(str(config.DEVICE).upper(), "unverified")
@@ -94,13 +94,28 @@ def _openai_whisper_precision(_engine: str) -> str:
 _OPENAI_WHISPER_BEFORE_LOAD = {"CPU": "fp32", "NPU": "fp32", "CUDA": "fp16"}
 
 
-def _loaded_devices() -> list[str]:
+def _unit_runs_engine(unit_id: str, engine: str) -> bool:
+    for unit in config.HARDWARE_UNITS:
+        if str(unit.get("id", "")) == str(unit_id):
+            return str(config.engine_for_unit(unit)).upper() == engine.upper()
+    return True
+
+
+def _device_of(loaded: object) -> str:
+    return str(getattr(loaded, "device", "") or "").strip().lower()
+
+
+def _engine_matches(unit_id: str, engine: str) -> bool:
+    return not engine or _unit_runs_engine(unit_id, engine)
+
+
+def _loaded_devices(engine: str = "") -> list[str]:
     """The device each loaded engine reports (``/status`` already holds the pool)."""
     pool = getattr(importlib.import_module(_MODEL_MANAGER), "MODEL_POOL", {})
     # Snapshot first: load and unload mutate the pool while /status is reading it.
-    engines = list(pool.values())
-    devices = (str(getattr(engine, "device", "") or "").strip().lower() for engine in engines)
-    return [device for device in devices if device]
+    items = list(pool.items())
+    chosen = [loaded for unit_id, loaded in items if _engine_matches(str(unit_id), engine)]
+    return [device for device in map(_device_of, chosen) if device]
 
 
 def _unit_compute_type(device: str, compute: str) -> str:
@@ -114,11 +129,16 @@ def _ctranslate2_unit_device(device: str) -> str:
     return "cuda" if device.startswith("cuda") else "cpu"
 
 
+def _configured_ctranslate2_devices(engine: str) -> list[str]:
+    return [_ctranslate2_unit_device(str(unit.get("type", "")).strip().lower()) for unit in _units_running(engine)]
+
+
 def _ctranslate2_devices(engine: str) -> list[str]:
-    loaded = _loaded_devices()
+    name = engine or "FASTER-WHISPER"
+    loaded = _loaded_devices(name)
     if loaded:
         return [_ctranslate2_unit_device(device) for device in loaded]
-    return [_ctranslate2_unit_device(str(unit.get("type", "")).strip().lower()) for unit in _units_running(engine or "FASTER-WHISPER")]
+    return _configured_ctranslate2_devices(name)
 
 
 def _ctranslate2_compute_type(engine: str = "") -> str:

@@ -50,10 +50,22 @@ def _remove(path: str) -> bool:
 SHARED_ROOTS = tuple(os.path.join(os.sep, *parts) for parts in (("tmp",), ("var", "tmp"), ("dev", "shm")))
 
 
+def _path_parts(directory: str) -> list[str]:
+    return [part.lower() for part in os.path.realpath(directory).replace("\\", "/").split("/") if part]
+
+
+def _marked_owned(parts: list[str]) -> bool:
+    if any("whisper" in part for part in parts):
+        return True
+    return len(parts) >= 2 and parts[-1] == "temp" and parts[-2] == "model_cache"
+
+
 def _own(directory: str) -> bool:
-    """Whether ``directory`` is the service's own, not a shared system temp root."""
+    """Whether ``directory`` is a verified service temp directory, not a shared root."""
     shared = {os.path.realpath(path) for path in (*SHARED_ROOTS, tempfile.gettempdir())}
-    return os.path.realpath(directory) not in shared
+    if os.path.realpath(directory) in shared:
+        return False
+    return _marked_owned(_path_parts(directory))
 
 
 def _candidates(directories: Iterable[str]) -> Iterator[str]:

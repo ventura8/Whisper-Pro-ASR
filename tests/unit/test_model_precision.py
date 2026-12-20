@@ -180,18 +180,60 @@ def test_ctranslate2_reports_intel_unit_cpu_fallback():
         assert model_precision.whisper_compute_type() == "float16/int8"
 
 
+def test_whisperx_reports_the_worker_cpu_fallback():
+    """WhisperX on a CUDA unit still reports int8 once the worker selected the CPU."""
+    with (
+        mock.patch.multiple(
+            "modules.core.config",
+            ASR_ENGINE="WHISPERX",
+            COMPUTE_TYPE="float16",
+            ASR_ENGINE_DEVICE="cuda",
+            HARDWARE_UNITS=[{"id": "cuda:0", "type": "CUDA"}],
+            HYBRID_ENGINES=False,
+        ),
+        mock.patch.dict(model_manager.MODEL_POOL, {"cuda:0": _engine_on("cpu")}, clear=True),
+    ):
+        assert model_precision.whisper_compute_type() == "int8"
+
+
+def test_loaded_devices_ignore_other_engines_on_a_hybrid_host():
+    """A loaded Intel engine must not change the CTranslate2 precision of Faster-Whisper."""
+    with (
+        mock.patch.multiple(
+            "modules.core.config",
+            ASR_ENGINE="FASTER-WHISPER",
+            COMPUTE_TYPE="float16",
+            HARDWARE_UNITS=[{"id": "cuda:0", "type": "CUDA"}, {"id": "gpu:0", "type": "GPU"}],
+            HYBRID_ENGINES=True,
+            engine_for_unit=mock.MagicMock(side_effect=lambda unit: "INTEL-WHISPER" if unit["type"] == "GPU" else "FASTER-WHISPER"),
+        ),
+        mock.patch.dict(
+            model_manager.MODEL_POOL,
+            {"cuda:0": _engine_on("cuda"), "gpu:0": _engine_on("gpu")},
+            clear=True,
+        ),
+    ):
+        assert model_precision.whisper_compute_type() == "float16"
+
+
 def test_loaded_devices_snapshots_the_pool():
-    """A pool mutation during iteration must not fail /status."""
-    pool = {"a": _engine_on("cuda")}
+    """A pool change during a device read must not fail /status."""
+    pool = {}
 
-    class _Mutating(dict):
-        def values(self):
-            snapshot = list(super().values())
-            self["b"] = _engine_on("cpu")
-            return snapshot
+    class _Engine:
+        def __init__(self, device):
+            self._device = device
 
-    with mock.patch.object(model_manager, "MODEL_POOL", _Mutating(pool)):
-        assert model_precision._loaded_devices() == ["cuda"]
+        @property
+        def device(self):
+            """Mutate the pool while /status is reading this engine's device."""
+            pool["late"] = _engine_on("npu")
+            return self._device
+
+    pool["a"] = _Engine("cuda")
+    pool["b"] = _Engine("cpu")
+    with mock.patch.object(model_manager, "MODEL_POOL", pool):
+        assert model_precision._loaded_devices() == ["cuda", "cpu"]
 
 
 def test_precision_by_engine_covers_a_hybrid_host(tmp_path):

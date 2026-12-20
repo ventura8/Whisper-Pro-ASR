@@ -135,14 +135,22 @@ def _run_fifo_priority_task(task_num, registration_events, proceed_events, *, ev
             model_manager.wait_for_priority()
             with lock:
                 events.append(f"prio_{task_num}_waited")
-                events.append(f"prio_{task_num}_acquiring")
 
-            with model_manager.model_lock_ctx(priority=True) as (_, unit_id):
+            real_acquire = concurrency._acquire_unit_for_task
+
+            def acquire_with_checkpoint(is_priority):
+                """Record the checkpoint inside the acquisition path, then take the unit."""
                 with lock:
-                    events.append(f"prio_{task_num}_unit_{unit_id}")
-                time.sleep(delay)
-                with lock:
-                    events.append(f"prio_{task_num}_done")
+                    events.append(f"prio_{task_num}_acquiring")
+                return real_acquire(is_priority)
+
+            with mock.patch.object(concurrency, "_acquire_unit_for_task", acquire_with_checkpoint):
+                with model_manager.model_lock_ctx(priority=True) as (_, unit_id):
+                    with lock:
+                        events.append(f"prio_{task_num}_unit_{unit_id}")
+                    time.sleep(delay)
+                    with lock:
+                        events.append(f"prio_{task_num}_done")
     finally:
         model_manager.decrement_active_session()
 
