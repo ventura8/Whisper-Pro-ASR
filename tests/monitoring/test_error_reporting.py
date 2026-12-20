@@ -240,6 +240,12 @@ def test_redact_removes_compressed_ipv6() -> None:
     assert error_reporting.redact("peer 2001:db8:abcd:1234::5678 end") == "peer [ip] end"
 
 
+def test_redact_keeps_a_route_from_swallowing_a_client_ip() -> None:
+    """A request-start line must not treat /asr plus a dotted IPv4 as one filesystem path."""
+    assert error_reporting.redact(">>> POST /asr [Source: 203.0.113.44]") == ">>> POST [path] [Source: [ip]]"
+    assert "203.0" not in error_reporting.redact(">>> POST /asr 203.0.113.44")
+
+
 def test_redact_removes_ip_addresses_but_not_times() -> None:
     text = error_reporting.redact("peer 192.0.2.1 and 2001:db8:0:0:1 at 12:30:45")
     assert text == "peer [ip] and [ip] at 12:30:45"

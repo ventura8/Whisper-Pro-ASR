@@ -117,9 +117,11 @@ def _scrub(mapping: Any) -> None:
 
 def redact(text: Any) -> str:
     """Remove file paths and key=value secrets from free text."""
-    cleaned = _PATH_RE.sub("[path]", str(text))
+    # IPs first: a route plus a dotted address can otherwise look like one path
+    # ("/asr 203.0.113.44" matches the path regex through ".113").
+    cleaned = _IP_RE.sub("[ip]", str(text))
+    cleaned = _PATH_RE.sub("[path]", cleaned)
     cleaned = _FILENAME_RE.sub("[file]", cleaned)
-    cleaned = _IP_RE.sub("[ip]", cleaned)
     return _SECRET_RE.sub(lambda match: f"{match.group(1)}=[scrubbed]", cleaned)
 
 
