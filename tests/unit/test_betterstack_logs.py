@@ -118,6 +118,9 @@ def test_default_host_matches_the_configured_source(monkeypatch: pytest.MonkeyPa
     assert betterstack_logs._ingesting_host() == f"https://{betterstack_logs.DEFAULT_INGESTING_HOST}"
     monkeypatch.setenv("LOGTAIL_INGESTING_HOST", "https://logs.example")
     assert betterstack_logs._ingesting_host() == "https://logs.example"
+    monkeypatch.setenv("LOGTAIL_INGESTING_HOST", "http://logs.example")
+    with pytest.raises(ValueError, match="HTTPS"):
+        betterstack_logs._ingesting_host()
 
 
 def test_build_handler_uses_logtail(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,9 +128,10 @@ def test_build_handler_uses_logtail(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LOGTAIL_SOURCE_TOKEN", "token")
     built: dict[str, str] = {}
 
-    def _make_handler(source_token: str, host: str) -> _FakeHandler:
+    def _make_handler(source_token: str, host: str, level: int = logging.INFO) -> _FakeHandler:
         built["token"] = source_token
         built["host"] = host
+        built["level"] = str(level)
         return _FakeHandler()
 
     monkeypatch.setattr(
@@ -137,7 +141,7 @@ def test_build_handler_uses_logtail(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     handler = betterstack_logs._build_handler()
     assert isinstance(handler, _FakeHandler)
-    assert built == {"token": "token", "host": f"https://{betterstack_logs.DEFAULT_INGESTING_HOST}"}
+    assert built == {"token": "token", "host": f"https://{betterstack_logs.DEFAULT_INGESTING_HOST}", "level": str(logging.INFO)}
 
 
 def test_build_handler_handles_missing_or_broken_logtail(monkeypatch: pytest.MonkeyPatch) -> None:

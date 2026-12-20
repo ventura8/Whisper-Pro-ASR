@@ -45,6 +45,8 @@ def _existing_ct2_dir(model_id: str) -> str:
 
 def _provision_ct2_dir(model_id: str) -> str:
     """Download missing CT2 weights; a still-missing directory must not be treated as a repo id."""
+    if os.path.abspath(model_id) != os.path.abspath(config.CT2_CACHE_DIR):
+        raise RuntimeError(f"CTranslate2 weights are missing at {model_id}")
     logger.warning("[FasterWhisper] CT2 weights missing at %s; provisioning before load.", model_id)
     model_provisioning.ensure_ct2_whisper(model_id)
     if not model_integrity.verify_ct2_model_dir(model_id):

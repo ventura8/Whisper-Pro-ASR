@@ -129,6 +129,18 @@ def test_unknown_event_rejected() -> None:
         error_reporting.capture_event("not.catalogued")
 
 
+def test_capture_event_skips_logs_when_reporting_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Analytics stay off when crash reporting is disabled."""
+    seen: list[str] = []
+    monkeypatch.setitem(error_reporting._STATE, "sdk", None)
+    error_reporting.register_analytics_sink(lambda name, **_kw: seen.append(name))
+    try:
+        error_reporting.capture_event("app.started")
+    finally:
+        error_reporting.register_analytics_sink(None)
+    assert seen == []
+
+
 def test_capture_failure_is_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
     sdk = _fake_sdk(monkeypatch)
 

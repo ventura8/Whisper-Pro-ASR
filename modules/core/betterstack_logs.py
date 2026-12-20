@@ -34,7 +34,9 @@ def _source_token() -> str:
 
 def _ingesting_host() -> str:
     host = os.environ.get("LOGTAIL_INGESTING_HOST", "").strip() or DEFAULT_INGESTING_HOST
-    return host if host.startswith("http") else f"https://{host}"
+    if host.startswith("http://"):
+        raise ValueError("LOGTAIL_INGESTING_HOST must use HTTPS")
+    return host if host.startswith("https://") else f"https://{host}"
 
 
 def _attached_handler() -> logging.Handler | None:
@@ -118,7 +120,7 @@ def _build_handler() -> logging.Handler | None:
         logger.warning("[Better Stack] logtail-python is not installed; log shipping disabled")
         return None
     try:
-        return logtail.LogtailHandler(source_token=token, host=_ingesting_host())
+        return logtail.LogtailHandler(source_token=token, host=_ingesting_host(), level=logging.INFO)
     except (TypeError, ValueError, OSError) as exc:
         logger.error("[Better Stack] Log handler could not start: %s", exc)
         return None

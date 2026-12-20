@@ -220,7 +220,7 @@ remounts tmpfs, so permissions from the image layer are not retained.
 
 - **Default (2GB)**: Sufficient for 95% of use cases (including ≤4h movies).
 - **Large (4GB+)**: Recommended if you frequently process 4h+ movies or 4K videos with large upload sizes.
-- **Dynamic Fallback**: If the free space in the RAM-disk drops below `WHISPER_TEMP_MIN_FREE_MB` (default `2048` MB), or if the estimated audio size exceeds the tmpfs capacity factoring in a 1.5× headroom multiplier, the service automatically falls back to persistent storage (`PERSISTENT_TEMP_DIR` / SSD) to prevent ENOSPC crashes. If that persistent directory is also unwritable, runtime uses `{temp}/whisper-runtime/temp` rather than handing callers a path that raises `PermissionError`.
+- **Dynamic Fallback**: If the free space in the RAM-disk drops below `WHISPER_TEMP_MIN_FREE_MB` (default `2048` MB), or if the estimated audio size exceeds the tmpfs capacity factoring in a 1.5× headroom multiplier, the service automatically falls back to persistent storage (`PERSISTENT_TEMP_DIR` / SSD) to prevent ENOSPC crashes. If that persistent directory is also unwritable, runtime uses `{temp}/whisper-runtime/temp` rather than handing callers a path that raises `PermissionError`. Startup sweeps that owned fallback directory as well as `TEMP_DIR` and `PERSISTENT_TEMP_DIR`.
 
 ## Intel segment timing
 

@@ -387,6 +387,8 @@ def _capture_error_event(name: str, level: str, properties: dict[str, Any]) -> N
 
 
 def _capture_log_event(name: str, level: str, properties: dict[str, Any]) -> None:
+    if not is_enabled():
+        return
     sink = _STATE.get("analytics_sink")
     if sink is not None:
         sink(name, level=level, **properties)
