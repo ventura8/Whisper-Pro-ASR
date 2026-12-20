@@ -365,7 +365,10 @@ button:disabled,
     border: none;
     border-radius: var(--md-sys-shape-corner-extra-large);
     background: var(--md-sys-color-surface-container-low);
-    transition: border-radius var(--md-sys-motion-duration-default-spatial) var(--md-sys-motion-spring-default-spatial);
+    /* Keep the analytics cards' hover lift (analytics.css) animated alongside the radius. */
+    transition:
+        border-radius var(--md-sys-motion-duration-default-spatial) var(--md-sys-motion-spring-default-spatial),
+        transform 0.2s;
 }
 
 .card:hover { border-radius: var(--md-sys-shape-corner-extra-large-increased); }
@@ -548,6 +551,11 @@ input[type="range"] {
 .result-box.result-box--error,
 .result-box.result-box--empty {
     background: var(--md-sys-color-surface-container-high);
+}
+
+/* The error box's inline border-color needs a border to colour: .result-box above removes it. */
+.result-box.result-box--error {
+    border: 1px solid var(--md-sys-color-error);
 }
 
 /* ---------- Responsive: compact window class shrinks shapes ---------- */
