@@ -334,7 +334,10 @@ def _isolate_vocals_if_needed(audio_path, unit_id, perf):
     if will_isolate_vocals():
         perf["start_iso"] = time.time()
         check_preemption()
-        processed_path = run_vocal_isolation_direct(audio_path, unit_id)
+        # force: the request asked for it (clean_audio=true). Without it the preprocessor
+        # checks ENABLE_VOCAL_SEPARATION again, and with that off (the default) it returned
+        # the original audio, so a per-request clean_audio=true did nothing.
+        processed_path = run_vocal_isolation_direct(audio_path, unit_id, force=True)
         check_preemption()
         perf["dur_iso"] = time.time() - perf["start_iso"]
     return processed_path
