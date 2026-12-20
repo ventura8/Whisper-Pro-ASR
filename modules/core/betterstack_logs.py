@@ -88,8 +88,10 @@ class _RedactingHandler(logging.Handler):
         self._inner = inner
 
     def emit(self, record: logging.LogRecord) -> None:
-        if _redact_record(record):
-            self._inner.emit(record)
+        # Copy first: local handlers share this record and must keep the original text.
+        outbound = logging.makeLogRecord(record.__dict__)
+        if _redact_record(outbound):
+            self._inner.emit(outbound)
 
 
 def attach() -> bool:

@@ -109,11 +109,16 @@ def _unit_compute_type(device: str, compute: str) -> str:
     return compute
 
 
+def _ctranslate2_unit_device(device: str) -> str:
+    """CTranslate2 runs CUDA as CUDA; every other unit, including Intel GPU/NPU, decodes on CPU."""
+    return "cuda" if device.startswith("cuda") else "cpu"
+
+
 def _ctranslate2_devices(engine: str) -> list[str]:
     loaded = _loaded_devices()
     if loaded:
-        return loaded
-    return [str(unit.get("type", "")).strip().lower() for unit in _units_running(engine or "FASTER-WHISPER")]
+        return [_ctranslate2_unit_device(device) for device in loaded]
+    return [_ctranslate2_unit_device(str(unit.get("type", "")).strip().lower()) for unit in _units_running(engine or "FASTER-WHISPER")]
 
 
 def _ctranslate2_compute_type(engine: str = "") -> str:

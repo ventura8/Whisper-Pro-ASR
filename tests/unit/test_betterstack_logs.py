@@ -94,6 +94,19 @@ def test_redact_record_scrubs_task_ctx_extras_and_exceptions() -> None:
     assert "Private Clip.mkv" not in (record.exc_text or "")
 
 
+def test_redacting_handler_leaves_the_original_record_intact() -> None:
+    """Local handlers share the record, so Better Stack must redact a copy."""
+    inner = _FakeHandler()
+    handler = betterstack_logs._RedactingHandler(inner)
+    record = logging.LogRecord("whisper", logging.INFO, __file__, 1, "opened /media/Private Clip.mkv", (), None)
+    record.task_ctx = "[Private Clip.mkv] ASR"
+    handler.emit(record)
+    assert record.getMessage() == "opened /media/Private Clip.mkv"
+    assert record.task_ctx == "[Private Clip.mkv] ASR"
+    assert inner.records[0].getMessage() == "opened [path]"
+    assert inner.records[0].task_ctx == "[task]"
+
+
 def test_emit_analytics_logs_structured_event(monkeypatch: pytest.MonkeyPatch) -> None:
     """Analytics events become structured log lines once the handler is attached."""
     monkeypatch.setenv("LOGTAIL_ENABLED", "true")

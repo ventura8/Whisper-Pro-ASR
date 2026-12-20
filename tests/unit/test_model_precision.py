@@ -167,6 +167,19 @@ def test_ctranslate2_reports_each_unit_precision():
         assert model_precision.whisper_compute_type() == "float16/int8"
 
 
+def test_ctranslate2_reports_intel_unit_cpu_fallback():
+    """An Intel unit kept for preprocessing still decodes Faster-Whisper on CPU at int8."""
+    with mock.patch.multiple(
+        "modules.core.config",
+        ASR_ENGINE="FASTER-WHISPER",
+        COMPUTE_TYPE="float16",
+        ASR_ENGINE_DEVICE="cuda",
+        HARDWARE_UNITS=[{"type": "CUDA"}, {"type": "GPU"}],
+        HYBRID_ENGINES=False,
+    ):
+        assert model_precision.whisper_compute_type() == "float16/int8"
+
+
 def test_loaded_devices_snapshots_the_pool():
     """A pool mutation during iteration must not fail /status."""
     pool = {"a": _engine_on("cuda")}
