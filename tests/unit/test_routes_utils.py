@@ -4,6 +4,7 @@ import asyncio
 import io
 import os
 import threading
+import time
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest import mock
@@ -474,6 +475,29 @@ def test_blocked_cleanup_does_not_stop_another_request(monkeypatch: pytest.Monke
         release.set()
 
     asyncio.run(scenario())
+
+
+def test_blocked_middleware_cleanup_does_not_block_another_http_request(client, monkeypatch: pytest.MonkeyPatch) -> None:
+    """After the route cleanup deadline, another HTTP request must still complete."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocked(_request):
+        started.set()
+        assert release.wait(timeout=5), "test must release the blocked cleanup"
+
+    monkeypatch.setattr(routes_utils, "_CLEANUP_TIMEOUT_SEC", 0.2)
+    monkeypatch.setattr(routes_utils.utils, "cleanup_tracked_files", blocked)
+
+    first = threading.Thread(target=lambda: client.get("/status"))
+    first.start()
+    assert started.wait(timeout=5)
+    time.sleep(0.3)
+    response = client.get("/status")
+    assert response.status_code == 200
+    release.set()
+    first.join(timeout=5)
+    assert not first.is_alive()
 
 
 def test_cancelled_middleware_cleanup_still_resets_and_logs(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:

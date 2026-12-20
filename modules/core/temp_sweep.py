@@ -67,9 +67,17 @@ def _dedicated_leaf(parts: list[str]) -> bool:
     return parts[-1].startswith("whisper") or _temp_leaf(parts)
 
 
+def _claimable(directory: str) -> bool:
+    """Claim a new or empty directory, or one that already carries our marker."""
+    marker = os.path.join(directory, _OWNED_MARKER)
+    if os.path.isfile(marker) or not os.path.isdir(directory):
+        return True
+    return not os.listdir(directory)
+
+
 def mark_owned(directory: str) -> None:
-    """Write the ownership marker into a dedicated service temp directory."""
-    if not directory or not _dedicated_leaf(_path_parts(directory)):
+    """Write the ownership marker only into a directory this service can claim."""
+    if not directory or not _dedicated_leaf(_path_parts(directory)) or not _claimable(directory):
         return
     try:
         os.makedirs(directory, exist_ok=True)

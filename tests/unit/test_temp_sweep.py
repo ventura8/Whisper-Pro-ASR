@@ -168,6 +168,32 @@ def test_a_shared_system_temp_root_is_never_swept(tmp_path, monkeypatch):
     assert other.exists()
 
 
+def test_a_preexisting_shared_whisper_directory_is_not_claimed(tmp_path):
+    """An existing non-empty directory named whisper is not marked or swept."""
+    shared = tmp_path / "whisper"
+    shared.mkdir()
+    now = 1_000_000.0
+    other = _file(shared / "tmpother.wav", 1000, 7 * 3600, now)
+    (shared / "notes.txt").write_text("keep")
+    temp_sweep.mark_owned(str(shared))
+    assert not (shared / temp_sweep._OWNED_MARKER).exists()
+    assert temp_sweep.sweep([str(shared)], now=now) == (0, 0)
+    assert other.exists()
+
+
+def test_a_preexisting_shared_model_cache_temp_is_not_claimed(tmp_path):
+    """An existing non-empty model_cache/temp directory is not marked or swept."""
+    shared = tmp_path / "model_cache" / "temp"
+    shared.mkdir(parents=True)
+    now = 1_000_000.0
+    other = _file(shared / "upload_other.wav", 1000, 7 * 3600, now)
+    (shared / "notes.txt").write_text("keep")
+    temp_sweep.mark_owned(str(shared))
+    assert not (shared / temp_sweep._OWNED_MARKER).exists()
+    assert temp_sweep.sweep([str(shared)], now=now) == (0, 0)
+    assert other.exists()
+
+
 def test_a_shared_directory_named_whisper_is_never_swept(tmp_path):
     """A parent named whisper does not make a shared leaf directory service-owned."""
     shared = tmp_path / "whisper" / "shared"
