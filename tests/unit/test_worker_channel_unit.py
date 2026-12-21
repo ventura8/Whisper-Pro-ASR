@@ -419,19 +419,21 @@ class TestAbandoningAStreamTheCallerStoppedConsuming:
     """
 
     def _channel(self, conn):
-        channel = worker_channel.WorkerChannel.__new__(worker_channel.WorkerChannel)
-        channel._state = {"conn": conn, "process": None}
+        # Keep production cancellation and diagnostics state, replacing only the pipe.
+        channel = WorkerChannel(_worker_main, name="drain-test", log_tag="TestWorker")
+        channel._state["conn"] = conn
         return channel
 
     def test_a_stream_that_reaches_a_terminal_event_keeps_the_worker(self):
         """Preemption abandons streams routinely; a reload each time would be ruinous."""
         conn = mock.MagicMock()
         conn.poll.return_value = True
-        conn.recv.side_effect = [{"event": "progress"}, {"event": "done"}]
+        conn.recv.side_effect = [{"event": "progress", "_handled": {"uvr.load": ("OSError", 7)}}, {"event": "done"}]
         channel = self._channel(conn)
         with mock.patch.object(channel, "_teardown_worker") as teardown:
             channel._abandon_stream()
         teardown.assert_not_called()
+        assert channel._handled == {"uvr.load": ("OSError", 7)}
 
     def test_a_cancel_acknowledgement_also_ends_the_drain(self):
         """ "cancelled" terminates the stream exactly as "done" does."""

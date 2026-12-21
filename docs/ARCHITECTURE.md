@@ -19,6 +19,10 @@ The reporting hook strips paths from structured frames and retains module, funct
 line information. Server-side conversion setup failures preserve their cause for HTTP 500
 handling. A missing client input still follows the source lookup path.
 
+The ASR completion field `queue_sec` measures time from registration to the most recent
+hardware acquisition. It can include preprocessing and an earlier detection pass. Pauses
+after acquisition are excluded, so this value alone cannot diagnose scheduler contention.
+
 Dashboard task and resource bars use the document direction. Logical CSS edges position
 the fill and end marker, and RTL reverses the wave animation and visual gap. Percentage
 labels isolate their digits from surrounding bidirectional text. The Playwright dashboard

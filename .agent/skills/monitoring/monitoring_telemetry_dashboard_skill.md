@@ -7,6 +7,8 @@ Use this skill for any changes that impact task visibility, ordering, progress, 
 Keep stderr classification independent from local writes. Simulate a blocked sink across
 worker restarts and verify that each socket closes. Scrub filenames, absolute paths and package
 paths in structured error frames as well as messages. Verify the serialized SDK payload.
+Construct real worker channels for cancellation tests and mock only their connections.
+Check both terminal acknowledgements and retained diagnostics on intermediate events.
 
 Keep observability trustworthy across:
 
