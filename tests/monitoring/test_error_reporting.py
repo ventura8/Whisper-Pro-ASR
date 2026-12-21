@@ -304,6 +304,16 @@ def test_relative_paths_are_private(path: str) -> None:
     assert error_reporting.redact(f"failed: {path}") == "failed: [path]"
 
 
+@pytest.mark.parametrize("path", ["/tmp/a.b/private/upload.wav", r"C:\cache.v2\private\upload.tmp", "/tmp/v1.2.3/private"])
+def test_dotted_directories_do_not_end_path_redaction(path: str) -> None:
+    assert error_reporting.redact(f"failed: {path}") == "failed: [path]"
+
+
+@pytest.mark.parametrize("scheme", ["Bearer", "basic", "Token"])
+def test_scrub_complete_authorization_header(scheme: str) -> None:
+    assert error_reporting.redact(f"Authorization: {scheme} abc/def== failed") == "Authorization=[scrubbed] failed"
+
+
 def test_redact_long_word_run() -> None:
     words = "word " * 10000
     assert error_reporting.redact(words) == words
@@ -471,6 +481,24 @@ def test_real_sdk_sends_no_logs_and_redacts_error_events() -> None:
     events = memory.events()
     assert len(events) == 1
     assert "Hidden" not in str(events[0])
+
+
+def test_real_sdk_scrubs_upload_paths_and_authorization_across_events() -> None:
+    sdk, memory = _real_sdk_with_memory_transport()
+    try:
+        probe = logging.getLogger("wpa.sentry.probe")
+        hidden = "".join(["Private", "Sentinel"])
+        probe.warning("Authorization: Bearer %s", hidden)
+        for path in (f"/tmp/a.b/{hidden}/upload.tmp", f"/tmp/Very {hidden}"):
+            try:
+                raise PermissionError(13, "Permission denied", path)
+            except PermissionError as exc:
+                probe.exception("Upload failed: %s", exc)
+        sdk.flush()
+    finally:
+        sdk.init(dsn=None)
+    assert len(memory.events()) == 2
+    assert hidden not in str(memory.events())
 
 
 def test_real_sdk_drops_client_ip_headers_from_request_context() -> None:

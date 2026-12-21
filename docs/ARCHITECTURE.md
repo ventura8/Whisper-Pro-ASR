@@ -54,6 +54,11 @@ in `README.md` and the architecture table in `docs/SETUP.md`, which must stay in
 
 ## 🏎 Processing Pipelines
 
+Multipart uploads retry a failed asynchronous copy once when the source can be rewound.
+Terminal storage errors reach the HTTP 500 handler with their original cause. Empty input
+remains a client error. On cancellation, the open or close completion callback removes
+the partial file after the worker finishes, without retrying the upload.
+
 ### Transcription Flow (/asr)
 
 The isolated Faster-Whisper CUDA proxy retries a receive-side SIGABRT once before the first segment of a decode.

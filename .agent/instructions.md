@@ -1,5 +1,7 @@
 # Agent Instructions
 
+For multipart uploads, preserve storage exceptions through the HTTP 500 handler and verify that cancellation cannot retry a write. Exercise both ASR and language detection. Check redaction on the serialized error event, including quoted paths and Authorization headers.
+
 This file is the canonical pre-task instruction entrypoint for `.agent` assets.
 
 Before any release, follow the mandatory issue checks in `.agent/skills/quality/prepare_release_skill.md`.

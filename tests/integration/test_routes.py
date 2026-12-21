@@ -542,6 +542,19 @@ class TestErrorBodiesNameNoInternals:
             assert "Traceback" not in logged[0].getMessage()
         return body
 
+    @pytest.mark.parametrize("endpoint", ["/asr", "/detect-language"])
+    def test_upload_storage_failure(self, routes_client: FlaskCompatibleClient, caplog: pytest.LogCaptureFixture, endpoint: str) -> None:
+        """A multipart body was supplied, but both attempts to open its destination failed."""
+        with mock.patch.object(routes_utils, "open", create=True, side_effect=PermissionError(self.SECRET_PATH)) as writer:
+            response = routes_client.post(
+                endpoint,
+                data={"audio_file": (io.BytesIO(b"audio"), "clip.wav")},
+                content_type="multipart/form-data",
+            )
+        assert writer.call_count == 2
+        assert response.status_code == 500
+        assert self._body_and_log(response, caplog, logging.ERROR).startswith("Service error (error id ")
+
     @pytest.mark.parametrize("case", _ERROR_CASES)
     def test_asr(self, routes_client, tmp_path, caplog, case):
         """/asr: the exception's path stays in the log."""

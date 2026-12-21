@@ -46,7 +46,10 @@ _SCRUBBED_KEYS = ("authorization", "x-api-key", "api_key", "admin_api_key", "coo
 # Require the slash to start a path (beginning, whitespace, or punctuation). A slash
 # inside a Hugging Face repo id ("Systran/faster-whisper-large-v3") is not a path.
 # Include explicit relative prefixes without matching the slash in a repo ID.
-_PATH_RE = re.compile(r"(?<![\w.])(?:[A-Za-z]:|\.{1,2})?[\\/](?:[^'\"\n]*?\.[A-Za-z0-9]{1,5}\b|[^\s'\"]+)")
+_PATH_START = r"(?:[A-Za-z]:|\.{1,2})?[\\/]"
+# OSError quotes the whole filename. Use that boundary even for extensionless paths with spaces.
+_QUOTED_PATH_RE = re.compile(r"""(['"])""" + _PATH_START + r"""[^\r\n]*?\1""")
+_PATH_RE = re.compile(r"(?<![\w.])" + _PATH_START + r"""(?:[^'"\n]*?\.[A-Za-z0-9]{1,5}\b(?![\\/.])|[^\s'"]+)""")
 # Bare media/subtitle file names ("private-interview.wav") with no directory in front.
 # Spaces are allowed so a task_ctx value like "My Movie.mkv" is removed whole.
 _FILENAME_RE = re.compile(
@@ -66,6 +69,8 @@ _IP_RE = re.compile(
 # Request headers kept on an event; everything else (client IPs in X-Forwarded-For /
 # X-Real-IP, auth, cookies, user agent) is dropped.
 _SAFE_HEADERS = frozenset({"accept", "content-type", "content-length"})
+# Consume the scheme with the credential before a slash in a token can trigger path redaction.
+_AUTH_RE = re.compile(r"(?i)\b(authorization)[ \t]*[=:][ \t]*(?:bearer|basic|token)[ \t]+\S+")
 _SECRET_RE = re.compile(r"(?i)\b(api[_-]?key|admin[_-]?api[_-]?key|token|authorization|password|secret|dsn)\b\s*[=:]\s*\S+")
 
 #: The project's Better Stack DSN. A DSN is a public client key (it only allows sending
@@ -127,6 +132,8 @@ def redact(text: Any) -> str:
     # IPs first: a route plus a dotted address can otherwise look like one path
     # ("/asr 203.0.113.44" matches the path regex through ".113").
     cleaned = _IP_RE.sub("[ip]", str(text))
+    cleaned = _AUTH_RE.sub(r"\1=[scrubbed]", cleaned)
+    cleaned = _QUOTED_PATH_RE.sub(r"\1[path]\1", cleaned)
     cleaned = _PATH_RE.sub("[path]", cleaned)
     cleaned = _FILENAME_RE.sub("[file]", cleaned)
     return _SECRET_RE.sub(lambda match: f"{match.group(1)}=[scrubbed]", cleaned)
