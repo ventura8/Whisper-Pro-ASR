@@ -67,6 +67,11 @@ docker run -d --name whisper-pro-asr -p 9000:9000 --device /dev/accel --device /
 
 The two Intel commands above explicitly set `--user 65534:65534`; the CPU-only command relies on the image's built-in default user (also `65534:65534`, the `nobody` identity). In all cases the `data`/`model_cache` ownership from the setup step above already covers the required write access.
 
+For NVIDIA images started with `docker run`, pass `--gpus all -e ASR_DEVICE=AUTO` to match Compose.
+Without an explicit device, transcription can use CUDA while vocal separation runs on the CPU.
+After a request with vocal separation enabled, check `asr_execution` and `uvr_execution` under
+`/status` → `hardware_units`. Both should report `CUDA`, `measured: true` and `fallback: false`.
+
 ### Method 2: Local Build
 
 ```bash

@@ -23,6 +23,10 @@ Ensure stable containerized operation across CPU, Intel, NVIDIA, and AMD hosts.
      the image-layer `chmod`; the explicit mode keeps upload materialization
      writable for the non-root runtime user.
 4. Confirm environment flags align with desired engine/device behavior.
+   - To reproduce NVIDIA Compose defaults with standalone Docker, pass
+     `--gpus all -e ASR_DEVICE=AUTO`. With both `ASR_DEVICE` and `DEVICE` unset,
+     bootstrap defaults to CPU while ASR configuration defaults to AUTO. Check
+     measured `uvr_execution` separately from `asr_execution` after separation.
    - With `ASR_ENGINE=AUTO`, an explicit `ASR_DEVICE` constrains engine
      resolution. `ASR_DEVICE=CPU` must select `FASTER-WHISPER`, regardless of
      Intel devices discovered in the container.
@@ -149,7 +153,6 @@ docker run --rm whisper-pro-asr-test
 - Containerized test image passes.
 - No device-mapping or cache-path regressions.
 - Startup logs reflect expected hardware selection.
-
 
 ## Unauthenticated Exposure Warning (v1.6.0)
 
