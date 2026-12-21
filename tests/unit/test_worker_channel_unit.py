@@ -177,6 +177,18 @@ def test_call_treats_recv_failure_as_a_dead_worker(channel, exc_type: type[Excep
     assert channel._state["conn"] is None
 
 
+def test_native_abort_invalidates_handle(channel: WorkerChannel) -> None:
+    """A receive-side SIGABRT is distinguishable after the channel has been torn down."""
+    conn = mock.MagicMock()
+    conn.recv.side_effect = EOFError()
+    process = _mock_process()
+    process.exitcode = -6
+    channel._state.update(process=process, conn=conn)
+    with pytest.raises(worker_channel.WorkerAborted, match="SIGABRT"):
+        channel.call("transcribe")
+    assert channel.generation() == 1
+
+
 def test_call_timeout_tears_down_and_next_call_respawns(channel):
     """A worker that never answers is treated as dead, and the next call gets a new one."""
     conn = mock.MagicMock()

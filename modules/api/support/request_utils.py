@@ -7,7 +7,6 @@ import contextlib
 import logging
 import os
 import secrets
-import traceback
 from typing import Optional
 
 import anyio
@@ -430,7 +429,7 @@ def generic_error(err, context: str, status_code: int = 500):
         logger.warning("[%s] Error %s (HTTP 404): %s", context, error_id, err)
         logger.debug("[%s] Error %s traceback:", context, error_id, exc_info=err)
     else:
-        logger.error("[%s] Error %s (HTTP %d): %s\n%s", context, error_id, status_code, err, traceback.format_exc())
+        logger.error("[%s] Error %s (HTTP %d): %s", context, error_id, status_code, err, exc_info=err)
     return f"{_GENERIC_MESSAGES.get(status_code, 'Service error')} (error id {error_id})", status_code
 
 

@@ -530,6 +530,9 @@ class TestErrorBodiesNameNoInternals:
         # generic_error's own line ("Error <id> (HTTP ...)"); the detect path also records the task failure.
         logged = [r for r in caplog.records if f"Error {error_id} (HTTP" in r.getMessage() and r.levelno >= logging.WARNING]
         assert len(logged) == 1 and self.SECRET_PATH in logged[0].getMessage() and logged[0].levelno == level
+        if level == logging.ERROR:
+            assert logged[0].exc_info and logged[0].exc_info[2] is not None
+            assert "Traceback" not in logged[0].getMessage()
         return body
 
     @pytest.mark.parametrize("case", _ERROR_CASES)

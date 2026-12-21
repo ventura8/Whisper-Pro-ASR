@@ -33,6 +33,11 @@ Each event is tagged with the release `whisper-pro-asr@<VERSION>`. At startup, g
 
 ## What is captured
 
+From v1.6.4, HTTP 500 and engine initialization logs carry the original exception and traceback.
+A `WorkerAborted` event can precede a successful task when isolated Faster-Whisper retries a CUDA abort.
+Correlate the timestamp and release with `task.failed` and the HTTP error ID before counting failures.
+Check container stderr for the native runtime message. The parent sees the exit signal only.
+
 - **Crashes**: unhandled FastAPI exceptions and `logger.error(...)` records, through the SDK's FastAPI integration and the logging integration configured above. If `sdk.init()` itself fails, an error is logged and the service starts without reporting.
 - **Analytics events**: the catalog below. Each event is a message whose `event` tag holds the event name, plus one tag per property. The same event is also written as a structured Better Stack Logs line. Info-level events (`app.started`, `task.completed`, `task.preempted`, `engine.device_unavailable`) and error-level events (`task.failed`, `engine.init_failed`, `dashboard.js_error`) are all sent to Better Stack. Client 4xx failures are logged at WARNING and are not sent as `task.failed`.
 - **Application logs**: `modules/core/betterstack_logs.py` attaches a `LogtailHandler` beside the existing console, file and dashboard handlers. INFO+ lines are redacted with the same path, file-name, IP and secret rules as crash reporting. `task_ctx` filenames become `[task]`, every extra LogRecord field Logtail serializes (including names that start with `_`) and exception text are scrubbed on a handler-local copy so local logs keep the original text, secret-named extras become `[scrubbed]` after hyphen and underscore names are treated as the same key (`api-key`, `x-api-key`, `api_key`), and `[Security Audit]` lines plus `uvicorn.access` records stay local.

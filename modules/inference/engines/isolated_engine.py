@@ -205,10 +205,32 @@ class IsolatedEngine(BaseASREngine):
             "word_timestamps": word_timestamps,
             **kwargs,
         }
-        stream = self._channel.stream("transcribe", handle=self.handle, audio_path=audio_path, params=params)
+        stream = self._transcription_events(audio_path, params)
 
         info = self._read_leading_info(stream)
         return self._iter_segments(stream, info), info
+
+    def _transcription_events(self, audio_path: str, params: dict[str, Any]) -> Iterator[dict]:
+        """Replay a native CUDA abort once, only while no output would be duplicated."""
+        retryable = (self.engine_type, self.unit.get("type")) == ("FASTER-WHISPER", "CUDA")
+        stream = self._channel.stream("transcribe", handle=self.handle, audio_path=audio_path, params=params)
+        try:
+            for event in stream:
+                if event.get("event") == "segment":
+                    retryable = False
+                yield event
+            return
+        except worker_channel.WorkerAborted:
+            if not retryable:
+                raise
+            logger.exception("[Isolated] CUDA transcription aborted before output, retrying once")
+        finally:
+            stream.close()
+
+        # Release the channel lock before checking generation. A second info event
+        # updates the original InferenceInfo in place, just like language settlement.
+        self._ensure_loaded()
+        yield from self._channel.stream("transcribe", handle=self.handle, audio_path=audio_path, params=params)
 
     def _read_leading_info(self, stream: Iterator[dict]) -> InferenceInfo:
         for event in stream:

@@ -55,6 +55,11 @@ in `README.md` and the architecture table in `docs/SETUP.md`, which must stay in
 
 ### Transcription Flow (/asr)
 
+The isolated Faster-Whisper CUDA proxy retries a receive-side SIGABRT once before the first segment of a decode.
+It closes the failed stream before checking the channel generation and reloading the model.
+Metadata may arrive again on retry. Once a segment reaches the caller, replay is disabled to avoid duplicate text.
+Timeouts, shutdowns and worker-reported errors do not trigger this retry.
+
 ```mermaid
 graph TD
     EP["Endpoint Surface: /asr or /v1/audio/..."] --> A["Source Media"]

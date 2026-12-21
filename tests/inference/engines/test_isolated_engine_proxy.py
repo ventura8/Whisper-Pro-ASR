@@ -96,6 +96,42 @@ def _engine(channel, engine_type="FASTER-WHISPER"):
     return engine
 
 
+@pytest.mark.parametrize("stage", ["before_info", "after_info", "partial", "twice", "cpu"])
+def test_native_abort_replay(monkeypatch, stage: str) -> None:
+    """Only CUDA may replay once, and only before the consumer sees a segment."""
+    channel = FakeChannel()
+    engine = _engine(channel)
+    if stage == "cpu":
+        engine.unit["type"] = "CPU"
+    attempts = []
+    segment = {"event": "segment", "segment": {"start": 0.0, "end": 1.0, "text": "hola"}}
+
+    def stream(cmd: str, **kwargs: Any):
+        attempts.append((cmd, kwargs))
+        if len(attempts) == 2 and stage != "twice":
+            yield {"event": "info", "info": {"language": "es"}}
+            yield segment
+            return
+        if stage != "before_info":
+            yield {"event": "info", "info": {"language": "en"}}
+        if stage == "partial":
+            yield segment
+        channel._generation += 1
+        raise worker_channel.WorkerAborted("SIGABRT")
+
+    monkeypatch.setattr(channel, "stream", stream)
+    segments, info = engine.transcribe("/clip.wav", initial_prompt="test")
+    if stage in {"partial", "twice", "cpu"}:
+        with pytest.raises(worker_channel.WorkerAborted):
+            list(segments)
+        assert len(attempts) == (2 if stage == "twice" else 1)
+        return
+    assert [segment.text for segment in segments] == ["hola"]
+    assert info.language == "es"
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    assert [cmd for cmd, _ in channel.calls] == ["load_model", "engine_device"]
+
+
 class TestChannelRegistry:
     """One channel per engine type -- isolation relocates models, it must not copy them."""
 

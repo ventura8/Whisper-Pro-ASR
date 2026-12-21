@@ -116,6 +116,10 @@ class WorkerError(RuntimeError):
     """Raised when an isolated worker reports a failure, dies, or times out."""
 
 
+class WorkerAborted(WorkerError):
+    """The native runtime terminated the worker with SIGABRT."""
+
+
 class WorkerReportedError(WorkerError):
     """Raised when the worker itself reported a handler error, rather than dying.
 
@@ -378,8 +382,15 @@ class WorkerChannel:
             return conn.recv()
         except (EOFError, OSError) as exc:
             detail = self._death_detail()
+            aborted = self._native_abort()
             self._teardown_worker()
+            if aborted:
+                raise WorkerAborted(f"{self._log_tag} aborted during '{cmd}' (SIGABRT)") from exc
             raise self._error_cls(f"{self._log_tag} died during '{cmd}' ({detail}): {exc or 'pipe closed'}") from exc
+
+    def _native_abort(self) -> bool:
+        """Check the reaped process before teardown, preserving custom channel error types."""
+        return self._error_cls is WorkerError and getattr(self._state["process"], "exitcode", None) == -6
 
     def call_with_generation(self, cmd: str, **args: Any) -> tuple[Any, int]:
         """Send one command and return ``(result, generation)`` under a single lock hold.

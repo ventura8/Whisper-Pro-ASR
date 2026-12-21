@@ -204,3 +204,9 @@ Any code change touching the following MUST be validated against these rules:
 - Telemetry and history tests pass: all 7 status values appear correctly in aggregations.
 - No broken status payload fields.
 - Frontend tests pass with ≥90% lines/statements coverage (branches/functions pragmatic).
+
+## Exception triage
+
+Preserve exception objects via `exc_info` for HTTP 500 and engine initialization errors.
+Correlate Better Stack reports with task outcomes. An isolated CUDA abort may recover before any segment is emitted.
+Keep the retry bounded to one fresh worker and never replay partial output.
