@@ -418,7 +418,7 @@ def _convert_base(
         # Returning None would blame invalid media and discard the traceback.
         if isinstance(err, OSError):
             raise
-        logger.error("[%s] Media standardization failed: %s", tag, err)
+        logger.exception("[%s] Media standardization failed", tag)
         return None
 
 

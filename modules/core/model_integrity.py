@@ -12,11 +12,13 @@ import json
 import logging
 import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+_CT2_BINARY = "model.bin"
 
 # Minimum expected file sizes to detect empty/truncated model files (in bytes)
 MIN_CT2_BIN_BYTES = 10 * 1024 * 1024  # 10 MB
@@ -66,7 +68,7 @@ def verify_file_min_size(file_path: str | Path, min_bytes: int = 1) -> bool:
 
 
 def _has_ct2_binary(path: Path, min_bin_bytes: int) -> bool:
-    return verify_file_min_size(path / "model.bin", min_bin_bytes) or verify_file_min_size(path / "model.safetensors", min_bin_bytes)
+    return verify_file_min_size(path / _CT2_BINARY, min_bin_bytes) or verify_file_min_size(path / "model.safetensors", min_bin_bytes)
 
 
 def _ct2_problem(path: Path, min_bin_bytes: int, *, legacy: bool = False) -> str:
@@ -81,15 +83,15 @@ def _ct2_problem(path: Path, min_bin_bytes: int, *, legacy: bool = False) -> str
 
 
 def _ct2_weight_problem(path: Path) -> str:
-    if (path / "model.bin").is_file() or (path / "model.safetensors").is_file():
+    if (path / _CT2_BINARY).is_file() or (path / "model.safetensors").is_file():
         return "undersized or unreadable CT2 weights"
     return "missing CT2 weights"
 
 
 def _legacy_ct2_problem(path: Path, min_bin_bytes: int) -> str:
     """Official 80-bin exports use vocabulary.txt and the default feature extractor."""
-    if not verify_file_min_size(path / "model.bin", min_bin_bytes):
-        return "missing or undersized CT2 model.bin"
+    if not verify_file_min_size(path / _CT2_BINARY, min_bin_bytes):
+        return f"missing or undersized CT2 {_CT2_BINARY}"
     if not verify_file_min_size(path / "vocabulary.txt", 1):
         return "missing, empty or unreadable CT2 vocabulary.txt"
     return _ct2_config_problem(path, optional_preprocessor=True)
@@ -109,10 +111,11 @@ def _is_ct2_json_object(path: Path) -> bool:
         return False
 
 
-def _ct2_metadata_names(path: Path, optional_preprocessor: bool) -> tuple[str, ...]:
-    if optional_preprocessor and not os.path.lexists(path / "preprocessor_config.json"):
-        return "config.json", "tokenizer.json"
-    return "config.json", "preprocessor_config.json", "tokenizer.json"
+def _ct2_metadata_names(path: Path, optional_preprocessor: bool) -> Iterator[str]:
+    yield "config.json"
+    if not optional_preprocessor or os.path.lexists(path / "preprocessor_config.json"):
+        yield "preprocessor_config.json"
+    yield "tokenizer.json"
 
 
 def _ct2_config_problem(path: Path, *, optional_preprocessor: bool = False) -> str:

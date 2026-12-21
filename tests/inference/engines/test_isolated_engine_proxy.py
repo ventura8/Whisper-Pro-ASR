@@ -208,8 +208,9 @@ def test_partial_abort_does_not_retry_a_second_worker_failure() -> None:
     channel = FakeChannel()
     failure = worker_channel.WorkerAborted("second abort")
     retry = _partial_stream(channel, [_FIRST, _SECOND], failure)
+    remaining = _after_partial_abort(channel, retry)
     with pytest.raises(worker_channel.WorkerAborted) as caught:
-        next(_after_partial_abort(channel, retry))
+        next(remaining)
     assert caught.value is failure
     assert channel.closed == 2
 

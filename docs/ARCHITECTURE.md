@@ -17,7 +17,8 @@ The writer accepts up to 32 blocks of 8 KiB. When stderr stalls, further local o
 be dropped while each worker reader continues draining and can release its socket.
 The reporting hook strips paths from structured frames and retains module, function and
 line information. Server-side conversion setup failures preserve their cause for HTTP 500
-handling. A missing client input still follows the source lookup path.
+handling. Other standardization exceptions retain their traceback in the application
+log before conversion returns no result. A missing client input still follows the source lookup path.
 
 The ASR completion field `queue_sec` measures time from registration to the most recent
 hardware acquisition. It can include preprocessing and an earlier detection pass. Pauses

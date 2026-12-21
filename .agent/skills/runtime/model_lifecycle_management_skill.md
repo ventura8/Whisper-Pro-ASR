@@ -34,7 +34,7 @@ usable IR because the runtime image ships no `optimum-cli`. `scripts/preload_mod
 fails loudly there instead, which at build/provision time is the cheap outcome.
 
 - **Structural & Checksum Verification**: Models are validated before use:
-  - CTranslate2 generally requires `model.bin` or `model.safetensors` (>= 10 MB), `config.json`, `preprocessor_config.json`, and `tokenizer.json`. For the ten allowlisted 80-bin Systran exports and their short aliases require `model.bin`, `config.json`, `tokenizer.json` and `vocabulary.txt`. Only an absent preprocessor file is optional. Reject an empty file. Exercise cold and warm starts with a separate cache for each size.
+  - CTranslate2 generally requires `model.bin` or `model.safetensors` (>= 10 MB), `config.json`, `preprocessor_config.json`, and `tokenizer.json`. For the ten allowlisted 80-bin Systran exports and their short aliases require `model.bin`, `config.json`, `tokenizer.json` and `vocabulary.txt`. Only an absent preprocessor file is optional. Check every present metadata file for a valid JSON object, including optional preprocessing metadata. Reject dangling symlinks. Exercise cold and warm starts with a separate cache for each size.
   - OpenVINO (Intel Whisper): requires `openvino_encoder_model` and `openvino_decoder_model` XML/BIN pairs (>= 50 MB), `openvino_tokenizer` and `openvino_detokenizer` XML/BIN pairs, and `generation_config.json`.
   - UVR & Silero VAD: validated via minimum file size and SHA-256 checksums.
 - **Auto-Purge & Recovery Behavior**:

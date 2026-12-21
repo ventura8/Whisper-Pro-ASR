@@ -66,7 +66,7 @@ def record(stage: str, error: Exception) -> None:
         return
     line = error.__traceback__.tb_lineno if error.__traceback__ else 0
     name = type(error).__name__
-    detail = (name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name) else "Exception", line)
+    detail = (name if re.fullmatch(r"[A-Za-z_]\w{0,63}", name, re.ASCII) else "Exception", line)
     if _WORKER.is_set():
         with _LOCK:
             _PENDING[stage] = detail

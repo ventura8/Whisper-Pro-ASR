@@ -218,6 +218,7 @@ Correlate Better Stack reports with task outcomes. Test isolated CUDA aborts bef
 Keep the retry bounded to one fresh worker. Verify the complete delivered prefix before emitting new output.
 Reject changed or truncated prefixes and check that cancelling a retry releases the channel.
 For silent fallbacks, use `handled.record` with an allowlisted stage documented in `docs/OBSERVABILITY.md`.
+Keep diagnostic class names ASCII-only. Test replay failures on iteration separately from stream setup.
 Keep raw stderr and exception text out of these reports. Check opt-out, duplicate suppression, SDK envelopes
 and spawned worker recovery in `tests/monitoring/test_handled.py` and `test_error_reporting.py`.
 

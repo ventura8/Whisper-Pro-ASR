@@ -79,6 +79,8 @@ def test_missing_storage_is_normal_but_invalid_data_is_reported(tmp_path: Path, 
     assert io_utils.load_json_list_file(str(path)) is None
     assert "UnicodeDecodeError" in str(sdk.capture_event.call_args)
     assert "private" not in str(sdk.capture_event.call_args)
+    handled.record("uvr.load", type("Failureé", (Exception,), {})())
+    assert "Failureé" not in str(sdk.capture_event.call_args)
 
 
 def test_unknown_exception_name_and_capacity(sdk: Mock) -> None:
