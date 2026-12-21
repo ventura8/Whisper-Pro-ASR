@@ -12,6 +12,18 @@ The architecture is concurrency-first: deadlock/livelock safety and bounded prog
 
 ## 🧬 Module Ecosystem
 
+Native diagnostics classify worker output before offering it to a shared local writer.
+The writer accepts up to 32 blocks of 8 KiB. When stderr stalls, further local output can
+be dropped while each worker reader continues draining and can release its socket.
+The reporting hook strips paths from structured frames and retains module, function and
+line information. Server-side conversion setup failures preserve their cause for HTTP 500
+handling. A missing client input still follows the source lookup path.
+
+Dashboard task and resource bars use the document direction. Logical CSS edges position
+the fill and end marker, and RTL reverses the wave animation and visual gap. Percentage
+labels isolate their digits from surrounding bidirectional text. The Playwright dashboard
+fixture loads the same shared, page and M3 styles as the server.
+
 The provisioner and Faster-Whisper engine share a size-specific cache for the ten Systran
 80-bin exports and their short names. These exports use the default feature extractor
 when `preprocessor_config.json` is absent. Validation requires weights, tokenizer, config

@@ -314,6 +314,13 @@ def test_scrub_complete_authorization_header(scheme: str) -> None:
     assert error_reporting.redact(f"Authorization: {scheme} abc/def== failed") == "Authorization=[scrubbed] failed"
 
 
+def test_redact_dotted_directory_run_without_repeated_suffix_scans() -> None:
+    paths = "/a.b/ " * 8000
+    expected = "[path] " * 8000
+    message = f"open /a.b/My Movie.mkv then {paths}\nnext '/c.d/Private Folder' and /e.f/Other Clip.wav"
+    assert error_reporting.redact(message) == f"open [path] then {expected}\nnext '[path]' and [path]"
+
+
 def test_redact_long_word_run() -> None:
     words = "word " * 10000
     assert error_reporting.redact(words) == words
@@ -497,8 +504,26 @@ def test_real_sdk_scrubs_upload_paths_and_authorization_across_events() -> None:
         sdk.flush()
     finally:
         sdk.init(dsn=None)
-    assert len(memory.events()) == 2
-    assert hidden not in str(memory.events())
+    _assert_private_events(memory.events(), hidden)
+
+
+def _assert_private_events(events: list, hidden: str) -> None:
+    assert len(events) == 2
+    assert hidden not in str(events)
+    frames = events[0]["exception"]["values"][-1]["stacktrace"]["frames"]
+    assert frames[-1]["lineno"] > 0
+    assert all({"abs_path", "filename"}.isdisjoint(frame) for frame in frames)
+
+
+def test_before_send_strips_top_level_and_thread_frame_paths() -> None:
+    def stack() -> dict:
+        return {"frames": [{"abs_path": "/private/app.py", "filename": "folder/app.py", "package": "/private", "function": "run"}]}
+
+    event = {"stacktrace": stack(), "threads": {"values": [{"raw_stacktrace": stack(), "stacktrace": stack()}]}}
+    error_reporting.before_send(event, None)
+    assert event["stacktrace"]["frames"] == [{"function": "run"}]
+    assert event["threads"]["values"][0]["raw_stacktrace"] == event["stacktrace"]
+    assert event["threads"]["values"][0]["stacktrace"] == event["stacktrace"]
 
 
 def test_real_sdk_drops_client_ip_headers_from_request_context() -> None:

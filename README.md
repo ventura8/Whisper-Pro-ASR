@@ -142,6 +142,13 @@ Coverage measures `modules/`, `whisper_pro_asr.py` and `scripts/`. The last was 
 
 ## Frontend Quality Gates
 
+Dashboard progress follows the interface direction. The English interface fills from the left.
+An RTL document fills from the right, including the animated wave. Media filenames and the
+browser's locale do not set the direction. Playwright measures the task and resource bars
+at desktop and mobile widths in Chromium, Firefox and WebKit inside the Linux test image.
+The suite also exercises Playwright's Desktop Edge, Desktop Safari, iPhone 16, iPad Pro 11
+and Pixel 8 profiles. These emulate device settings and do not run the native operating systems.
+
 Dashboard UI quality is validated with ESLint, Stylelint, Vitest coverage gates, and mandatory Playwright E2E tests. All of these run exclusively inside the Docker test image via the repository's Docker quality wrapper — never directly on the host:
 
 ```bash

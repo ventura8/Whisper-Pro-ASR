@@ -3,6 +3,7 @@
 import contextlib
 import logging
 import os
+import queue
 import socket
 import sys
 import threading
@@ -43,6 +44,54 @@ def _entry(main: Callable, conn: Connection, output: socket.socket) -> None:
     main(conn)
 
 
+def _emit_local(block: bytes) -> None:
+    # A standalone handler bypasses root integrations. Raw native output must
+    # stay on the original local stderr and never become a breadcrumb.
+    local = logging.StreamHandler(sys.stderr)
+    local.terminator = ""
+    local.emit(logging.LogRecord("native", logging.INFO, "", 0, block.decode(errors="replace"), (), None))
+
+
+class _LocalForwarder:
+    """Share one bounded local sink across worker generations, even if stderr stalls."""
+
+    def __init__(self) -> None:
+        self._blocks: queue.Queue[bytes] = queue.Queue(maxsize=32)
+        self._start_lock = threading.Lock()
+        self._writer: threading.Thread | None = None
+
+    def start(self) -> bool:
+        """Start at most one writer and tolerate resource exhaustion during startup."""
+        with self._start_lock:
+            if self._writer is None or not self._writer.is_alive():
+                self._writer = threading.Thread(target=self._write, daemon=True, name="native-log-sink")
+                try:
+                    self._writer.start()
+                except RuntimeError:
+                    return False
+            return True
+
+    def offer(self, block: bytes) -> None:
+        """Drop local output under backpressure without interrupting classification."""
+        # Never retain an observer or its socket in the writer.
+        if not self.start():
+            return
+        with contextlib.suppress(queue.Full):
+            self._blocks.put_nowait(block)
+
+    def _write(self) -> None:
+        while True:
+            block = self._blocks.get()
+            try:
+                _emit_local(block)
+            finally:
+                self._blocks.task_done()
+                del block
+
+
+_LOCAL = _LocalForwarder()
+
+
 class NativeDiagnostics:
     """Drain independently of the RPC lock, including the final writes before abort()."""
 
@@ -73,10 +122,6 @@ class NativeDiagnostics:
             return process
 
     def _drain(self, source: socket.socket) -> None:
-        # A standalone handler bypasses root integrations. Raw native output must
-        # stay on the original local stderr and never become a breadcrumb.
-        local = logging.StreamHandler(sys.stderr)
-        local.terminator = ""
         tail = b""
         with source, contextlib.suppress(OSError):
             while not self._stop.is_set():
@@ -88,7 +133,7 @@ class NativeDiagnostics:
                     return
                 self.reason = classify(tail + block) or self.reason
                 tail = (tail + block)[-96:]
-                local.emit(logging.LogRecord("native", logging.INFO, "", 0, block.decode(errors="replace"), (), None))
+                _LOCAL.offer(block)
 
     def suffix(self) -> str:
         """Only append a reason when the native runtime identified one."""

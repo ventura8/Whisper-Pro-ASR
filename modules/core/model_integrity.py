@@ -8,6 +8,7 @@ detection, and automatic deletion + redownload helpers.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import shutil
@@ -89,12 +90,9 @@ def _legacy_ct2_problem(path: Path, min_bin_bytes: int) -> str:
     """Official 80-bin exports use vocabulary.txt and the default feature extractor."""
     if not verify_file_min_size(path / "model.bin", min_bin_bytes):
         return "missing or undersized CT2 model.bin"
-    for name in ("config.json", "tokenizer.json", "vocabulary.txt"):
-        if not verify_file_min_size(path / name, 1):
-            return f"missing, empty or unreadable CT2 {name}"
-    if os.path.lexists(path / "preprocessor_config.json"):
-        return _ct2_config_problem(path)
-    return ""
+    if not verify_file_min_size(path / "vocabulary.txt", 1):
+        return "missing, empty or unreadable CT2 vocabulary.txt"
+    return _ct2_config_problem(path, optional_preprocessor=True)
 
 
 def verify_legacy_ct2_dir(dir_path: str | Path) -> bool:
@@ -102,10 +100,27 @@ def verify_legacy_ct2_dir(dir_path: str | Path) -> bool:
     return not _ct2_problem(Path(dir_path), MIN_CT2_BIN_BYTES, legacy=True)
 
 
-def _ct2_config_problem(path: Path) -> str:
-    for name in ("config.json", "preprocessor_config.json", "tokenizer.json"):
+def _is_ct2_json_object(path: Path) -> bool:
+    """Reject truncated downloads and non-object JSON before selecting a cached export."""
+    try:
+        with path.open(encoding="utf-8") as handle:
+            return isinstance(json.load(handle), dict)
+    except (OSError, ValueError, RecursionError):
+        return False
+
+
+def _ct2_metadata_names(path: Path, optional_preprocessor: bool) -> tuple[str, ...]:
+    if optional_preprocessor and not os.path.lexists(path / "preprocessor_config.json"):
+        return "config.json", "tokenizer.json"
+    return "config.json", "preprocessor_config.json", "tokenizer.json"
+
+
+def _ct2_config_problem(path: Path, *, optional_preprocessor: bool = False) -> str:
+    for name in _ct2_metadata_names(path, optional_preprocessor):
         if not verify_file_min_size(path / name, 1):
             return f"missing, empty or unreadable CT2 {name}"
+        if not _is_ct2_json_object(path / name):
+            return f"invalid CT2 JSON object in {name}"
     return ""
 
 

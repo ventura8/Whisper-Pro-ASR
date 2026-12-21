@@ -404,7 +404,7 @@ class WorkerChannel:
                 self._reject_if_shutdown_requested(cmd)
                 raise self._error_cls(f"{self._log_tag} worker timed out after {self._call_timeout_sec}s during '{cmd}'")
             message = conn.recv()
-            self._handled.update(message.pop("_handled", {}))
+            self._collect_handled(message)
             return message
         except (EOFError, OSError) as exc:
             detail = self._death_detail()
@@ -414,6 +414,11 @@ class WorkerChannel:
             if aborted:
                 raise WorkerAborted(f"{self._log_tag} aborted during '{cmd}' (SIGABRT){suffix}") from exc
             raise self._error_cls(f"{self._log_tag} died during '{cmd}' ({detail}){suffix}: {exc or 'pipe closed'}") from exc
+
+    def _collect_handled(self, message: Any) -> None:
+        """Buffer diagnostics even on discarded ticks. Delivery waits for lock release."""
+        if isinstance(message, dict):
+            self._handled.update(message.pop("_handled", {}))
 
     def _native_abort(self) -> bool:
         """Check the reaped process before teardown, preserving custom channel error types."""
@@ -432,7 +437,12 @@ class WorkerChannel:
             self._send_request(cmd, args, stream=False)
             response = self._receive(cmd)
             if not response.get("ok"):
-                raise self._reported_error_cls(response.get("error", f"Unknown {self._log_tag} worker error"))
+                error = self._reported_error_cls(response.get("error", f"Unknown {self._log_tag} worker error"))
+                if frames := response.get("_load_frames"):
+                    # Exception notes reach traceback logging and the SDK without
+                    # changing str(error), which also feeds the dashboard.
+                    error.add_note("Worker load traceback: " + " -> ".join(frames))
+                raise error
             return response.get("result"), self._state["generation"]
 
     def call(self, cmd: str, **args: Any) -> Any:
@@ -528,6 +538,7 @@ class WorkerChannel:
         deadline = time.monotonic() + _ABANDON_DRAIN_TIMEOUT_SEC
         while time.monotonic() < deadline:
             received, message = _poll_once(conn, deadline)
+            self._collect_handled(message)
             outcome = _drain_outcome(received, message)
             if outcome is not None:
                 return outcome

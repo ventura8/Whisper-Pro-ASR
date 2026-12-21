@@ -715,7 +715,8 @@ function readManifestLines(fileName) {
 
 function buildDashboardHtml() {
   let html = read("dashboard.html");
-  const css = read("dashboard.css");
+  // Match template_loader.load_page_html_and_css, including the final progress mask.
+  const css = ["responsive_shared.css", "dashboard.css", "m3_expressive.css"].map(read).join("\n\n");
   const jsBundle = readManifestLines("dashboard_js_files.txt")
     .map((name) => read(name))
     .join("\n\n");

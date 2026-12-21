@@ -49,7 +49,10 @@ _SCRUBBED_KEYS = ("authorization", "x-api-key", "api_key", "admin_api_key", "coo
 _PATH_START = r"(?:[A-Za-z]:|\.{1,2})?[\\/]"
 # OSError quotes the whole filename. Use that boundary even for extensionless paths with spaces.
 _QUOTED_PATH_RE = re.compile(r"""(['"])""" + _PATH_START + r"""[^\r\n]*?\1""")
-_PATH_RE = re.compile(r"(?<![\w.])" + _PATH_START + r"""(?:[^'"\n]*?\.[A-Za-z0-9]{1,5}\b(?![\\/.])|[^\s'"]+)""")
+_PATH_FRAGMENT_RE = re.compile(r"""[^'"\n]+""")
+_PATH_PREFIX_RE = re.compile(r"(?<![\w.])" + _PATH_START)
+_PATH_EXTENSION_RE = re.compile(r"\.[A-Za-z0-9]{1,5}\b(?![\\/.])")
+_PATH_TOKEN_RE = re.compile(_PATH_PREFIX_RE.pattern + r"\S+")
 # Bare media/subtitle file names ("private-interview.wav") with no directory in front.
 # Spaces are allowed so a task_ctx value like "My Movie.mkv" is removed whole.
 _FILENAME_RE = re.compile(
@@ -127,6 +130,25 @@ def _scrub(mapping: Any) -> None:
         mapping[key] = _scrubbed_value(key, mapping[key])
 
 
+def _redact_path_fragment(match: re.Match[str]) -> str:
+    """Scan once between quotes or newlines, consuming each extension as we find it."""
+    fragment = match.group()
+    pieces = []
+    start = 0
+    while prefix := _PATH_PREFIX_RE.search(fragment, start):
+        extension = _PATH_EXTENSION_RE.search(fragment, prefix.end())
+        if extension is None:
+            # No later path can have an extension either. Redact every remaining token
+            # in one pass so repeated dotted directories never rescan the same suffix.
+            pieces.append(_PATH_TOKEN_RE.sub("[path]", fragment[start:]))
+            return "".join(pieces)
+        path_start = prefix.start()
+        pieces.extend((fragment[start:path_start], "[path]"))
+        start = extension.end()
+    pieces.append(fragment[start:])
+    return "".join(pieces)
+
+
 def redact(text: Any) -> str:
     """Remove file paths and key=value secrets from free text."""
     # IPs first: a route plus a dotted address can otherwise look like one path
@@ -134,7 +156,7 @@ def redact(text: Any) -> str:
     cleaned = _IP_RE.sub("[ip]", str(text))
     cleaned = _AUTH_RE.sub(r"\1=[scrubbed]", cleaned)
     cleaned = _QUOTED_PATH_RE.sub(r"\1[path]\1", cleaned)
-    cleaned = _PATH_RE.sub("[path]", cleaned)
+    cleaned = _PATH_FRAGMENT_RE.sub(_redact_path_fragment, cleaned)
     cleaned = _FILENAME_RE.sub("[file]", cleaned)
     return _SECRET_RE.sub(lambda match: f"{match.group(1)}=[scrubbed]", cleaned)
 
@@ -168,6 +190,26 @@ def _redact_value(exc: Any) -> None:
 def _redact_exceptions(event: dict[str, Any]) -> None:
     for exc in (event.get("exception") or {}).get("values") or []:
         _redact_value(exc)
+
+
+def _mapping_items(container: Any, key: str) -> list[dict[str, Any]]:
+    items = container.get(key) if isinstance(container, dict) else None
+    return [item for item in (items or ()) if isinstance(item, dict)]
+
+
+def _redact_stacks(item: dict[str, Any]) -> None:
+    """Keep module, function and line for diagnosis without exposing deployment paths."""
+    for key in ("stacktrace", "raw_stacktrace"):
+        for frame in _mapping_items(item.get(key), "frames"):
+            for field in ("abs_path", "filename", "package"):
+                frame.pop(field, None)
+
+
+def _redact_frame_paths(event: dict[str, Any]) -> None:
+    _redact_stacks(event)
+    for section in ("exception", "threads"):
+        for item in _mapping_items(event.get(section), "values"):
+            _redact_stacks(item)
 
 
 def _redact_message(event: dict[str, Any]) -> None:
@@ -212,6 +254,7 @@ def before_send(event: dict[str, Any], _hint: Any) -> Optional[dict[str, Any]]:
     _scrub(event.get("extra"))
     _redact_breadcrumbs(event)
     _redact_exceptions(event)
+    _redact_frame_paths(event)
     _redact_message(event)
     _redact_tags(event)
     return event

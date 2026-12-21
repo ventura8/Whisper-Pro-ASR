@@ -1,5 +1,12 @@
 # Agent Instructions
 
+Exercise cancellation drains and stalled native logging when changing worker diagnostics.
+Preserve the distinction between missing input (404) and missing server resources (500).
+
+For progress changes, preserve the document's reading direction through live status updates.
+Run the Docker frontend gate with Chromium, Firefox and WebKit installed. Measure the fill
+and wave in both directions. Browser-engine tests on Linux do not establish native OS coverage.
+
 When modifying CTranslate2 provisioning, verify legacy 80-bin exports and strict large-v3 validation separately. Check that selecting another size preserves the default cache.
 
 For multipart uploads, preserve storage exceptions through the HTTP 500 handler and verify that cancellation cannot retry a write. Exercise both ASR and language detection. Check redaction on the serialized error event, including quoted paths and Authorization headers.

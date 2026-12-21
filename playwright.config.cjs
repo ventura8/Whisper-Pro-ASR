@@ -1,4 +1,17 @@
-const { defineConfig } = require("@playwright/test");
+const { defineConfig, devices } = require("@playwright/test");
+
+const directionSpec = "**/dashboard-progress-direction.spec.cjs";
+
+function directionProfile(name) {
+  const device = devices[name];
+  return {
+    name,
+    testMatch: directionSpec,
+    grep: device.isMobile ? /@mobile/ : /@desktop/,
+    metadata: { deviceName: name },
+    use: { ...device, browserName: device.defaultBrowserType },
+  };
+}
 
 module.exports = defineConfig({
   testDir: "tests/e2e",
@@ -10,6 +23,15 @@ module.exports = defineConfig({
   fullyParallel: false,
   retries: process.env.CI ? 1 : 0,
   workers: 1,
+  projects: [
+    { name: "chromium", use: { browserName: "chromium" } },
+    ...["firefox", "webkit"].map((browserName) => ({
+      name: browserName,
+      testMatch: directionSpec,
+      use: { browserName },
+    })),
+    ...["Desktop Edge", "Desktop Safari", "iPhone 16", "iPad Pro 11", "Pixel 8"].map(directionProfile),
+  ],
   reporter: process.env.CI
     ? [["list", { printSteps: true }], ["html", { open: "never" }]]
     : [["list", { printSteps: true }]],

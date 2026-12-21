@@ -742,6 +742,14 @@ docker compose logs -f
 
 ## Watch JS E2E In A Real Browser
 
+The Docker test image includes Chromium, Firefox and WebKit. The fixture suite runs progress
+direction checks in all three engines. To focus on them, run
+`docker run --rm whisper-pro-asr-test npx playwright test tests/e2e/dashboard-progress-direction.spec.cjs`
+after rebuilding the test target. Desktop and mobile viewport tests run on Linux.
+To test one profile, append `--project="iPhone 16"`, `--project="iPad Pro 11"`,
+`--project="Pixel 8"`, `--project="Desktop Edge"` or `--project="Desktop Safari"`.
+The device projects preserve the preset screen and scale and verify touch delivery on mobile.
+
 Use the headed Playwright helpers to see test steps live in Chromium.
 
 Linux/macOS (sh):

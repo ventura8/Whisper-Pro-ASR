@@ -39,6 +39,12 @@ def _run_convert_to_wav(
         return clean_wav, None
     # Let storage errors escape to the route's sanitized error handler with their
     # original traceback. A failed temp-file allocation says nothing about the media.
+    except FileNotFoundError as exc:
+        # A disappearing source is a 404. A missing output directory or FFmpeg
+        # executable belongs to the service, even though the OS reports ENOENT.
+        if exc.filename == source_path:
+            raise
+        raise RuntimeError("Audio conversion infrastructure unavailable") from exc
     except (RuntimeError, ValueError) as exc:
         # The path and FFmpeg's message (which quotes the path) stay at DEBUG: INFO+ lines become
         # Sentry breadcrumbs when SENTRY_DSN is set, and file names must never leave the process.

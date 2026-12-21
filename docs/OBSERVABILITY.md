@@ -33,12 +33,18 @@ Each SDK event is tagged with the release `whisper-pro-asr@<VERSION>`. At startu
 
 ## What is captured
 
-From v1.6.4, HTTP 500 and engine initialization logs carry the original exception and traceback.
+From v1.6.4, HTTP 500 and engine initialization logs carry the caught exception and traceback.
+For isolated model loads, the parent also attaches up to eight worker module, function and
+line locations. No worker source text, local variables or absolute paths are sent in these
+locations. The reporting hook removes file and package paths from structured stack frames.
 A `WorkerAborted` event can precede a successful task when isolated Faster-Whisper retries a CUDA abort.
 Correlate the timestamp and release with `task.failed` and the HTTP error ID before counting failures.
 On POSIX, the isolated Faster-Whisper worker also forwards stderr locally. When the worker dies during a receive,
 the parent can attach a recognized CUDA, cuBLAS or cuDNN failure category to the exception.
-The observer never uploads raw stderr. Output can be lost under backpressure or if the observer cannot start.
+The observer never uploads raw stderr. Its shared local writer buffers at most 32 blocks.
+Output can be lost under backpressure or if the observer cannot start. A blocked local writer
+does not hold the worker's diagnostic socket. Handled fallback metadata is collected even
+when the parent is draining a cancelled stream, then reported outside the channel lock.
 Use local container logs for full native diagnostics.
 
 ### Handled failures

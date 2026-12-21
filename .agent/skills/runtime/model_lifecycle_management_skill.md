@@ -6,6 +6,8 @@ This skill documents the configuration, lifecycle stages, and verification metho
 
 Keep alternate repositories isolated from the default weights. Test that a device failure
 while loading a prevalidated model cannot delete an unrelated Hub snapshot.
+Parse CT2 configuration, tokenizer and applicable preprocessing metadata as UTF-8 JSON
+objects before selecting an export. Recheck cache repair and warm reuse on real weights.
 
 Prevent memory exhaustion and GPU/NPU/RAM leaks by configuring, verifying, and testing the system's memory release mechanisms (`AGGRESSIVE_OFFLOAD` and `MODEL_IDLE_TIMEOUT`).
 
