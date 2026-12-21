@@ -36,7 +36,27 @@ Each event is tagged with the release `whisper-pro-asr@<VERSION>`. At startup, g
 From v1.6.4, HTTP 500 and engine initialization logs carry the original exception and traceback.
 A `WorkerAborted` event can precede a successful task when isolated Faster-Whisper retries a CUDA abort.
 Correlate the timestamp and release with `task.failed` and the HTTP error ID before counting failures.
-Check container stderr for the native runtime message. The parent sees the exit signal only.
+On POSIX, the isolated Faster-Whisper worker also forwards stderr locally. When the worker dies during a receive,
+the parent can attach a recognized CUDA, cuBLAS or cuDNN failure category to the exception.
+The observer never uploads raw stderr. Output can be lost under backpressure or if the observer cannot start.
+Use local container logs for full native diagnostics.
+
+### Handled failures
+
+Filter Better Stack Errors by `fallback_stage` and warning level to find recoverable failures.
+Each event carries the exception class and a `catch_line` tag (zero if there is no traceback).
+Events omit the exception message, request, breadcrumbs and local variables. They follow the Errors opt-out.
+The application limits these reports to one per stage and exception class per five minutes per process,
+with 128 recent combinations retained. A warning can accompany a successful request.
+
+| Area | Stages |
+| --- | --- |
+| Vocal separation | `uvr.load`, `uvr.onnx_setup`, `uvr.disk_full`, `uvr.cpu_retry`, `uvr.original_audio`, `uvr.worker_retry` |
+| Speech processing | `vad.analysis`, `gap.language`, `gap.scan`, `gap.extract`, `gap.decode`, `diarization.fallback` |
+| Lifecycle | `engine.unload`, `uvr.unload`, `engine.shutdown`, `uvr.shutdown` |
+| Uploads and persistence | `upload.async_write`, `upload.sync_write`, `storage.cleanup`, `storage.read`, `storage.history_import`, `storage.analytics_read` |
+
+### Other reports
 
 - **Crashes**: unhandled FastAPI exceptions and `logger.error(...)` records, through the SDK's FastAPI integration and the logging integration configured above. If `sdk.init()` itself fails, an error is logged and the service starts without reporting.
 - **Analytics events**: the catalog below. Each event is a message whose `event` tag holds the event name, plus one tag per property. The same event is also written as a structured Better Stack Logs line. Info-level events (`app.started`, `task.completed`, `task.preempted`, `engine.device_unavailable`) and error-level events (`task.failed`, `engine.init_failed`, `dashboard.js_error`) are all sent to Better Stack. Client 4xx failures are logged at WARNING and are not sent as `task.failed`.

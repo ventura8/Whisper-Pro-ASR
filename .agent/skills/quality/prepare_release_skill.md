@@ -79,6 +79,11 @@ GitHub Release automatically via the preinstalled `gh` CLI
 file as release notes (not auto-generated notes). Tags that don't match
 `vMAJOR.MINOR.PATCH` fail validation before release creation.
 
+For 1.6.4, hold publication until Better Stack, GitHub issues, unresolved PR threads
+and SonarCloud show zero open findings. Check the release commit and record unavailable
+scanners separately. A local fix requires verification before counting an issue as resolved.
+Distinguish informational events from failures and correlate duplicate crash reports.
+
 Tag only a commit that is already on `main` and that `main`'s own SonarQube Cloud
 analysis has covered with a passing quality gate. The tag run does not scan (tag
 analysis is not available on this plan -- scanning one failed the gate poll with

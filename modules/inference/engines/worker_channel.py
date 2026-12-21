@@ -43,6 +43,9 @@ from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
 from typing import Any, Optional
 
+from modules.inference.engines import native_diagnostics
+from modules.monitoring import handled
+
 logger = logging.getLogger(__name__)
 
 _CTX = multiprocessing.get_context("spawn")
@@ -160,6 +163,8 @@ class WorkerChannel:
         lock_warn_sec: float = 5.0,
     ) -> None:
         self._worker_main = worker_main
+        self._native = native_diagnostics.NativeDiagnostics()
+        self._handled: dict[str, tuple[str, int]] = {}
         self._name = name
         self._log_tag = log_tag
         self._error_cls = error_cls
@@ -204,7 +209,9 @@ class WorkerChannel:
         try:
             yield
         finally:
+            batch, self._handled = self._handled, {}
             self._lock.release()
+            handled.deliver(batch)
 
     # --- lifecycle ---------------------------------------------------------------
 
@@ -250,9 +257,14 @@ class WorkerChannel:
             self._teardown_worker()
 
         parent_conn, child_conn = _CTX.Pipe()
-        process = _CTX.Process(target=self._worker_main, args=(child_conn,), daemon=True, name=self._name)
-        process.start()
-        child_conn.close()
+        try:
+            process = self._start_process(child_conn)
+        except BaseException:
+            parent_conn.close()
+            self._native.finish()
+            raise
+        finally:
+            child_conn.close()
         self._state["process"] = process
         self._state["conn"] = parent_conn
         logger.info(
@@ -261,6 +273,16 @@ class WorkerChannel:
             process.pid,
             self._state["generation"],
         )
+
+    def _start_process(self, child: Connection) -> BaseProcess:
+        if self._name == "faster_whisper-worker":
+            self._native = native_diagnostics.NativeDiagnostics()
+            observed = self._native.start(_CTX, self._worker_main, child, self._name)
+            if observed is not None:
+                return observed
+        process = _CTX.Process(target=self._worker_main, args=(child,), daemon=True, name=self._name)
+        process.start()
+        return process
 
     def _close_connection(self, conn: Optional[Connection]) -> None:
         if conn is None:
@@ -287,6 +309,7 @@ class WorkerChannel:
         """
         self._close_connection(self._state["conn"])
         self._terminate_process(self._state["process"])
+        self._native.finish()
         self._state["process"] = None
         self._state["conn"] = None
         self._state["generation"] += 1
@@ -332,6 +355,7 @@ class WorkerChannel:
         BrokenPipeError -- so the teardown lives here too rather than only around recv.
         """
         request_id = next(self._request_ids)
+        self._native.reason = ""
         conn = self._state["conn"]
         try:
             conn.send({"id": request_id, "cmd": cmd, "args": args, "stream": stream})
@@ -379,14 +403,17 @@ class WorkerChannel:
                 self._teardown_worker()
                 self._reject_if_shutdown_requested(cmd)
                 raise self._error_cls(f"{self._log_tag} worker timed out after {self._call_timeout_sec}s during '{cmd}'")
-            return conn.recv()
+            message = conn.recv()
+            self._handled.update(message.pop("_handled", {}))
+            return message
         except (EOFError, OSError) as exc:
             detail = self._death_detail()
             aborted = self._native_abort()
             self._teardown_worker()
+            suffix = self._native.suffix()
             if aborted:
-                raise WorkerAborted(f"{self._log_tag} aborted during '{cmd}' (SIGABRT)") from exc
-            raise self._error_cls(f"{self._log_tag} died during '{cmd}' ({detail}): {exc or 'pipe closed'}") from exc
+                raise WorkerAborted(f"{self._log_tag} aborted during '{cmd}' (SIGABRT){suffix}") from exc
+            raise self._error_cls(f"{self._log_tag} died during '{cmd}' ({detail}){suffix}: {exc or 'pipe closed'}") from exc
 
     def _native_abort(self) -> bool:
         """Check the reaped process before teardown, preserving custom channel error types."""

@@ -23,7 +23,8 @@ def test_a_sliver_past_a_window_is_padded_to_the_next_window():
     assert len(window_audio) == 150 * 16000
     assert original == (120 * 16000 + 171) / 16000
     real = len(audio)
-    assert window_audio[:real].all() and not window_audio[real:].any()
+    assert window_audio[:real].all()
+    assert not window_audio[real:].any()
 
 
 def test_whole_windows_are_left_alone():
@@ -51,7 +52,8 @@ def test_chunks_and_words_starting_in_the_padding_are_dropped_and_ends_held():
 
 def test_a_result_without_words_keeps_none():
     out = intel_window_pad.trimmed(SimpleNamespace(chunks=[_chunk(0.0, 1.0)], words=None, language=None), 2.0)
-    assert out.words is None and len(out.chunks) == 1
+    assert out.words is None
+    assert len(out.chunks) == 1
 
 
 def test_generate_decodes_padded_audio_and_returns_the_trimmed_result():

@@ -111,7 +111,7 @@ def build_pipeline(ov_genai: Any, model_path: str, device: str) -> Any:
     try:
         pipeline = ov_genai.WhisperPipeline(model_path, device, **properties)
     except (RuntimeError, ValueError) as e:
-        logger.error("[Intel] Could not build a word-timestamp pipeline on %s (%s); building one without.", device, e)
+        logger.exception("[Intel] Could not build a word-timestamp pipeline on %s (%s); building one without.", device, e)
         return ov_genai.WhisperPipeline(model_path, device)
     logger.info("[Intel] Word timestamps enabled on %s.", device)
     return pipeline

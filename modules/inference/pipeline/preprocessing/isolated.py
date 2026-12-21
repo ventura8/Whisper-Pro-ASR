@@ -19,6 +19,7 @@ from typing import Any, Optional
 from modules.core import config_paths
 from modules.inference.engines import worker_channel, worker_runtime
 from modules.inference.pipeline import preprocessing_worker
+from modules.monitoring import handled
 
 logger = logging.getLogger(__name__)
 
@@ -211,6 +212,7 @@ class IsolatedPreprocessor:
         except worker_channel.WorkerReportedError:
             raise
         except worker_channel.WorkerError as exc:
+            handled.record("uvr.worker_retry", exc)
             logger.warning("[Isolated] UVR %s worker died (%s); retrying once on a fresh worker.", self._device_type, exc)
             self._handle = None
             self._state_cache = {"loaded": False, "providers": []}

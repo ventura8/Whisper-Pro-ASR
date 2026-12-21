@@ -396,7 +396,7 @@
 
     .swagger-ui .bg-inherit, .swagger-ui .hover-bg-inherit:focus, .swagger-ui .hover-bg-inherit:hover { background-color: inherit; }
 
-    .swagger-ui .shadow-hover { transition: all .5s cubic-bezier(.165, .84, .44, 1) 0s; }
+.swagger-ui .shadow-hover { transition: box-shadow .5s cubic-bezier(.165, .84, .44, 1) 0s; }
 
     .swagger-ui .shadow-hover::after {
         border-radius: inherit;
@@ -427,10 +427,10 @@
 .swagger-ui .opblock-tag {
         border-bottom: 1px solid rgba(58, 64, 80, .3);
         color: #b5bac9;
-        transition: all .2s ease 0s;
+        transition: background-color .2s ease 0s, color .2s ease 0s;
     }
 
-    .swagger-ui .opblock-tag svg, .swagger-ui section.models h4 svg { transition: all .4s ease 0s; }
+    .swagger-ui .opblock-tag svg, .swagger-ui section.models h4 svg { transition: transform .4s ease 0s; }
 
     .swagger-ui .opblock {
         border: 1px solid #000;

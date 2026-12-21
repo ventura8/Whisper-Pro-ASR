@@ -20,6 +20,7 @@ import sys
 from modules.core import config, utils
 from modules.inference import scheduler
 from modules.inference.pipeline import onnx_session_watch, openvino_provider_dispatch, openvino_resolver
+from modules.monitoring import handled
 
 from . import execution as preprocessing_execution
 from . import init_locks, isolation_policy
@@ -214,13 +215,7 @@ def _candidate_output_dirs() -> list[str]:
         tempfile.gettempdir(),
     ]
 
-    seen = set()
-    unique_candidates = []
-    for candidate in candidates:
-        if candidate not in seen:
-            seen.add(candidate)
-            unique_candidates.append(candidate)
-    return unique_candidates
+    return list(dict.fromkeys(candidates))
 
 
 def _separate_with_fallback(sep, sep_factory, audio_path, yield_cb=None):
@@ -356,6 +351,7 @@ class PreprocessingManager:
             separator.load_model(config.VOCAL_SEPARATION_MODEL)
         except (RuntimeError, ValueError, ImportError, OSError, TypeError, AttributeError, KeyError) as e:
             if getattr(separator, "onnx_execution_provider", None) != ["CPUExecutionProvider"]:
+                handled.record("uvr.load", e)
                 logger.warning(
                     "[UVR] Accelerator '%s' (providers: %s) failed to load model: %s (type: %s); falling back to CPU mode",
                     self._device_id,
@@ -388,6 +384,7 @@ class PreprocessingManager:
             try:
                 separator.load_model(config.VOCAL_SEPARATION_MODEL)
             except (RuntimeError, ValueError, ImportError, OSError, TypeError, AttributeError, KeyError) as e:
+                handled.record("uvr.load", e)
                 if self._retry_openvino_separator_load(separator, e):
                     return
                 logger.warning(
@@ -524,6 +521,7 @@ class PreprocessingManager:
     def _handle_preprocess_error(self, audio_path, yield_cb, error: Exception, stage=_DEFAULT_STAGE):
         if isinstance(error, UVRAcceleratorUnavailableError) or self._should_cpu_fallback(error):
             return self._run_cpu_fallback(audio_path, yield_cb, error, stage=stage)
+        handled.record("uvr.original_audio", error)
         logger.error("[UVR] Processing failed on %s: %s", self._device_id, error)
         return audio_path
 
@@ -535,6 +533,7 @@ class PreprocessingManager:
         return True
 
     def _run_cpu_fallback(self, audio_path, yield_cb, error: Exception, stage=_DEFAULT_STAGE):
+        handled.record("uvr.cpu_retry", error)
         logger.warning("[UVR] Falling back to CPU preprocessing after %s failed: %s", self._device_id, error)
         original_device_id = self._device_id
         original_device_type = self._device_type
@@ -544,6 +543,7 @@ class PreprocessingManager:
         try:
             return self._run_preprocess_pipeline(audio_path, yield_cb=yield_cb, stage=stage)
         except (AttributeError, ImportError, OSError, RuntimeError, TypeError, ValueError) as cpu_error:
+            handled.record("uvr.original_audio", cpu_error)
             logger.exception("[UVR] CPU fallback preprocessing failed: %s", cpu_error)
             return audio_path
         finally:

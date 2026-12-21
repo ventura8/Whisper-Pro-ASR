@@ -43,10 +43,10 @@ def test_context_options_win():
     assert openvino_resolver.session_openvino_options(OV, None, ctx) is ctx
 
 
-def test_remembered_request_fills_a_session_built_outside_the_context(caplog):
+def test_remembered_request_fills_a_session_built_outside_the_context(caplog, monkeypatch):
     """A session asking for OpenVINO with no device gets the device requested earlier, with a warning."""
     openvino_resolver.set_openvino_context_options([{"device_type": "GPU.0", "num_streams": "1"}])
-    utils.THREAD_CONTEXT.ov_options = None  # the context the session is built in has nothing
+    monkeypatch.setattr(utils.THREAD_CONTEXT, "ov_options", None)  # the context the session is built in has nothing
     with caplog.at_level(logging.WARNING):
         options = openvino_resolver.session_openvino_options(OV, None, None)
     assert options["device_type"] == "GPU.0"
@@ -123,7 +123,7 @@ def test_report_reads_an_explicit_request_from_the_provider_entry(caplog):
     assert "GPU.0 was requested but the ONNX session runs on CPUExecutionProvider" in caplog.text
 
 
-def test_remembered_fallback_does_not_disable_the_family():
+def test_remembered_fallback_does_not_disable_the_family(monkeypatch):
     """A CPU fallback of a session filled from the remembered request does not mark GPU unavailable."""
 
     class FailingSession:
@@ -140,7 +140,7 @@ def test_remembered_fallback_does_not_disable_the_family():
     fake_ort.InferenceSession = FailingSession
     helpers.apply_onnx_optimizations(mock.MagicMock(ort=fake_ort))
     openvino_resolver.set_openvino_context_options([{"device_type": "GPU"}])
-    utils.THREAD_CONTEXT.ov_options = None
+    monkeypatch.setattr(utils.THREAD_CONTEXT, "ov_options", None)
     session = FailingSession("model.onnx", providers=OV)
     assert session.args[3][0]["device_type"] == "GPU"
     assert openvino_resolver.is_openvino_family_disabled("GPU") is False
@@ -157,7 +157,7 @@ def test_one_warning_when_the_context_request_falls_back(caplog):
     assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
 
 
-def test_patched_session_gets_the_remembered_device(caplog):
+def test_patched_session_gets_the_remembered_device(caplog, monkeypatch):
     """End to end through the patched InferenceSession: the device reaches the EP and is logged."""
     seen = {}
 
@@ -175,7 +175,7 @@ def test_patched_session_gets_the_remembered_device(caplog):
     fake_ort.InferenceSession = FakeSession
     helpers.apply_onnx_optimizations(mock.MagicMock(ort=fake_ort))
     openvino_resolver.set_openvino_context_options([{"device_type": "GPU", "num_streams": "1"}])
-    utils.THREAD_CONTEXT.ov_options = None
+    monkeypatch.setattr(utils.THREAD_CONTEXT, "ov_options", None)
     with caplog.at_level(logging.INFO):
         FakeSession("model.onnx", providers=OV)
     assert seen["provider_options"][0]["device_type"] == "GPU"

@@ -43,6 +43,11 @@ When code/process changes impact agent guidance:
 
 Do not close any task until all impacted documentation and agent assets are synchronized with the work just completed.
 
+## Exception reporting
+
+Keep the SDK in the parent. Send only bounded handled-failure metadata over worker replies.
+Release channel locks before submitting diagnostics. Validate native crash recovery with an isolated worker and telemetry disabled.
+
 ## Hardware Validation After Every Review Wave (Mandatory)
 
 A review wave (CodeRabbit or otherwise) is **not finished when the mocked suite is green**.

@@ -210,3 +210,6 @@ Any code change touching the following MUST be validated against these rules:
 Preserve exception objects via `exc_info` for HTTP 500 and engine initialization errors.
 Correlate Better Stack reports with task outcomes. An isolated CUDA abort may recover before any segment is emitted.
 Keep the retry bounded to one fresh worker and never replay partial output.
+For silent fallbacks, use `handled.record` with an allowlisted stage documented in `docs/OBSERVABILITY.md`.
+Keep raw stderr and exception text out of these reports. Check opt-out, duplicate suppression, SDK envelopes
+and spawned worker recovery in `tests/monitoring/test_handled.py` and `test_error_reporting.py`.

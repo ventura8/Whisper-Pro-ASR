@@ -568,6 +568,12 @@ Generation is idempotent and content-addressed; see
 `tests/e2e/fixtures/audio_matrix/README.md`. `python3 scripts/generate_audio_matrix.py
 verify` prints language coverage, including the languages Piper has no voice for.
 
+If `mix_en_fr` fails the `fr_FR-siwis-medium` checksum, use the
+[Piper v1.0.0 voice and sidecar](https://huggingface.co/rhasspy/piper-voices/tree/v1.0.0/fr/fr_FR/siwis/medium)
+in `test_data/audio_matrix/voices/`. Verify both against that revision's `voices.json`
+before regenerating. The current upstream voice differs from the calibrated fixture.
+Keep the manifest checksum intact.
+
 Expectations are **data, not code**: each clip's manifest entry carries its tier, its
 expected words, its acceptable detection codes and an optional `xfail_reason`. Tier A
 asserts both transcript content and detected language; tier B (the long tail) asserts the

@@ -116,7 +116,7 @@ def _scrubbed_value(key: Any, value: Any) -> Any:
 def _scrub(mapping: Any) -> None:
     if not isinstance(mapping, dict):
         return
-    for key in list(mapping):
+    for key in mapping:
         mapping[key] = _scrubbed_value(key, mapping[key])
 
 
@@ -192,6 +192,12 @@ def _safe_headers(headers: dict[str, Any]) -> dict[str, Any]:
 
 def before_send(event: dict[str, Any], _hint: Any) -> Optional[dict[str, Any]]:
     """Drop request bodies, secrets and file paths before an event leaves the process."""
+    tags = event.get("tags")
+    if isinstance(tags, dict) and tags.get("fallback_stage"):
+        # A recovered failure may run after request-specific logs, or on another
+        # task's cleanup thread. Do not attribute either context to the fallback.
+        for key in ("request", "breadcrumbs", "extra", "transaction"):
+            event.pop(key, None)
     _scrub_request(event.get("request"))
     event.pop("user", None)
     _scrub(event.get("extra"))
@@ -308,7 +314,7 @@ def _start(dsn: str) -> bool:
     try:
         sdk.init(**_init_options(dsn, _STATE["version"], sentry_logging))
     except _ANY_EXCEPTION as exc:  # a reporting misconfiguration must never stop the service
-        logger.error("[Sentry] Initialisation failed; crash reporting disabled: %s", exc)
+        logger.exception("[Sentry] Initialisation failed; crash reporting disabled: %s", exc)
         return False
     # Request-access lines are noise as breadcrumbs and can carry paths.
     sentry_logging.ignore_logger("uvicorn.access")  # Sentry Logs channel
@@ -375,6 +381,17 @@ def _apply_tags(sdk: Any, tags: dict[str, str]) -> None:
     scope = sdk.get_global_scope() if hasattr(sdk, "get_global_scope") else sdk
     for key, value in tags.items():
         scope.set_tag(key, value)
+
+
+def capture_handled(event: dict[str, Any]) -> None:
+    """Use the configured Errors client and its normal privacy hooks for a handled failure."""
+    sdk = _STATE["sdk"]
+    if sdk is None:
+        return
+    try:
+        sdk.capture_event(event)
+    except _ANY_EXCEPTION:
+        logger.debug("[Reporting] Could not submit handled failure")
 
 
 def register_analytics_sink(sink: Any) -> None:

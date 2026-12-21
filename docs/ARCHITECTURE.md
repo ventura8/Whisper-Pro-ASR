@@ -60,6 +60,12 @@ It closes the failed stream before checking the channel generation and reloading
 Metadata may arrive again on retry. Once a segment reaches the caller, replay is disabled to avoid duplicate text.
 Timeouts, shutdowns and worker-reported errors do not trigger this retry.
 
+On POSIX, a dedicated reader drains Faster-Whisper stderr independently of the RPC lock.
+The worker uses a nonblocking descriptor and teardown waits at most 250 ms for the reader.
+Only fixed failure categories can enter the parent exception. The original text stays local.
+Inference and preprocessing workers attach handled failures to existing replies, one per stage.
+The parent releases the channel lock before reporting them. A worker that dies before replying can lose these diagnostics.
+
 ```mermaid
 graph TD
     EP["Endpoint Surface: /asr or /v1/audio/..."] --> A["Source Media"]

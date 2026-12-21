@@ -4,11 +4,24 @@ Lives in an importable module because ``spawn`` re-imports the target by referen
 the child; a locally-defined function could not be pickled.
 """
 
+import logging
 import os
 import time
 from types import SimpleNamespace
 
 from modules.inference.engines import inference_worker, worker_runtime
+from modules.monitoring import handled
+
+
+def _fallback():
+    handled.record("uvr.cpu_retry", RuntimeError("private.wav"))
+    return "recovered"
+
+
+def _abort():
+    logger = logging.getLogger("test.native")
+    logger.warning("what(): CUDA failed with error unknown error private.wav")
+    os.abort()
 
 
 def _echo(value):
@@ -44,7 +57,7 @@ def _boom_stream():
 def worker_main(conn):
     worker_runtime.serve(
         conn,
-        handlers={"echo": _echo, "boom": _boom, "die": _die},
+        handlers={"echo": _echo, "boom": _boom, "die": _die, "abort": _abort, "fallback": _fallback},
         stream_handlers={"count": _count, "boom_stream": _boom_stream},
     )
 

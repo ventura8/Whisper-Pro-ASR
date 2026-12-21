@@ -108,7 +108,8 @@ class TestShift:
 
     def test_an_untimed_word_stays_untimed(self):
         (moved,) = resume_tail.shift_segment(SimpleNamespace(start=1.0, end=2.0, text="x", words=[{"word": " a"}]), 10.0).words
-        assert moved["start"] is None and moved["end"] is None
+        assert moved["start"] is None
+        assert moved["end"] is None
 
     def test_an_object_word_without_probability_gets_the_default(self):
         word = SimpleNamespace(start=None, end=1.0, word=" a")

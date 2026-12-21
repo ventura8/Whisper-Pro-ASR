@@ -161,12 +161,15 @@ class TestTheResumeOnAClipBlindEngine:
     def test_every_slice_is_removed(self, slices):
         model = _ClipBlindModel([_segment(0.0, 2.0, "a")], [_segment(0.0, 1.0, "b")])
         resumable_decode.decode(model, "/f.wav", dict(CALL), None, consume=_consume([True]))
-        assert slices and not any(s["path"].exists() for s in slices)
+        assert slices
+        assert not any(s["path"].exists() for s in slices)
 
     def test_a_pause_after_the_last_segment_decodes_nothing_more(self, slices):
         model = _ClipBlindModel([_segment(0.0, 59.95, "a")], duration=60.0)
         results, _ = resumable_decode.decode(model, "/f.wav", dict(CALL), None, consume=_consume([True]))
-        assert len(results) == 1 and len(model.calls) == 1 and not slices
+        assert len(results) == 1
+        assert len(model.calls) == 1
+        assert not slices
 
     def test_the_vad_is_not_scanned_for_the_slice(self, slices, monkeypatch):
         """The engine runs its own VAD on the slice; a scan here would only cost time."""

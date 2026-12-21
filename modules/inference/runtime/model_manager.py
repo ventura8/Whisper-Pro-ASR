@@ -41,6 +41,7 @@ from modules.inference.runtime.model_lifecycle import (
     _read_reclamation_memory_snapshot,
     _run_garbage_collection_and_reclamation,
 )
+from modules.monitoring import handled
 
 __all__ = ["run_language_detection_core", "run_language_detection", "run_batch_language_detection", "run_batch_language_detection_direct"]
 
@@ -435,7 +436,7 @@ def _cleanup_isolated_file_safe(audio_path, processed_path):
     if processed_path != audio_path and os.path.exists(processed_path):
         try:
             os.remove(processed_path)
-        except (IOError, OSError):
+        except OSError:
             logger.debug("[Engine] Failed to clean up isolated file")
 
 
@@ -522,12 +523,14 @@ def _shutdown_isolated_workers() -> None:
         isolated_engine = importlib.import_module("modules.inference.engines.isolated_engine")
         isolated_engine.shutdown_all()
     except (ImportError, RuntimeError, OSError) as exc:
+        handled.record("engine.shutdown", exc)
         logger.warning("[Engine] Failed to shut down isolated engine workers: %s", exc)
 
     try:
         isolated_prep = importlib.import_module("modules.inference.pipeline.preprocessing.isolated")
         isolated_prep.shutdown_all()
     except (ImportError, RuntimeError, OSError) as exc:
+        handled.record("uvr.shutdown", exc)
         logger.warning("[Engine] Failed to shut down isolated preprocessing workers: %s", exc)
 
 

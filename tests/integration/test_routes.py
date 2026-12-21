@@ -154,7 +154,8 @@ class TestDetectLanguageEndpoint:
                 mock_ld.side_effect = Exception("Detection error")
                 response = routes_client.post(f"/detect-language?local_path={test_file}")
                 assert response.status_code == 500
-                assert b"Service error (error id " in response.data and b"Detection error" not in response.data
+                assert b"Service error (error id " in response.data
+                assert b"Detection error" not in response.data
 
     def test_detect_language_exception(self, routes_client, tmp_path):
         """Test detect-language handles exceptions."""
@@ -167,7 +168,8 @@ class TestDetectLanguageEndpoint:
                 mock_ld.side_effect = Exception("Detection error")
                 response = routes_client.post(f"/detect-language?local_path={test_file}")
                 assert response.status_code == 500
-                assert b"Service error (error id " in response.data and b"Detection error" not in response.data
+                assert b"Service error (error id " in response.data
+                assert b"Detection error" not in response.data
 
     def test_detect_language_uses_inflight_result_for_duplicate_local_path(self, routes_client, tmp_path):
         """Duplicate local-path requests should wait for in-flight result instead of spawning new work."""
@@ -427,7 +429,8 @@ class TestASREndpoint:
                 mock_wav.return_value = str(test_file)
                 response = routes_client.post(f"/asr?local_path={test_file}")
                 assert response.status_code == 500
-                assert b"Service error (error id " in response.data and b"Transcription error" not in response.data
+                assert b"Service error (error id " in response.data
+                assert b"Transcription error" not in response.data
 
     def test_asr_post_exception_generic(self, routes_client, tmp_path):
         """Test ASR handles generic exceptions."""
@@ -526,12 +529,16 @@ class TestErrorBodiesNameNoInternals:
         """The body has no internals; one line at ``level`` has the id and the exception (404: WARNING, 500: ERROR)."""
         body = response.json()["error"]
         error_id = re.search(r"error id ([0-9a-f]{8})\)$", body).group(1)
-        assert self.SECRET_PATH not in body and "Traceback" not in body
+        assert self.SECRET_PATH not in body
+        assert "Traceback" not in body
         # generic_error's own line ("Error <id> (HTTP ...)"); the detect path also records the task failure.
         logged = [r for r in caplog.records if f"Error {error_id} (HTTP" in r.getMessage() and r.levelno >= logging.WARNING]
-        assert len(logged) == 1 and self.SECRET_PATH in logged[0].getMessage() and logged[0].levelno == level
+        assert len(logged) == 1
+        assert self.SECRET_PATH in logged[0].getMessage()
+        assert logged[0].levelno == level
         if level == logging.ERROR:
-            assert logged[0].exc_info and logged[0].exc_info[2] is not None
+            assert logged[0].exc_info
+            assert logged[0].exc_info[2] is not None
             assert "Traceback" not in logged[0].getMessage()
         return body
 

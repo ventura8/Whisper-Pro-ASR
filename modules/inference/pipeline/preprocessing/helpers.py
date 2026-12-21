@@ -15,6 +15,7 @@ from pathlib import Path
 from modules.core import config, model_integrity, utils
 from modules.inference import scheduler
 from modules.inference.pipeline import onnx_session_watch, openvino_resolver
+from modules.monitoring import handled
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,7 @@ def _try_separate_candidate(
     except OSError as exc:
         if exc.errno != errno.ENOSPC:
             raise
+        handled.record("uvr.disk_full", exc)
         _log_no_space_fallback(out_dir, disk_usage_fn=disk_usage_fn)
         return None, current_sep, exc
 
@@ -326,6 +328,7 @@ def apply_onnx_optimizations(module_obj=None):
         ValueError,
         OSError,
     ) as patch_err:
+        handled.record("uvr.onnx_setup", patch_err)
         logger.warning("[System] Failed to apply ONNX optimizations: %s", patch_err)
 
 

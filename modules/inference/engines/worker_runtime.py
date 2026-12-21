@@ -26,6 +26,8 @@ from collections.abc import Callable, Iterator
 from multiprocessing.connection import Connection
 from typing import Any
 
+from modules.monitoring import handled
+
 logger = logging.getLogger(__name__)
 
 # Deliberately broad handlers catch through this name: pylint flags a bare `except Exception` and inline disables are banned.
@@ -85,6 +87,7 @@ def iter_requests(conn: Connection) -> Iterator[Any]:
         yield request
 
 
+@handled.worker_scope()
 def serve(
     conn: Connection,
     handlers: dict[str, Callable[..., Any]],
@@ -215,6 +218,9 @@ def _send(conn: Connection, message: dict[str, Any]) -> None:
     take the worker down with an opaque pipe death.
     """
     try:
+        pending = handled.take_pending()
+        if pending:
+            message["_handled"] = pending
         conn.send(message)
     except (pickle.PicklingError, AttributeError, TypeError) as exc:
         try:

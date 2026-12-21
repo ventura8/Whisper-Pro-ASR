@@ -313,6 +313,7 @@ header {
 /* ---------- Filter / time chips: segmented, shape-morph when selected ---------- */
 .btn-filter,
 .btn-time {
+    position: relative;
     min-height: 32px;
     border-radius: var(--md-sys-shape-corner-small);
     border: 1px solid var(--md-sys-color-outline-variant);
@@ -322,9 +323,6 @@ header {
         border-radius var(--md-sys-motion-duration-fast-spatial) var(--md-sys-motion-spring-fast-spatial),
         background-color var(--md-sys-motion-duration-fast-effects) var(--md-sys-motion-spring-effects);
 }
-
-.btn-filter,
-.btn-time { position: relative; }
 
 /* Keep a 48px minimum touch target around 32px chips */
 .btn-filter::before,

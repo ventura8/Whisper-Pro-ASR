@@ -7,20 +7,13 @@ import pytest
 from modules.core import utils
 from modules.inference.runtime import model_manager
 
-
-@pytest.fixture(autouse=True)
-def _reset_context():
-    yield
-    utils.THREAD_CONTEXT.clean_audio = None
-
-
 _CASES = [(True, False, True), (None, True, True), (None, False, False), (False, True, False)]
 
 
 @pytest.mark.parametrize(("request_flag", "server_default", "isolates"), _CASES)
-def test_the_request_flag_decides_and_isolation_is_forced(request_flag, server_default, isolates):
+def test_the_request_flag_decides_and_isolation_is_forced(request_flag, server_default, isolates, monkeypatch):
     """clean_audio wins over ENABLE_VOCAL_SEPARATION, and an isolation it asks for is forced."""
-    utils.THREAD_CONTEXT.clean_audio = request_flag
+    monkeypatch.setattr(utils.THREAD_CONTEXT, "clean_audio", request_flag, raising=False)
     with (
         mock.patch("modules.core.config.ENABLE_VOCAL_SEPARATION", server_default),
         mock.patch.object(model_manager, "run_vocal_isolation_direct", return_value="vocals.wav") as isolate,

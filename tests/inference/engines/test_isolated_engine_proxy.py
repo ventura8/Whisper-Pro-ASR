@@ -128,7 +128,8 @@ def test_native_abort_replay(monkeypatch, stage: str) -> None:
         return
     assert [segment.text for segment in segments] == ["hola"]
     assert info.language == "es"
-    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    assert len(attempts) == 2
+    assert attempts[0] == attempts[1]
     assert [cmd for cmd, _ in channel.calls] == ["load_model", "engine_device"]
 
 

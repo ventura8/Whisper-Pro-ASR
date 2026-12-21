@@ -29,6 +29,7 @@ from modules.api.support.upload_extraction import (
 )
 from modules.core import utils
 from modules.inference.runtime import model_manager
+from modules.monitoring import handled
 
 # Re-exported for existing callers/tests that import these from request_utils
 # (e.g. modules.api.routes.asr / detect, and their test suites) -- the actual
@@ -183,7 +184,9 @@ async def _write_upload_to_disk_async(upload_file, tmp_path: str) -> bool:
             if handle is not None:
                 await asyncio.shield(asyncio.to_thread(handle.close))
         return True
-    except (AttributeError, TypeError, OSError, ValueError, RuntimeError):
+    except (AttributeError, TypeError, OSError, ValueError, RuntimeError) as exc:
+        if isinstance(exc, OSError):
+            handled.record("upload.async_write", exc)
         return False
     except asyncio.CancelledError:
         # A cancelled upload leaves a partial file behind: the caller's cleanup only runs
@@ -200,7 +203,8 @@ def _write_upload_to_disk_sync_fallback(upload_file, tmp_path: str) -> bool:
         with open(tmp_path, "wb") as f:
             shutil_copy_file_in_chunks(upload_file.file, f)
         return True
-    except (AttributeError, OSError, ValueError, RuntimeError):
+    except (AttributeError, OSError, ValueError, RuntimeError) as exc:
+        handled.record("upload.sync_write", exc)
         return False
 
 
@@ -384,16 +388,23 @@ async def cleanup_files_shielded() -> None:
         await anyio.to_thread.run_sync(cleanup_files, abandon_on_cancel=True)
 
 
+def _cleanup_tracked_path(path: str) -> None:
+    """A concurrent cleanup is harmless. Report other failures without leaking the path."""
+    try:
+        os.remove(path)
+        logger.debug("[System] Cleaned up: %s", path)
+    except FileNotFoundError:
+        return
+    except _ANY_EXCEPTION as exc:
+        handled.record("storage.cleanup", exc)
+
+
 def cleanup_files(*args):
     """Securely remove temporary processing assets, including tracked ones."""
     to_remove = set(args) | set(utils.get_tracked_files())
     for f_path in to_remove:
         if f_path and os.path.exists(f_path):
-            try:
-                os.remove(f_path)
-                logger.debug("[System] Cleaned up: %s", f_path)
-            except _ANY_EXCEPTION:
-                pass
+            _cleanup_tracked_path(f_path)
     # Reset tracking
     utils.get_tracked_files().clear()
 

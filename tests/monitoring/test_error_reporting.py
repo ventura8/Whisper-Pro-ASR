@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from modules.api.routes import system as system_routes
-from modules.monitoring import error_reporting
+from modules.monitoring import error_reporting, handled
 
 
 @pytest.fixture(autouse=True)
@@ -184,7 +184,8 @@ def test_before_send_scrubs_request_and_user() -> None:
         "user": {"ip_address": "1.2.3.4"},
     }
     out = error_reporting.before_send(event, None)
-    assert "data" not in out["request"] and "user" not in out
+    assert "data" not in out["request"]
+    assert "user" not in out
     assert out["request"]["headers"] == {"Accept": "a"}
 
 
@@ -238,8 +239,11 @@ def test_admin_audit_breadcrumbs_are_dropped() -> None:
 
 def test_redact_removes_paths_and_secrets() -> None:
     text = error_reporting.redact("convert /data/media/movie.mkv failed: api_key=SECRET at C:\\in\\a.wav")
-    assert "/data" not in text and "SECRET" not in text and "a.wav" not in text
-    assert "[path]" in text and "api_key=[scrubbed]" in text
+    assert "/data" not in text
+    assert "SECRET" not in text
+    assert "a.wav" not in text
+    assert "[path]" in text
+    assert "api_key=[scrubbed]" in text
 
 
 def test_redact_removes_whole_paths_with_spaces() -> None:
@@ -315,7 +319,8 @@ def test_client_error_route_allowlists_kind_and_page(
 ) -> None:
     seen = _capturing_route(monkeypatch)
     client.post("/system/client-error", json=payload)
-    assert (seen[0][1]["kind"], seen[0][1]["page"]) == expected
+    assert seen[0][1]["kind"] == expected[0]
+    assert seen[0][1]["page"] == expected[1]
 
 
 def test_client_error_route_is_rate_limited(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -356,6 +361,25 @@ def _real_sdk_with_memory_transport() -> tuple[Any, _MemoryTransport]:
     return sentry_sdk, memory
 
 
+def test_real_sdk_reports_only_safe_fallback_details(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Inspect an actual SDK envelope without transmitting any data."""
+    sdk, memory = _real_sdk_with_memory_transport()
+    monkeypatch.setitem(error_reporting._STATE, "sdk", sdk)
+    monkeypatch.setattr(handled, "_LAST", {})
+    try:
+        sdk.add_breadcrumb(message="private content")
+        handled.record("gap.decode", RuntimeError("private content"))
+        handled.record("gap.decode", RuntimeError("another request"))
+        sdk.flush()
+    finally:
+        sdk.init(dsn=None)
+    events = memory.events()
+    assert len(events) == 1
+    assert events[0]["exception"]["values"][0]["type"] == "RuntimeError"
+    assert events[0]["tags"]["fallback_stage"] == "gap.decode"
+    assert "private content" not in str(events)
+
+
 def test_init_options_are_accepted_by_the_real_sdk() -> None:
     """The pinned sentry-sdk itself validates every keyword (a fake would accept anything)."""
     sentry_sdk, _ = _real_sdk_with_memory_transport()
@@ -394,7 +418,8 @@ def test_real_sdk_drops_client_ip_headers_from_request_context() -> None:
     assert len(events) == 1
     headers = events[0]["request"]["headers"]
     assert headers == {"Accept": "*/*"}
-    assert "203.0.113.7" not in str(events[0]) and "198.51.100.9" not in str(events[0])
+    assert "203.0.113.7" not in str(events[0])
+    assert "198.51.100.9" not in str(events[0])
 
 
 def _request_event_processor(event: dict, _hint: Any) -> dict:
@@ -416,14 +441,16 @@ def test_redact_leaves_huggingface_repo_ids_readable() -> None:
 def test_before_send_keeps_info_analytics() -> None:
     event = {"message": "task.completed", "level": "info", "tags": {"event": "task.completed", "unit_type": "CUDA"}}
     kept = error_reporting.before_send(event, None)
-    assert kept is not None and kept["message"] == "task.completed"
+    assert kept is not None
+    assert kept["message"] == "task.completed"
     assert kept["tags"]["event"] == "task.completed"
 
 
 def test_before_send_keeps_error_analytics() -> None:
     event = {"message": "task.failed", "level": "error", "tags": {"event": "task.failed", "status_code": "500"}}
     kept = error_reporting.before_send(event, None)
-    assert kept is not None and kept["message"] == "task.failed"
+    assert kept is not None
+    assert kept["message"] == "task.failed"
 
 
 def test_before_send_redacts_task_ctx_filenames() -> None:

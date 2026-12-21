@@ -77,7 +77,7 @@ def _redact_extra_value(key: str, value: Any) -> str:
 
 
 def _redact_extras(record: logging.LogRecord) -> None:
-    for key, value in list(record.__dict__.items()):
+    for key, value in record.__dict__.items():
         if key in _RECORD_FIELDS:
             continue
         record.__dict__[key] = _redact_extra_value(key, value)
@@ -140,7 +140,7 @@ def _build_handler() -> logging.Handler | None:
     try:
         return logtail.LogtailHandler(source_token=token, host=_ingesting_host(), level=logging.INFO)
     except (TypeError, ValueError, OSError) as exc:
-        logger.error("[Better Stack] Log handler could not start: %s", exc)
+        logger.exception("[Better Stack] Log handler could not start: %s", exc)
         return None
 
 
