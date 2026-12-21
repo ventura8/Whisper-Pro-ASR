@@ -47,7 +47,7 @@ def test_only_engines_that_decode_clips_are_given_them():
     assert engine_registry.engine_takes_clips(PARAKEET)
     assert engine_registry.engine_takes_clips(engine_registry.ENGINE_FASTER_WHISPER)
     assert not engine_registry.engine_takes_clips(engine_registry.ENGINE_WHISPERX)
-    assert not engine_registry.engine_takes_clips(engine_registry.ENGINE_INTEL_WHISPER)
+    assert engine_registry.engine_takes_clips(engine_registry.ENGINE_INTEL_WHISPER)
 
 
 @pytest.mark.parametrize(

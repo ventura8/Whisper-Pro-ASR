@@ -11,7 +11,9 @@ copy them -- while still letting mutually exclusive runtimes (CUDA vs OpenVINO, 
 torch vs ROCm torch) coexist in one deployment.
 """
 
+import hashlib
 import importlib
+import json
 import logging
 import os
 import threading
@@ -22,6 +24,26 @@ from modules.inference.engines import inference_worker, worker_channel, worker_r
 from modules.inference.engines.base import BaseASREngine, InferenceInfo, SegmentWrapper
 
 logger = logging.getLogger(__name__)
+
+
+def _extend_prefix(previous: bytes, segment: dict) -> bytes:
+    """Keep constant-size evidence of all delivered text, times and word details."""
+    data = json.dumps(segment, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(previous + data).digest()
+
+
+def _skip_delivered(stream: Iterator[dict], count: int, expected: bytes) -> None:
+    """Consume only the known prefix. Never splice a different decode onto live text."""
+    actual = b""
+    while count:
+        event = next(stream, None)
+        if event is None:
+            raise RuntimeError("CUDA replay ended before the delivered prefix")
+        if event.get("event") == "segment":
+            actual = _extend_prefix(actual, event["segment"])
+            count -= 1
+    if actual != expected:
+        raise RuntimeError("CUDA replay differs from the delivered prefix")
 
 
 #: A finite deadline for one worker call. Without it a call that never returns holds the
@@ -205,10 +227,40 @@ class IsolatedEngine(BaseASREngine):
             "word_timestamps": word_timestamps,
             **kwargs,
         }
-        stream = self._channel.stream("transcribe", handle=self.handle, audio_path=audio_path, params=params)
+        stream = self._transcription_events(audio_path, params)
 
         info = self._read_leading_info(stream)
         return self._iter_segments(stream, info), info
+
+    def _transcription_events(self, audio_path: str, params: dict[str, Any]) -> Iterator[dict]:
+        """Replay a native CUDA abort once, only while no output would be duplicated."""
+        retryable = (self.engine_type, self.unit.get("type")) == ("FASTER-WHISPER", "CUDA")
+        count, prefix = 0, b""
+        stream = self._channel.stream("transcribe", handle=self.handle, audio_path=audio_path, params=params)
+        if not retryable:
+            yield from stream
+            return
+        try:
+            for event in stream:
+                if event.get("event") == "segment":
+                    prefix = _extend_prefix(prefix, event["segment"])
+                    count += 1
+                yield event
+            return
+        except worker_channel.WorkerAborted:
+            logger.exception("[Isolated] CUDA transcription aborted after %d segments, retrying once", count)
+        finally:
+            stream.close()
+
+        # Release the channel lock before checking generation. A second info event
+        # updates the original InferenceInfo in place, just like language settlement.
+        self._ensure_loaded()
+        replay = self._channel.stream("transcribe", handle=self.handle, audio_path=audio_path, params=params)
+        try:
+            _skip_delivered(replay, count, prefix)
+            yield from replay
+        finally:
+            replay.close()
 
     def _read_leading_info(self, stream: Iterator[dict]) -> InferenceInfo:
         for event in stream:

@@ -81,6 +81,32 @@ def _info(language, duration=100.0):
     return mock.MagicMock(language=language, language_probability=0.9, duration=duration)
 
 
+@pytest.mark.parametrize("runs", [[], [_run(0.0, 8.0, "en", regions=[(0.0, 3.2), (3.8, 8.0)])]])
+def test_intel_preserves_whole_file_context_for_one_language(consume: dict, runs: list) -> None:
+    """Splitting the English accuracy fixture at its pause merged 'Whisper Pro' on Intel."""
+    model = _model(([_segment(0.0, 8.0, "Whisper Pro")], _info("en")))
+    model.engine_type = "INTEL-WHISPER"
+
+    _, _, clips = run_decoding.decode(model, "clip.wav", runs, options=OPTIONS, consume=consume)
+
+    model.transcribe.assert_called_once_with("clip.wav", **OPTIONS)
+    assert clips == []
+
+
+def test_intel_keeps_both_languages_in_separate_clips(consume: dict) -> None:
+    """The bilingual fixture lost the English leg when Intel decoded it as one window."""
+    model = _model(([_segment(0.0, 2.0, "hello")], _info("en")), ([_segment(3.0, 5.0, "bonjour")], _info("fr")))
+    model.engine_type = "INTEL-WHISPER"
+    runs = [_run(0.0, 2.0, "en"), _run(3.0, 5.0, "fr")]
+
+    results, _, clips = run_decoding.decode(model, "clip.wav", runs, options=OPTIONS, consume=consume)
+
+    calls = [call.kwargs for call in model.transcribe.call_args_list]
+    assert [(call["language"], call["clip_timestamps"]) for call in calls] == [("en", [0.0, 2.2]), ("fr", [2.8, 5.2])]
+    assert [segment["text"] for segment in results] == ["hello", "bonjour"]
+    assert len(clips) == 2
+
+
 class TestOneLanguage:
     """A monolingual file is one call, told its language, with re-detection off."""
 

@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from modules.core import config
+from modules.monitoring import handled
 from modules.monitoring.history_helpers import (
     accumulate_stats,
     backfill_single_task_filename,
@@ -67,7 +68,8 @@ def ensure_loaded() -> None:
             try:
                 os.makedirs(os.path.dirname(HISTORY_FILE), exist_ok=True)
                 _persist_history_data(module.HISTORY_CACHE[:MAX_HISTORY_DISK])
-            except (IOError, OSError) as e:
+            except OSError as e:
+                handled.record("storage.history_import", e)
                 logger.warning("[History] Failed to persist imported legacy history: %s", e)
 
 
@@ -157,7 +159,8 @@ def _read_analytics_json_file(path: str) -> Optional[Dict[str, Any]]:
     try:
         with open(path, "r", encoding="utf-8") as f:
             loaded = json.load(f)
-    except (IOError, json.JSONDecodeError) as e:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
+        handled.record("storage.analytics_read", e)
         logger.warning("[Analytics] Failed to load analytics file %s: %s", path, e)
         return None
     if not isinstance(loaded, dict):
@@ -207,7 +210,7 @@ def _persist_analytics_cache(cache: Dict[str, Any]) -> None:
         with open(tmp_file, "w", encoding="utf-8") as f:
             json.dump(cache, f, indent=2)
         os.replace(tmp_file, ANALYTICS_FILE)
-    except (IOError, OSError) as e:
+    except OSError as e:
         logger.exception("[Analytics] Failed to save rebuilt analytics: %s", e)
 
 
@@ -335,7 +338,7 @@ def update_analytics(task_data: Dict[str, Any]) -> None:
         # Invalidate stats cache
         module.STATS_CACHE = None
         module.STATS_CACHE_DATE = None
-    except (IOError, OSError, ValueError, TypeError) as e:
+    except (OSError, ValueError, TypeError) as e:
         logger.exception("[Analytics] Failed to update analytics: %s", e)
 
 
@@ -474,7 +477,7 @@ def flush_history() -> None:
 
         module.UNSAVED_COUNT = 0
         module.LAST_SYNC = time.time()
-    except (IOError, OSError) as e:
+    except OSError as e:
         logger.exception("[History] SSD Sync Failed: %s", e)
 
 

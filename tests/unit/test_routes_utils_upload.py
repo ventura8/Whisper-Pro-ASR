@@ -8,6 +8,8 @@ import io
 import os
 import threading
 import time
+from pathlib import Path
+from typing import BinaryIO
 from unittest import mock
 
 import pytest
@@ -110,16 +112,82 @@ async def test_materialize_upload_file_sync_fallback_reads_chunks():
 
 
 @pytest.mark.anyio
-async def test_materialize_upload_file_sync_fallback_handles_exception():
-    """The sync fallback should return None when sync reading fails."""
+async def test_materialize_upload_file_sync_fallback_handles_exception() -> None:
+    """A terminal sync read error must reach the route with its traceback."""
     mock_file = mock.MagicMock(spec=UploadFile)
     mock_file.filename = "test.wav"
     mock_file.read.side_effect = TypeError("Async read failed")
     mock_file.file = mock.MagicMock()
     mock_file.file.seek.side_effect = OSError("Sync seek failed")
-    path, name = await routes_utils.materialize_upload_file(mock_file)
-    assert path is None
-    assert name is None
+    with pytest.raises(OSError, match="Sync seek failed"):
+        await routes_utils.materialize_upload_file(mock_file)
+
+
+@pytest.mark.anyio
+async def test_missing_upload_directory_preserves_cause_as_server_error(tmp_path: Path) -> None:
+    """A missing server directory must not become a source lookup failure."""
+    upload = UploadFile(file=io.BytesIO(b"audio"), filename="clip.wav")
+    target = tmp_path / "missing" / "clip.wav"
+    with (
+        mock.patch.object(routes_utils, "_build_upload_tmp_path", return_value=str(target)),
+        pytest.raises(RuntimeError, match="Upload storage unavailable") as caught,
+    ):
+        await routes_utils.materialize_upload_file(upload)
+    assert isinstance(caught.value.__cause__, FileNotFoundError)
+    assert caught.value.__cause__.filename == str(target)
+
+
+@pytest.mark.anyio
+async def test_async_upload_without_sync_source_propagates_io_error(tmp_path: Path) -> None:
+    """Without a rewindable source the original error is terminal."""
+    upload = mock.MagicMock(spec=UploadFile)
+    upload.filename = "clip.wav"
+    upload.file = None
+    failure = OSError("async source unavailable")
+    upload.read.side_effect = failure
+    target = tmp_path / "partial.wav"
+    with (
+        mock.patch.object(routes_utils, "_build_upload_tmp_path", return_value=str(target)),
+        pytest.raises(OSError) as caught,
+    ):
+        await routes_utils.materialize_upload_file(upload)
+    assert caught.value is failure
+    assert not target.exists()
+
+
+@pytest.mark.anyio
+async def test_terminal_upload_write_error_removes_partial_output(tmp_path: Path) -> None:
+    """Remove partial output even when the fallback also fails."""
+    upload = UploadFile(file=io.BytesIO(b"audio"), filename="clip.wav")
+    target = tmp_path / "partial.wav"
+
+    def fail_copy(_source: BinaryIO, destination: BinaryIO) -> None:
+        destination.write(b"partial")
+        raise OSError("disk full")
+
+    with (
+        mock.patch.object(routes_utils, "_build_upload_tmp_path", return_value=str(target)),
+        mock.patch.object(upload, "read", side_effect=OSError("read failed")),
+        mock.patch.object(routes_utils, "shutil_copy_file_in_chunks", side_effect=fail_copy),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        await routes_utils.materialize_upload_file(upload)
+    assert not target.exists()
+
+
+@pytest.mark.anyio
+async def test_async_upload_io_error_can_recover_on_retry(tmp_path: Path) -> None:
+    """Rewind before retrying so a recovered upload retains every byte."""
+    upload = UploadFile(file=io.BytesIO(b"audio"), filename="clip.wav")
+    target = tmp_path / "recovered.wav"
+    with (
+        mock.patch.object(routes_utils, "_build_upload_tmp_path", return_value=str(target)),
+        mock.patch.object(upload, "read", side_effect=OSError("transient read failure")),
+        mock.patch.object(routes_utils.utils, "track_file"),
+    ):
+        result = await routes_utils.materialize_upload_file(upload)
+    assert result == (str(target), "clip.wav")
+    assert target.read_bytes() == b"audio"
 
 
 @pytest.mark.anyio

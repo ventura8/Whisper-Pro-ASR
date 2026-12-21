@@ -28,6 +28,7 @@ from typing import Any
 from modules.core import config, utils
 from modules.inference import scheduler
 from modules.inference.engines import whisperx_worker_client as worker
+from modules.monitoring import handled
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +206,7 @@ def _run_align_diarize_with_fallback(
             audio_handle_holder=audio_handle_holder,
         )
     except _DIARIZATION_FAILURE_TYPES as exc:
+        handled.record("diarization.fallback", exc)
         logger.warning("[Diarization] Falling back to raw segments without speaker labels: %s", exc)
         return _format_raw_segments_without_speakers(raw_segments)
     finally:

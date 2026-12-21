@@ -34,7 +34,10 @@ def test_old_temp_wavs_go_and_recent_or_other_files_stay(tmp_path, caplog):
     stem = _file(owned / "vocals.wav", 1000, 9 * 3600, now)
     with caplog.at_level(logging.INFO, logger=temp_sweep.__name__):
         assert temp_sweep.sweep([str(owned)], now=now) == (1, 1000)
-    assert not old.exists() and recent.exists() and other.exists() and stem.exists()
+    assert not old.exists()
+    assert recent.exists()
+    assert other.exists()
+    assert stem.exists()
     assert "Removed 1 leftover temp file(s), 0.0 MB, older than 6 h." in caplog.text
 
 
@@ -88,7 +91,8 @@ def test_reset_inside_a_request_keeps_the_middlewares_list_and_its_entries(tmp_p
         return middleware_list, utils.get_tracked_files()
 
     middleware_list, tracked = contextvars.copy_context().run(inside_request)
-    assert tracked is middleware_list and middleware_list == [str(earlier)]
+    assert tracked is middleware_list
+    assert middleware_list == [str(earlier)]
 
 
 def test_a_cancelled_request_still_loses_every_file_it_tracked(tmp_path):
@@ -120,7 +124,8 @@ def test_a_cancelled_request_still_loses_every_file_it_tracked(tmp_path):
             utils.cleanup_tracked_files(SimpleNamespace(state=SimpleNamespace(tracked_files=middleware_list)))
 
     contextvars.copy_context().run(asyncio.run, middleware())
-    assert not before.exists() and not after.exists()
+    assert not before.exists()
+    assert not after.exists()
 
 
 def test_reset_outside_a_request_still_starts_a_list():
@@ -239,4 +244,5 @@ def test_glob_characters_in_a_directory_name_match_only_that_directory(tmp_path)
     gone = _file(odd / "tmpa.wav", 100, 7 * 3600, now)
     kept = _file(lookalike / "tmpb.wav", 100, 7 * 3600, now)
     assert temp_sweep.sweep([str(odd)], now=now) == (1, 100)
-    assert not gone.exists() and kept.exists()
+    assert not gone.exists()
+    assert kept.exists()

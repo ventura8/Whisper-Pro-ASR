@@ -25,13 +25,20 @@ _ENDPOINTS = {
 }
 
 
-def _number(value: Any) -> float:
-    """A finite non-negative float, or 0.0 for anything else."""
+def _measurement(value: Any) -> float | None:
+    """Distinguish a measured zero from a missing or invalid duration."""
+    if isinstance(value, bool):
+        return None
     try:
         number = float(value)
-    except (TypeError, ValueError):
-        return 0.0
-    return number if 0.0 <= number < float("inf") else 0.0
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if 0.0 <= number < float("inf") else None
+
+
+def _number(value: Any) -> float:
+    """A finite non-negative float, or 0.0 for anything else."""
+    return _measurement(value) or 0.0
 
 
 def _result(task: dict[str, Any]) -> dict[str, Any]:
@@ -41,16 +48,30 @@ def _result(task: dict[str, Any]) -> dict[str, Any]:
 
 def _since(start: float) -> float:
     """Seconds since ``start``; 0.0 when the task has no valid start time."""
-    return round(max(0.0, time.time() - start), 1) if start > 0 else 0.0
+    return max(0.0, time.time() - start) if start > 0 else 0.0
+
+
+def _optional_timings(perf: dict[str, Any], elapsed: float, audio: float) -> dict[str, float]:
+    """Report only available stages and derive wall-clock speed before rounding durations."""
+    timings = {}
+    for key in ("isolation_sec", "montage_sec"):
+        value = _measurement(perf.get(key))
+        if value is not None:
+            timings[key] = round(value, 2)
+    if elapsed and audio:
+        timings["end_to_end_real_time_factor"] = round(elapsed / audio, 3)
+    return timings
 
 
 def _timings(task: dict[str, Any], result: dict[str, Any]) -> dict[str, float]:
     perf = result.get("performance") if isinstance(result.get("performance"), dict) else {}
     audio = _number(task.get("video_duration")) or _number(result.get("video_duration_sec"))
     inference = _number(perf.get("inference_sec"))
+    elapsed = _since(_number(task.get("start_time")))
     return {
         "audio_sec": round(audio, 1),
-        "total_sec": _since(_number(task.get("start_time"))),
+        "total_sec": round(elapsed, 1),
+        **_optional_timings(perf, elapsed, audio),
         "queue_sec": round(_number(perf.get("queue_sec")), 1),
         "inference_sec": round(inference, 1),
         # Inference time per second of audio: below 1.0 is faster than real time.

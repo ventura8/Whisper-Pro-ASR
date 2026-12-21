@@ -4,6 +4,24 @@ This skill documents the configuration, lifecycle stages, and verification metho
 
 ## Objective
 
+Keep alternate repositories isolated from the default weights. Test that a device failure
+while loading a prevalidated model cannot delete an unrelated Hub snapshot.
+Parse CT2 configuration, tokenizer and applicable preprocessing metadata as UTF-8 JSON
+objects before selecting an export. Recheck cache repair and warm reuse on real weights.
+When a provisioned non-default export passes validation but the loader rejects its
+contents, retry the original repository ID once with identical options. Bypass
+provisioned selection on retry and keep both copies. Device and permission failures
+must propagate without deleting weights. A validator I/O failure must never enter
+the loader's purge path.
+When metadata opens fail, preserve existing weights. Test read denial separately from
+invalid JSON for both legacy and default exports.
+
+Resolve Docker's default Hub and Xet download caches independently in `config_paths`
+before the first Hub import. Preserve `HF_HOME`, credentials, explicit overrides and
+existing model directories. Run `tests/unit/test_hf_cache.py` in the Docker test image
+with `--user 65534:65534` as well as root. Verify startup with a root-owned
+`/app/model_cache` mounted mode 0755 and confirm the worker inherits the fallback.
+
 Prevent memory exhaustion and GPU/NPU/RAM leaks by configuring, verifying, and testing the system's memory release mechanisms (`AGGRESSIVE_OFFLOAD` and `MODEL_IDLE_TIMEOUT`).
 
 ---
@@ -29,10 +47,11 @@ usable IR because the runtime image ships no `optimum-cli`. `scripts/preload_mod
 fails loudly there instead, which at build/provision time is the cheap outcome.
 
 - **Structural & Checksum Verification**: Models are validated before use:
-  - CTranslate2 (Faster-Whisper): requires `model.bin` or `model.safetensors` (>= 10 MB), `config.json`, `preprocessor_config.json`, and `tokenizer.json`.
+  - CTranslate2 generally requires `model.bin` or `model.safetensors` (>= 10 MB), `config.json`, `preprocessor_config.json`, and `tokenizer.json`. For the ten allowlisted 80-bin Systran exports and their short aliases require `model.bin`, `config.json`, `tokenizer.json` and `vocabulary.txt`. Only an absent preprocessor file is optional. Check every present metadata file for a valid JSON object, including optional preprocessing metadata. Reject dangling symlinks. Exercise cold and warm starts with a separate cache for each size.
   - OpenVINO (Intel Whisper): requires `openvino_encoder_model` and `openvino_decoder_model` XML/BIN pairs (>= 50 MB), `openvino_tokenizer` and `openvino_detokenizer` XML/BIN pairs, and `generation_config.json`.
   - UVR & Silero VAD: validated via minimum file size and SHA-256 checksums.
 - **Auto-Purge & Recovery Behavior**:
+  - Keep retries bounded. A caught download or validator exception alone does not establish corruption. Preserve intermediate bytes for retry. After the last download exception, discard output only when revalidation explicitly returns false. Retain valid or unverifiable data, record the terminal traceback and verify the scheduler gate opens with readiness false. For structural CT2 failures, report the fixed asset category without including a user path.
   - **Faster-Whisper**: Directory-valued `model_id` paths are purged after validation failure but return False without attempting a reload; retry loading applies only to cached snapshot paths under `download_root` when `model_id` can be resolved for restoration. Load refuses an OpenVINO IR directory. A missing default `CT2_CACHE_DIR` is provisioned instead of being handed to Hugging Face as a repo id; a missing custom path fails without downloading default weights into it.
   - **OpenVINO (Intel Whisper)**: If the local OpenVINO directory is corrupted, initialization purges it, re-provisions the IR through `model_provisioning.ensure_openvino_whisper` (which validates and bounded-retries), and makes one reload attempt. A failed purge, re-provision or reload preserves the original initialization failure without retrying indefinitely.
   - **UVR & Silero VAD**: Validated via SHA-256 checksums in both preload and runtime helpers with auto-purge and retry.

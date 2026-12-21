@@ -4,6 +4,18 @@ Use this skill for any changes that impact task visibility, ordering, progress, 
 
 ## Objective
 
+For CPU-only OpenVINO discovery on explicit Intel UVR requests, verify one
+`engine.device_unavailable` warning per requested family per process with
+`reason=uvr_cpu_only`. This indicates a discovery fallback. Only a genuine
+provider failure can trip the runtime circuit breaker. Check device mappings,
+render group access and drivers when investigating the warning.
+
+Keep stderr classification independent from local writes. Simulate a blocked sink across
+worker restarts and verify that each socket closes. Scrub filenames, absolute paths and package
+paths in structured error frames as well as messages. Verify the serialized SDK payload.
+Construct real worker channels for cancellation tests and mock only their connections.
+Check both terminal acknowledgements and retained diagnostics on intermediate events.
+
 Keep observability trustworthy across:
 
 - `/status` payload (task list, ordering, status values)
@@ -142,7 +154,7 @@ curl -s http://localhost:9000/status | jq '.tasks[] | {task_id, status, stage, s
 Keep repository IDs readable, scrub dot-relative paths, and omit rejected paths from warnings. Verify that SDK failures still allow Logs delivery.
 
 - `modules/monitoring/error_reporting.py` is on by default (project Better Stack `DEFAULT_DSN`) with an opt-out: `SENTRY_ENABLED=false` (locks it) or the dashboard Settings switch (`crash_reporting_enabled` in `POST /system/settings`, persisted to `STATE_DIR/sentry_preference.json`). The Sentry SDK is kept; only the DSN points at Better Stack. `Dockerfile.test` and `tests/conftest_bootstrap.py` set `SENTRY_ENABLED=false`; any test that starts the app with reporting unlocked must install a fake `sentry_sdk` first so nothing reaches the real project. `task.completed` is emitted only from `modules/monitoring/task_analytics.report_finished()` in the scheduler archive step (one per task, ASR and LD); do not add emits on individual success paths, or tasks are double-counted. Event properties must stay coarse and non-personal (no file names, text, request data). New analytics events MUST be added to `EVENTS` and `docs/OBSERVABILITY.md` -- `capture_event()` raises on unknown names.
-- Never put audio, transcripts, file names or keys in event properties; `before_send`/`before_breadcrumb` redact paths (including paths with spaces up to their extension), bare media/subtitle file names, IP addresses (before paths, so a route cannot swallow a client address) and `key=value` secrets (breadcrumbs, exception values, log messages, extra fields, every event tag, and the query is cut from `request.url`), replace `extra.task_ctx` with `[task]`, and drop `[Security Audit]` breadcrumbs, but don't rely on it. Hugging Face repo ids are not treated as paths. Info-level analytics (`app.started`, `task.completed`, `task.preempted`, `engine.device_unavailable`) are sent to Better Stack together with error-level events. Client 4xx failures log at WARNING and do not emit `task.failed`. INFO+ log lines become breadcrumbs, so log paths and file names at DEBUG only. The SDK Logs channel stays off (`LoggingIntegration(level=None, ...)`); `uvicorn.access` is ignored for both Logs and events.
+- Never put audio, transcripts, file names or keys in event properties; `before_send`/`before_breadcrumb` redact paths (including paths with spaces up to their extension), bare media/subtitle file names, IP addresses (before paths, so a route cannot swallow a client address) and `key=value` secrets (breadcrumbs, exception values, log messages, extra fields, every event tag, and the query is cut from `request.url`), replace `extra.task_ctx` with `[task]`, and drop `[Security Audit]` breadcrumbs, but don't rely on it. Hugging Face repo ids are not treated as paths. With reporting enabled, route `app.started`, `task.completed` and `task.preempted` only to configured Logs. Keep `engine.device_unavailable` as a warning in Errors alongside failures such as `task.failed`. Test with and without a Logs sink. Exclude the structured analytics logger from SDK capture to avoid duplicate issues and breadcrumbs. Client 4xx failures log at WARNING and do not emit `task.failed`. INFO+ log lines become breadcrumbs, so log paths and file names at DEBUG only. The SDK Logs channel stays off (`LoggingIntegration(level=None, ...)`); `uvicorn.access` is ignored for both Logs and events.
 - `sdk.init()` keywords must be valid for the pinned sentry-sdk 3.x (`data_collection`, `profile_session_sample_rate`; `send_default_pii`/`profiles_sample_rate` are rejected). `test_init_options_are_accepted_by_the_real_sdk` checks them against the real SDK; an init failure is logged and never stops startup.
 - `/system/client-error` forwards only an allowlisted `kind` (`error`/`unhandledrejection`) and a `page` mapped to `dashboard`/`analytics` (`/system/analytics` included; anything else becomes `other`); the message is never sent, and an empty body is dropped. It streams at most 4 KB and accepts 30 reports/minute server-side.
 - `modules/core/betterstack_logs.py` attaches `logtail.LogtailHandler` from `setup_logging()` without replacing console, file or dashboard handlers. `LOGTAIL_ENABLED=false` opts out. Tests and `Dockerfile.test` set that flag. Analytics events from `capture_event()` are also written as structured log lines. Redact a handler-local copy with `error_reporting.redact()` before a record leaves the process, replace non-empty `task_ctx` with `[task]`, scrub every extra LogRecord field Logtail serializes, including names that start with `_`, scrub secret-named extras to `[scrubbed]` after normalizing hyphens to underscores so `api-key` and `x-api-key` match `api_key`, scrub exception text, leave the original record for local handlers, and drop `[Security Audit]` lines and `uvicorn.access` records.
@@ -204,3 +216,22 @@ Any code change touching the following MUST be validated against these rules:
 - Telemetry and history tests pass: all 7 status values appear correctly in aggregations.
 - No broken status payload fields.
 - Frontend tests pass with ≥90% lines/statements coverage (branches/functions pragmatic).
+
+## Exception triage
+
+Preserve exception objects via `exc_info` for HTTP 500 and engine initialization errors.
+Correlate Better Stack reports with task outcomes. Test isolated CUDA aborts before and after the first segment.
+Keep the retry bounded to one fresh worker. Verify the complete delivered prefix before emitting new output.
+Reject changed or truncated prefixes and check that cancelling a retry releases the channel.
+For silent fallbacks, use `handled.record` with an allowlisted stage documented in `docs/OBSERVABILITY.md`.
+Keep diagnostic class names ASCII-only. Test replay failures on iteration separately from stream setup.
+Keep raw stderr and exception text out of these reports. Check opt-out, duplicate suppression, SDK envelopes
+and spawned worker recovery in `tests/monitoring/test_handled.py` and `test_error_reporting.py`.
+
+## Completion analytics verification
+
+Exercise the installed Logtail SDK in a subprocess with an offline HTTP 500 uploader.
+Keep the worker daemonized and the flush timeout at two seconds. A timeout alone
+cannot bound interpreter exit when Python joins a non-daemon worker first.
+
+Keep finite timing fields numeric through Logtail serialization. Check optional isolation and montage durations, end-to-end versus inference real-time factor, and configured versus actual hardware. Never substitute zero for an unavailable optional stage. Verify opt-out, redaction and one SDK event per error-level catalog call with both destinations enabled.

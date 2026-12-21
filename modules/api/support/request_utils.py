@@ -7,7 +7,6 @@ import contextlib
 import logging
 import os
 import secrets
-import traceback
 from typing import Optional
 
 import anyio
@@ -30,6 +29,7 @@ from modules.api.support.upload_extraction import (
 )
 from modules.core import utils
 from modules.inference.runtime import model_manager
+from modules.monitoring import handled
 
 # Re-exported for existing callers/tests that import these from request_utils
 # (e.g. modules.api.routes.asr / detect, and their test suites) -- the actual
@@ -62,25 +62,45 @@ async def materialize_upload_file(upload_file, local_path=None):
 
     original_filename = _resolve_original_filename(upload_file, local_path)
     tmp_path = _build_upload_tmp_path(original_filename, local_path)
+    if await _store_upload(upload_file, tmp_path, original_filename):
+        return tmp_path, original_filename
+    return None, None
 
-    write_result = await _write_upload_to_disk(upload_file, tmp_path)
+
+async def _store_upload(upload_file, tmp_path: str, original_filename: str) -> bool:
+    cleanup_required = True
+    try:
+        write_result = await _write_upload_to_disk(upload_file, tmp_path)
+        cleanup_required = not _finish_upload(tmp_path, original_filename, write_result)
+        return not cleanup_required
+    except asyncio.CancelledError:
+        # The open callback owns cleanup until the worker has finished creating the file.
+        cleanup_required = False
+        raise
+    except FileNotFoundError as exc:
+        # The missing path belongs to the server, not a client-supplied source (404).
+        raise RuntimeError("Upload storage unavailable") from exc
+    finally:
+        if cleanup_required:
+            _cleanup_tracked_path(tmp_path)
+
+
+def _finish_upload(tmp_path: str, original_filename: str, write_result: dict) -> bool:
     if not write_result["success"]:
-        # Without this log the route collapses to "No audio source provided", which
-        # hides the real failure mode: TEMP_DIR unwritable / write error while the
-        # multipart body was present (NUC Portainer stack without tmpfs mode=1777).
-        # The upload's name stays at DEBUG: ERROR records become Sentry events when SENTRY_DSN is set.
-        logger.error("[System] Failed to materialize uploaded audio to %s (temp dir not writable?)", tmp_path)
+        # Never turn an unwritable TEMP_DIR (e.g. tmpfs without mode=1777) into
+        # "No audio source provided". I/O errors propagate with their traceback.
+        # Keep upload names at DEBUG because ERROR records become remote events.
         logger.debug("[System] Failed upload's original filename: %r", original_filename)
-        return None, None
+        return False
     if not _validate_or_discard_materialized_file(tmp_path, write_result["used_sync"]):
-        return None, None
+        return False
     _track_materialized_upload(tmp_path)
-    return tmp_path, original_filename
+    return True
 
 
 def _validate_or_discard_materialized_file(tmp_path: str, used_sync: bool) -> bool:
     try:
-        _validate_materialized_file_or_cleanup(tmp_path, used_sync)
+        _validate_materialized_file(tmp_path, used_sync)
         return True
     except ValueError:
         if used_sync and not os.path.exists(tmp_path):
@@ -97,21 +117,12 @@ def _resolve_original_filename(upload_file, local_path: Optional[str] = None) ->
     return name or "uploaded_file"
 
 
-def _validate_materialized_file_or_cleanup(tmp_path: str, used_sync: bool):
-    try:
-        _validate_materialized_file(tmp_path, used_sync)
-    except ValueError as e:
-        _remove_path_if_exists(tmp_path)
-        raise e
-
-
 async def _write_upload_to_disk(upload_file, tmp_path: str) -> dict:
     """Writes uploaded file to disk. Returns (success, used_sync_fallback)."""
     if await _write_upload_to_disk_async(upload_file, tmp_path):
         return {"success": True, "used_sync": False}
     if _write_upload_to_disk_sync_fallback(upload_file, tmp_path):
         return {"success": True, "used_sync": True}
-    _remove_path_if_exists(tmp_path)
     return {"success": False, "used_sync": False, "error": "write_failed"}
 
 
@@ -132,7 +143,7 @@ def _discard_when_open_finishes(open_task, tmp_path: str) -> None:
     the blocking this module set out to avoid.
     """
     if open_task is None:
-        _remove_path_if_exists(tmp_path)
+        _cleanup_tracked_path(tmp_path)
         return
 
     def _finish(task) -> None:
@@ -142,7 +153,7 @@ def _discard_when_open_finishes(open_task, tmp_path: str) -> None:
         if handle is not None:
             with contextlib.suppress(Exception):
                 handle.close()
-        _remove_path_if_exists(tmp_path)
+        _cleanup_tracked_path(tmp_path)
 
     open_task.add_done_callback(_finish)
 
@@ -160,6 +171,39 @@ async def _stream_upload_to_handle(upload_file, handle) -> None:
         await asyncio.to_thread(handle.write, chunk)
 
 
+def _discard_after_close(task, tmp_path: str) -> None:
+    """A second cancellation must not race unlink against a blocked close."""
+    try:
+        task.result()
+    except asyncio.CancelledError:
+        pass
+    except _ANY_EXCEPTION as exc:
+        handled.record("storage.cleanup", exc)
+    finally:
+        _cleanup_tracked_path(tmp_path)
+
+
+async def _copy_and_close(upload_file, handle, tmp_path: str) -> None:
+    cancelled = False
+    try:
+        await _stream_upload_to_handle(upload_file, handle)
+    except asyncio.CancelledError:
+        cancelled = True
+        raise
+    finally:
+        # A buffered close may wait on an in-flight write. Keep it off the event
+        # loop and shield it so repeated cancellation cannot strand the handle.
+        close = asyncio.ensure_future(asyncio.to_thread(handle.close))
+        if cancelled:
+            close.add_done_callback(lambda task: _discard_after_close(task, tmp_path))
+        else:
+            try:
+                await asyncio.shield(close)
+            except asyncio.CancelledError:
+                close.add_done_callback(lambda task: _discard_after_close(task, tmp_path))
+                raise
+
+
 async def _write_upload_to_disk_async(upload_file, tmp_path: str) -> bool:
     open_task = None
     try:
@@ -170,27 +214,22 @@ async def _write_upload_to_disk_async(upload_file, tmp_path: str) -> bool:
         # Only the blocking calls move to a worker thread -- the reads stay awaited,
         # because `upload_file.read` is a coroutine and the whole loop cannot be handed
         # to a thread. No aiofiles dependency is added for one copy loop.
-        handle = None
         try:
             open_task = asyncio.ensure_future(asyncio.to_thread(open, tmp_path, "wb"))
             handle = await asyncio.shield(open_task)
-            await _stream_upload_to_handle(upload_file, handle)
-        finally:
-            # `handle` is bound before the try so that a cancellation anywhere in the loop
-            # still closes it. The close is shielded because a cancelled task cannot await
-            # an unshielded coroutine. If cancellation lands inside the `open` itself the
-            # handle never reaches this scope, and CPython closes the orphaned file object
-            # when it is collected -- the one window this cannot cover.
-            if handle is not None:
-                await asyncio.shield(asyncio.to_thread(handle.close))
+        except asyncio.CancelledError:
+            # A cancelled open can still create a file after this coroutine exits.
+            _discard_when_open_finishes(open_task, tmp_path)
+            raise
+        await _copy_and_close(upload_file, handle, tmp_path)
         return True
-    except (AttributeError, TypeError, OSError, ValueError, RuntimeError):
+    except OSError as exc:
+        if not getattr(upload_file, "file", None):
+            raise
+        handled.record("upload.async_write", exc)
         return False
-    except asyncio.CancelledError:
-        # A cancelled upload leaves a partial file behind: the caller's cleanup only runs
-        # for the returns above, and CancelledError is a BaseException that passes it by.
-        _discard_when_open_finishes(open_task, tmp_path)
-        raise
+    except (AttributeError, TypeError, ValueError, RuntimeError):
+        return False
 
 
 def _write_upload_to_disk_sync_fallback(upload_file, tmp_path: str) -> bool:
@@ -201,7 +240,8 @@ def _write_upload_to_disk_sync_fallback(upload_file, tmp_path: str) -> bool:
         with open(tmp_path, "wb") as f:
             shutil_copy_file_in_chunks(upload_file.file, f)
         return True
-    except (AttributeError, OSError, ValueError, RuntimeError):
+    except (AttributeError, ValueError, RuntimeError) as exc:
+        handled.record("upload.sync_write", exc)
         return False
 
 
@@ -220,11 +260,6 @@ def _ensure_non_empty_file(tmp_path: str) -> int:
     if file_size == 0:
         raise ValueError("Remote data stream is empty (0 bytes received).")
     return file_size
-
-
-def _remove_path_if_exists(path: str):
-    if os.path.exists(path):
-        os.remove(path)
 
 
 def _track_materialized_upload(tmp_path: str):
@@ -385,16 +420,23 @@ async def cleanup_files_shielded() -> None:
         await anyio.to_thread.run_sync(cleanup_files, abandon_on_cancel=True)
 
 
+def _cleanup_tracked_path(path: str) -> None:
+    """A concurrent cleanup is harmless. Report other failures without leaking the path."""
+    try:
+        os.remove(path)
+        logger.debug("[System] Cleaned up: %s", path)
+    except FileNotFoundError:
+        return
+    except _ANY_EXCEPTION as exc:
+        handled.record("storage.cleanup", exc)
+
+
 def cleanup_files(*args):
     """Securely remove temporary processing assets, including tracked ones."""
     to_remove = set(args) | set(utils.get_tracked_files())
     for f_path in to_remove:
         if f_path and os.path.exists(f_path):
-            try:
-                os.remove(f_path)
-                logger.debug("[System] Cleaned up: %s", f_path)
-            except _ANY_EXCEPTION:
-                pass
+            _cleanup_tracked_path(f_path)
     # Reset tracking
     utils.get_tracked_files().clear()
 
@@ -430,7 +472,7 @@ def generic_error(err, context: str, status_code: int = 500):
         logger.warning("[%s] Error %s (HTTP 404): %s", context, error_id, err)
         logger.debug("[%s] Error %s traceback:", context, error_id, exc_info=err)
     else:
-        logger.error("[%s] Error %s (HTTP %d): %s\n%s", context, error_id, status_code, err, traceback.format_exc())
+        logger.error("[%s] Error %s (HTTP %d): %s", context, error_id, status_code, err, exc_info=err)
     return f"{_GENERIC_MESSAGES.get(status_code, 'Service error')} (error id {error_id})", status_code
 
 

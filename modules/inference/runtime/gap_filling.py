@@ -26,6 +26,7 @@ import os
 from modules.core import config
 from modules.inference.pipeline import language_detection_core, vad
 from modules.inference.runtime.model_segment_processing import consume_transcription_segments
+from modules.monitoring import handled
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,7 @@ def _gap_language(model, gap: dict, slice_path: str):
     try:
         gap_lang, gap_confidence, _ = model.detect_language(slice_path)
     except (RuntimeError, ValueError, ImportError, OSError, EOFError) as e:
+        handled.record("gap.language", e)
         logger.warning("[ASR] Gap language detection failed for %.1f-%.1fs: %s", gap["start"], gap["end"], e)
         return None, None
     return gap_lang, gap_confidence
@@ -170,6 +172,7 @@ def _scan_speech(processed_path):
             speech_pad_ms=config.VAD_SPEECH_PAD_MS,
         )
     except (ImportError, RuntimeError, OSError, ValueError) as e:
+        handled.record("gap.scan", e)
         logger.warning("[ASR] Gap-fill VAD scan failed, skipping: %s", e)
         return None
 
@@ -185,6 +188,7 @@ def _extract_gap_slice(processed_path: str, gap: dict):
     try:
         return vad.extract_slice_to_file(processed_path, gap["start"], gap["end"] - gap["start"])
     except (RuntimeError, OSError, ValueError) as e:
+        handled.record("gap.extract", e)
         logger.warning("[ASR] Could not extract gap slice %.1f-%.1fs: %s", gap["start"], gap["end"], e)
         return None
 
@@ -235,6 +239,7 @@ def _fill_one_gap(
             },
         )
     except (RuntimeError, ValueError, ImportError, OSError, EOFError) as e:
+        handled.record("gap.decode", e)
         logger.warning("[ASR] Gap re-transcription failed for %.1f-%.1fs: %s", gap["start"], gap["end"], e)
         return
 

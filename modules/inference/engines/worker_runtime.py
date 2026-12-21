@@ -21,10 +21,15 @@ Two request shapes are supported:
 import logging
 import os
 import pickle
+import re
 import sys
+import traceback
+from collections import deque
 from collections.abc import Callable, Iterator
 from multiprocessing.connection import Connection
 from typing import Any
+
+from modules.monitoring import handled
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +90,7 @@ def iter_requests(conn: Connection) -> Iterator[Any]:
         yield request
 
 
+@handled.worker_scope()
 def serve(
     conn: Connection,
     handlers: dict[str, Callable[..., Any]],
@@ -101,6 +107,21 @@ def serve(
             _run_stream(conn, stream_handlers, request)
         else:
             _send(conn, _dispatch(handlers, request))
+
+
+def _frame_name(value: Any) -> str:
+    """Reject synthetic names containing paths or arbitrary text."""
+    return value if isinstance(value, str) and re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9.]{0,63}", value) else "anonymous"
+
+
+def _load_frames(exc: Exception) -> tuple[str, ...]:
+    """Keep only the last eight code locations. Never serialize source, paths or locals."""
+    locations: deque[str] = deque(maxlen=8)
+    for frame, line in traceback.walk_tb(exc.__traceback__):
+        module = _frame_name(frame.f_globals.get("__name__"))
+        function = _frame_name(frame.f_code.co_name)
+        locations.append(f"{module}.{function}:{line}")
+    return tuple(locations)
 
 
 def _dispatch(handlers: dict[str, Callable[..., Any]], request: dict[str, Any]) -> dict[str, Any]:
@@ -122,7 +143,10 @@ def _dispatch(handlers: dict[str, Callable[..., Any]], request: dict[str, Any]) 
     # modules/core/pcm_helpers.py; the breadth itself is deliberate and explained above.
     except _ANY_EXCEPTION as exc:
         logger.exception("[Worker] Command '%s' failed", cmd)
-        return {"id": request_id, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        response = {"id": request_id, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        if cmd == "load_model":
+            response["_load_frames"] = _load_frames(exc)
+        return response
 
 
 def _run_stream(
@@ -215,6 +239,9 @@ def _send(conn: Connection, message: dict[str, Any]) -> None:
     take the worker down with an opaque pipe death.
     """
     try:
+        pending = handled.take_pending()
+        if pending:
+            message["_handled"] = pending
         conn.send(message)
     except (pickle.PicklingError, AttributeError, TypeError) as exc:
         try:

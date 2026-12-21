@@ -199,7 +199,8 @@ def test_handle_error_filenotfound():
     """Verify error status mapping for FileNotFoundError."""
     msg, code = routes_utils.handle_error(FileNotFoundError("not found"))
     assert code == 404
-    assert msg.startswith("Not found (error id ") and "not found" not in msg
+    assert msg.startswith("Not found (error id ")
+    assert "not found" not in msg
 
 
 def test_extract_local_path_from_form_data():
@@ -447,7 +448,8 @@ def test_handle_upload_keeps_the_file_name_out_of_info_logs(caplog: pytest.LogCa
         cfg.get_temp_dir.return_value = "/tmp/whisper"
         source_resolution.handle_upload(upload)
     named = [record for record in caplog.records if "interview" in record.getMessage()]
-    assert named and all(record.levelname == "DEBUG" for record in named)
+    assert named
+    assert all(record.levelname == "DEBUG" for record in named)
 
 
 def test_blocked_cleanup_does_not_stop_another_request(monkeypatch: pytest.MonkeyPatch) -> None:

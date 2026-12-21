@@ -117,10 +117,14 @@ h1 { font-family: 'Outfit', sans-serif; font-weight: 600; font-size: 28px; }
     display: flex;
     flex-direction: column;
     gap: 8px;
-    transition: background-color 0.3s, border-color 0.3s, transform 0.2s;
 }
-.card:hover {
-    transform: translateY(-2px);
+@media (prefers-reduced-motion: no-preference) {
+    .card {
+        transition: background-color 0.3s, border-color 0.3s, transform 0.2s;
+    }
+    .card:hover {
+        transform: translateY(-2px);
+    }
 }
 
 .card-title {

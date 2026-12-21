@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import subprocess
 import sys
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +12,7 @@ import pytest
 from logtail.frame import LogtailContext, create_frame
 
 from modules.core import betterstack_logs
+from modules.core.logtail_delivery import LogtailHandler
 from modules.monitoring import error_reporting
 
 
@@ -188,10 +190,16 @@ def test_emit_analytics_logs_structured_event(monkeypatch: pytest.MonkeyPatch) -
     module_logger = logging.getLogger("modules.core.betterstack_logs")
     module_logger.addHandler(handler)
     try:
-        betterstack_logs.emit_analytics("task.completed", level="info", unit_type="CUDA")
+        betterstack_logs.emit_analytics(
+            "task.completed", level="info", unit_type="CUDA", isolation_sec=2.3, end_to_end_real_time_factor=0.72
+        )
         assert handler.records[-1].getMessage() == "task.completed"
         assert handler.records[-1].event == "task.completed"
         assert handler.records[-1].unit_type == "CUDA"
+        outbound = logging.makeLogRecord(handler.records[-1].__dict__)
+        assert betterstack_logs._redact_record(outbound)
+        assert outbound.isolation_sec == 2.3
+        assert outbound.end_to_end_real_time_factor == 0.72
     finally:
         module_logger.removeHandler(handler)
         logging.root.removeHandler(handler)
@@ -213,7 +221,8 @@ def test_build_handler_uses_logtail(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LOGTAIL_SOURCE_TOKEN", "token")
     built: dict[str, str] = {}
 
-    def _make_handler(source_token: str, host: str, level: int = logging.INFO) -> _FakeHandler:
+    def _make_handler(source_token: str, host: str, level: int, timeout: int, flush_timeout: int) -> _FakeHandler:
+        assert timeout == flush_timeout == 2
         built["token"] = source_token
         built["host"] = host
         built["level"] = str(level)
@@ -227,6 +236,51 @@ def test_build_handler_uses_logtail(monkeypatch: pytest.MonkeyPatch) -> None:
     handler = betterstack_logs._build_handler()
     assert isinstance(handler, _FakeHandler)
     assert built == {"token": "token", "host": f"https://{betterstack_logs.DEFAULT_INGESTING_HOST}", "level": str(logging.INFO)}
+
+
+def test_logtail_reuses_one_worker_and_closes_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A closed transport must not hold up repeated logging shutdown calls."""
+    monkeypatch.setenv("LOGTAIL_SOURCE_TOKEN", "offline-test")
+    handler = betterstack_logs._build_handler()
+    assert isinstance(handler, LogtailHandler)
+    monkeypatch.setattr(handler, "uploader", lambda _batch: SimpleNamespace(status_code=200))
+    try:
+        handler.handle(logging.makeLogRecord({"msg": "first"}))
+        worker = handler.flush_thread
+        assert worker is not None
+        handler.handle(logging.makeLogRecord({"msg": "second"}))
+        assert worker is handler.flush_thread
+        assert worker.daemon
+        handler.flush()
+    finally:
+        handler.close()
+    handler.close()
+    assert not worker.should_run
+    assert handler.flush_thread is None
+
+
+def test_logtail_outage_does_not_hold_interpreter_open() -> None:
+    """Use a real interpreter shutdown and SDK retry loop without contacting an endpoint."""
+    code = """
+import logging
+import os
+import threading
+from types import SimpleNamespace
+from logtail.uploader import Uploader
+from modules.core.betterstack_logs import _build_handler
+
+attempted = threading.Event()
+def unavailable(self, batch):
+    attempted.set()
+    return SimpleNamespace(status_code=500)
+
+Uploader.__call__ = unavailable
+os.environ["LOGTAIL_SOURCE_TOKEN"] = "offline-test"
+handler = _build_handler()
+handler.handle(logging.makeLogRecord({"msg": "offline", "levelno": logging.INFO}))
+assert attempted.wait(3)
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=8)
 
 
 def test_build_handler_handles_missing_or_broken_logtail(monkeypatch: pytest.MonkeyPatch) -> None:

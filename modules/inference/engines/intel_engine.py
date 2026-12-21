@@ -27,46 +27,20 @@ _LANGUAGE_ID_WINDOW_SAMPLES = 30 * 16000
 
 def find_split_points(audio_len_sec: float, speech_ts: List[dict], target_chunk_len: float = 300.0) -> List[float]:
     """Find split points at silent gaps closest to target_chunk_len, so words are never split."""
+    if target_chunk_len <= 0:
+        raise ValueError("Intel chunk duration must be positive")
     split_points = [0.0]
-    gaps = _build_speech_gaps(audio_len_sec, speech_ts)
+    gaps = intel_timing.build_speech_gaps(audio_len_sec, speech_ts)
 
     while split_points[-1] < audio_len_sec:
         target_end = split_points[-1] + target_chunk_len
         if target_end >= audio_len_sec - 10.0:
             split_points.append(audio_len_sec)
             break
-        split_points.append(_resolve_next_split_point(gaps, target_end))
+        candidate = _resolve_next_split_point(gaps, target_end)
+        split_points.append(candidate if candidate > split_points[-1] else target_end)
 
     return split_points
-
-
-def _build_speech_gaps(audio_len_sec: float, speech_ts: List[dict]) -> List[tuple]:
-    if not speech_ts:
-        return [(0.0, audio_len_sec)]
-    gaps = _leading_speech_gap(speech_ts)
-    gaps.extend(_intermediate_speech_gaps(speech_ts))
-    gaps.extend(_trailing_speech_gap(speech_ts, audio_len_sec))
-    return gaps
-
-
-def _leading_speech_gap(speech_ts: List[dict]) -> List[tuple]:
-    if speech_ts[0]["start"] > 0:
-        return [(0.0, speech_ts[0]["start"])]
-    return []
-
-
-def _intermediate_speech_gaps(speech_ts: List[dict]) -> List[tuple]:
-    gaps = []
-    for i in range(len(speech_ts) - 1):
-        if speech_ts[i + 1]["start"] > speech_ts[i]["end"]:
-            gaps.append((speech_ts[i]["end"], speech_ts[i + 1]["start"]))
-    return gaps
-
-
-def _trailing_speech_gap(speech_ts: List[dict], audio_len_sec: float) -> List[tuple]:
-    if speech_ts[-1]["end"] < audio_len_sec:
-        return [(speech_ts[-1]["end"], audio_len_sec)]
-    return []
 
 
 def _resolve_next_split_point(gaps: List[tuple], target_end: float) -> float:
@@ -248,6 +222,16 @@ class IntelWhisperEngine:
 
         audio_data = self._prepare_transcription_audio(audio_data)
         total_duration = len(audio_data) / 16000.0
+        clips = kwargs.pop("clip_timestamps", None)
+        if clips:
+            # The pipeline already ran VAD and selected this language's regions.
+            # Decoding across a gap here would replay another language's speech.
+            info = Namespace(language=language or "en", language_probability=1.0, duration=total_duration)
+            gen_config = self.prepare_gen_config(language, task, **kwargs)
+            return self._decode_clips(audio_data, clips, gen_config, info, language), info
+        return self._whole_file(audio_data, total_duration, language, task, kwargs)
+
+    def _whole_file(self, audio_data, total_duration, language, task, kwargs):
         unpadded, speech_ts = self._get_speech_ts_safe(audio_data, **kwargs)
         speech_ts_for_split = [] if speech_ts is _VAD_FAILURE_SENTINEL else speech_ts
         audio_data = self._apply_vad_filter_if_requested(audio_data, speech_ts_for_split, **kwargs)
@@ -269,6 +253,15 @@ class IntelWhisperEngine:
             **kwargs,
         )
         return intel_timing.corrected(generator, unpadded, vad_filter=kwargs.get("vad_filter", False), padded=speech_ts_for_split), info
+
+    def _decode_clips(self, audio, clips, gen_config, info, language):
+        """Bound each decode and keep the segment and word offsets on the source timeline."""
+        spans = intel_timing.clip_spans(clips, info.duration, config.INTEL_ASR_CHUNK_DURATION)
+        for index, (start, end) in enumerate(spans):
+            first, stop = round(start * 16000), round(end * 16000)
+            samples = audio[first:stop]
+            chunk = (index + 1, len(spans), start, end)
+            yield from self._transcribe_chunk(samples, chunk, gen_config=gen_config, info=info, lock_language=index == 0 and not language)
 
     def _empty_result_if_no_vad_speech(self, kwargs, speech_ts, language):
         if not _should_return_empty_vad_result(kwargs, speech_ts):
@@ -345,7 +338,7 @@ class IntelWhisperEngine:
                 self._lock_first_chunk_language(res_info.language, gen_config, info)
 
             words = intel_words.words_from_result(result, ends=(len(chunk_audio) / 16000.0,))
-            yield from intel_words.on_timeline(res_segments, words, chunk_start)
+            yield from intel_words.on_timeline(res_segments, words, chunk_start, chunk_end=chunk_end)
         except (RuntimeError, ValueError) as e:
             logger.exception("[Intel] Chunk transcription failed: %s", e)
             raise

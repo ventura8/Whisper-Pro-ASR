@@ -10,6 +10,7 @@ from typing import Any
 from modules.core import utils
 from modules.inference import scheduler
 from modules.inference.engines import whisperx_worker_client
+from modules.monitoring import handled
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,7 @@ def _clear_whisper_models(model_pool: dict[str, Any]) -> int:
                 elif hasattr(model, "pipeline"):
                     model.pipeline = None
             except _ANY_EXCEPTION as exc:
+                handled.record("engine.unload", exc)
                 logger.debug("[Engine] Error unloading model %s: %s", unit_id, exc)
             del model
         model_pool.clear()
@@ -74,6 +76,7 @@ def _clear_uvr_models(preprocessor_pool: dict[str, Any]) -> int:
         try:
             preprocessor.unload_model()
         except _ANY_EXCEPTION as exc:
+            handled.record("uvr.unload", exc)
             logger.debug("[Engine] Error unloading UVR %s: %s", unit_id, exc)
         del preprocessor
     preprocessor_pool.clear()

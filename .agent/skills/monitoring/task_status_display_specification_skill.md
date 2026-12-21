@@ -4,6 +4,11 @@ Use this skill whenever making changes to scheduling, preemption, status transit
 
 ## Objective
 
+Task progress must start at the inline start edge for the interface direction, including
+when the task name or transcript uses a different script. Mirror the end marker, gap and
+wave together. Keep the numeric percentage readable and disable the wave for reduced motion.
+Exercise the direction spec after changes to task cards or progress CSS.
+
 Define correct task status display as **Priority 1** for dashboard observability. Ensure all code changes to scheduler, concurrency control, or monitoring preserve status display correctness and require synchronized agent asset updates.
 
 ## Non-Negotiable Display Rule

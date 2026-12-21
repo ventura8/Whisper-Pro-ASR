@@ -5,9 +5,102 @@ a file already present, and without the purge the retry loop would keep validati
 bad bytes instead of fetching new ones.
 """
 
+import logging
+from pathlib import Path
 from unittest import mock
 
-from modules.core import model_integrity
+import pytest
+
+from modules.core import model_integrity, model_provisioning
+
+
+def _terminal(caplog: pytest.LogCaptureFixture) -> logging.LogRecord:
+    errors = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert len(errors) == 1
+    return errors[0]
+
+
+def _check_traceback(record: logging.LogRecord, kind: type[Exception]) -> None:
+    assert record.exc_info
+    assert record.exc_info[0] is kind
+    assert record.exc_info[2] is not None
+
+
+def test_terminal_ct2_failure_names_the_missing_asset_without_a_path(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The last report names a fixed CT2 asset even after the invalid cache was removed."""
+    target = tmp_path / "private-cache"
+
+    def incomplete() -> None:
+        target.mkdir()
+        with (target / "model.bin").open("wb") as weights:
+            weights.truncate(model_integrity.MIN_CT2_BIN_BYTES)
+        (target / "config.json").write_text("{}")
+
+    assert not model_integrity.download_with_integrity_retry(incomplete, model_integrity.verify_ct2_model_dir, target)
+    terminal = _terminal(caplog).getMessage()
+    assert "preprocessor_config.json" in terminal
+    assert "private-cache" not in terminal
+
+
+def test_terminal_download_exception_retains_traceback_and_preserves_bytes(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Losing a connection after the last write does not establish corruption."""
+    target = tmp_path / "model.bin"
+
+    def interrupted() -> None:
+        target.write_bytes(b"finished")
+        raise EOFError("connection closed")
+
+    assert not model_integrity.download_with_integrity_retry(interrupted, lambda path: Path(path).is_file(), target)
+    assert target.read_bytes() == b"finished"
+    _check_traceback(_terminal(caplog), EOFError)
+
+
+def test_only_final_interrupted_ct2_download_discards_partial_output(tmp_path: Path) -> None:
+    """Keep intermediate bytes available for retry, then remove an invalid directory."""
+    target = tmp_path / "whisper"
+    previous = []
+
+    def interrupted() -> None:
+        previous.append(target.exists())
+        target.mkdir(exist_ok=True)
+        (target / "model.bin").write_bytes(b"partial")
+        raise EOFError("connection closed")
+
+    assert not model_integrity.download_with_integrity_retry(interrupted, model_integrity.verify_ct2_model_dir, target)
+    assert previous == [False, True]
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_unverifiable_output_is_never_purged(tmp_path: Path, interrupted: bool, caplog: pytest.LogCaptureFixture) -> None:
+    """A validator exception leaves the file and the original traceback intact."""
+    target = tmp_path / "model.bin"
+
+    def download() -> None:
+        target.write_bytes(b"finished")
+        if interrupted:
+            raise EOFError("connection closed")
+
+    validator = mock.Mock(side_effect=PermissionError("unavailable"))
+    assert not model_integrity.download_with_integrity_retry(download, validator, target, max_retries=1)
+    validator.assert_called_once_with(target)
+    assert target.is_file()
+    _check_traceback(_terminal(caplog), EOFError if interrupted else PermissionError)
+
+
+@pytest.mark.parametrize("kind", [OSError, LookupError])
+def test_terminal_provisioning_exception_releases_gate(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, kind: type[Exception]
+) -> None:
+    """Known and unexpected errors both retain a traceback and wake the scheduler."""
+    gate = mock.Mock()
+    monkeypatch.setattr(model_provisioning, "PROVISION_COMPLETE", gate)
+    monkeypatch.setattr(model_provisioning, "_set_progress", mock.Mock())
+    assert not model_provisioning._provision_one("CT2", mock.Mock(side_effect=kind("private-cache")))
+    gate.set.assert_called_once_with()
+    record = _terminal(caplog)
+    assert "private-cache" not in record.getMessage()
+    _check_traceback(record, kind)
 
 
 class TestPurgingACorruptedPath:

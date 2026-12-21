@@ -2,13 +2,70 @@
 
 import logging
 import os
+import threading
 
 from modules.core import config
 from modules.inference.pipeline import openvino_provider_dispatch, openvino_resolver
+from modules.monitoring import error_reporting
 
 logger = logging.getLogger(__name__)
 
 ProviderConfig = tuple[list[str], list[dict[str, object]]]
+_CPU_ONLY_WARNED: set[str] = set()
+_WARNING_LOCK = threading.Lock()
+
+
+def _warn_cpu_only(device_id: str) -> None:
+    """Report each requested family once per process without opening its circuit breaker."""
+    family = openvino_resolver.openvino_device_family(device_id) or "GPU"
+    with _WARNING_LOCK:
+        if family in _CPU_ONLY_WARNED:
+            return
+        _CPU_ONLY_WARNED.add(family)
+    logger.warning("[UVR] %s requested but OpenVINO sees only CPU. Check device mappings and permissions.", family)
+    try:
+        error_reporting.capture_event("engine.device_unavailable", level="warning", family=family, reason="uvr_cpu_only")
+    except (RuntimeError, ValueError, OSError):
+        logger.debug("[UVR] Unable to report CPU fallback", exc_info=True)
+
+
+def _check_visible_devices(result: ProviderConfig, device_id: str, devices: list[str]) -> ProviderConfig:
+    """An empty probe is inconclusive. Only bypass a known CPU-only Intel runtime."""
+    if "OpenVINOExecutionProvider" in result[0] and devices == ["CPU"]:
+        _warn_cpu_only(device_id)
+        return _cpu_provider_config()
+    return result
+
+
+def unit_label(unit, device_id: str, providers: list[str]) -> str:
+    """CPU fallback must not claim that the assigned accelerator ran isolation."""
+    if providers == ["CPUExecutionProvider"]:
+        return "CPU"
+    return unit["name"] if unit else device_id
+
+
+def cpu_separator(separator) -> bool:
+    """A CPU-only separator needs the CPU lock even on an accelerator unit."""
+    return getattr(separator, "onnx_execution_provider", None) == ["CPUExecutionProvider"]
+
+
+def separation_options(separator, device_type, resolve, runtime):
+    """Keep CPU separation serialized and clear any stale OpenVINO context."""
+    if device_type == "CPU" or cpu_separator(separator):
+        return True, [{}]
+    return False, resolve(runtime.get_available_providers())[1]
+
+
+def cpu_selected(device_type: str, providers: list[str]) -> bool:
+    """Distinguish a preselected CPU from a later runtime load failure."""
+    return device_type.upper() in {"OPENVINO", "GPU", "NPU"} and providers == ["CPUExecutionProvider"]
+
+
+def reusable(selected_cpu: bool, resolve, runtime) -> bool:
+    """Keep the CPU model warm until an explicit Intel target can accelerate again."""
+    if not selected_cpu:
+        return True
+    return resolve(runtime.get_available_providers())[0] == ["CPUExecutionProvider"]
 
 
 def _cpu_provider_config() -> ProviderConfig:
@@ -223,7 +280,8 @@ def resolve_provider_config_for_preprocessing(
             preprocess_threads=preprocess_threads,
         )
 
-    return _block_openvino_alongside_cuda(result, device_id, available_providers)
+    safe = _block_openvino_alongside_cuda(result, device_id, available_providers)
+    return _check_visible_devices(safe, device_id, available_openvino_devices)
 
 
 def _block_openvino_alongside_cuda(result: ProviderConfig, device_id: str, available_providers: list[str]) -> ProviderConfig:

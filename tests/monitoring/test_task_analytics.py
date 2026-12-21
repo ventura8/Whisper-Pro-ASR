@@ -58,7 +58,26 @@ def test_completed_asr_task_reports_speed_hardware_and_language(sent: list) -> N
         "queue_sec": 1.2,
         "inference_sec": 6.0,
         "real_time_factor": 0.1,
+        "end_to_end_real_time_factor": pytest.approx(0.2, abs=0.017),
     }
+
+
+def test_detection_stage_times_and_elapsed_ratio(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(task_analytics.time, "time", lambda: 102.04)
+    result = {"video_duration_sec": 4, "performance": {"montage_sec": 0.03, "isolation_sec": 0}}
+    props = task_analytics.summary(_asr_task(type="LD", start_time=100, video_duration=0, result=result))
+    assert props["montage_sec"] == 0.03
+    assert props["isolation_sec"] == 0.0
+    assert props["total_sec"] == 2.0
+    assert props["end_to_end_real_time_factor"] == 0.51
+
+
+@pytest.mark.parametrize("bad", [None, "bad", False, -1, float("nan"), float("inf"), 10**400])
+def test_unmeasured_stages_are_omitted(bad: Any) -> None:
+    props = task_analytics.summary(_asr_task(start_time=bad, result={"performance": {"isolation_sec": bad}}))
+    assert "isolation_sec" not in props
+    assert "montage_sec" not in props
+    assert "end_to_end_real_time_factor" not in props
 
 
 def test_no_file_names_or_text_are_sent(sent: list) -> None:
@@ -74,6 +93,7 @@ def test_language_detection_task_uses_its_detected_language(sent: list) -> None:
     props = sent[0][1]
     assert (props["endpoint"], props["language"], props["priority"]) == ("detect_language", "de", True)
     assert (props["segments"], props["real_time_factor"], props["inference_sec"]) == (0, 0.0, 0.0)
+    assert "end_to_end_real_time_factor" not in props
 
 
 @pytest.mark.parametrize(("result", "expected"), [({"confidence": 0.914}, 0.91), ({"language_probability": 0, "confidence": 0.9}, 0.0)])

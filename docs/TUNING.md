@@ -99,6 +99,14 @@ environment:
 Models are immediately unloaded from memory when all active sessions complete and no tasks remain waiting in the queue. This is ideal for shared-resource environments where RAM must be reclaimed as fast as possible without interrupting work that is already queued.
 Reclaim logs report process RSS explicitly (`RAM(RSS)`) and, on NVIDIA hosts with `nvidia-smi` available, include CUDA VRAM before/after plus delta.
 
+### CUDA aborts on Docker Desktop
+
+When a worker reports `CUDA unknown error`, compare its timestamp with Windows
+Resource-Exhaustion-Detector event 2004 and Task Manager's committed memory limit.
+GPU memory alone cannot show whether Windows ran out of virtual memory. If commit
+is near its limit, stagger memory-heavy jobs and check free space on the pagefile drive.
+Record both host and worker evidence before attributing an abort to a driver.
+
 ### Idle Timeout
 
 ```yaml

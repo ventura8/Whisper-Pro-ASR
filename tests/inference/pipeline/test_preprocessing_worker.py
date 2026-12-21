@@ -173,7 +173,8 @@ def test_the_prep_copy_is_removed_and_the_returned_stem_kept(writing_manager, tm
     events = list(preprocessing_worker._separate("test:0", str(source)))
     assert events == [{"event": "result", "path": str(tmp_path / "tmpprep_(Vocals).wav")}]
     assert not (tmp_path / "tmpprep.wav").exists()
-    assert (tmp_path / "tmpprep_(Vocals).wav").exists() and source.exists()
+    assert (tmp_path / "tmpprep_(Vocals).wav").exists()
+    assert source.exists()
 
 
 def test_a_failed_separation_removes_everything_it_wrote(writing_manager, tmp_path):
@@ -182,7 +183,8 @@ def test_a_failed_separation_removes_everything_it_wrote(writing_manager, tmp_pa
     source.write_bytes(b"source")
     with pytest.raises(RuntimeError, match="separation failed"):
         list(preprocessing_worker._separate("test:0", str(source)))
-    assert not (tmp_path / "tmpprep.wav").exists() and source.exists()
+    assert not (tmp_path / "tmpprep.wav").exists()
+    assert source.exists()
 
 
 def test_remove_intermediates_keeps_what_it_is_told_and_tolerates_missing_files(tmp_path):
@@ -190,7 +192,8 @@ def test_remove_intermediates_keeps_what_it_is_told_and_tolerates_missing_files(
     keep.write_bytes(b"k")
     gone.write_bytes(b"g")
     preprocessing_worker.remove_intermediates([str(keep), str(gone), str(tmp_path / "missing.wav"), None], keep=(str(keep), None))
-    assert keep.exists() and not gone.exists()
+    assert keep.exists()
+    assert not gone.exists()
 
 
 def test_a_stem_the_parent_never_received_is_removed(writing_manager, tmp_path, monkeypatch):
@@ -217,5 +220,6 @@ def test_a_stem_the_parent_never_received_is_removed(writing_manager, tmp_path, 
     release.set()
     closer.join(timeout=5)
     assert not closer.is_alive()
-    assert not (tmp_path / "tmpprep_(Vocals).wav").exists() and not (tmp_path / "tmpprep.wav").exists()
+    assert not (tmp_path / "tmpprep_(Vocals).wav").exists()
+    assert not (tmp_path / "tmpprep.wav").exists()
     assert source.exists()

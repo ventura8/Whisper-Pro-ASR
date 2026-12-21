@@ -23,7 +23,7 @@ LAST_INIT_ERROR: dict[str, str] = {}
 def record_init_failure(engine_type: str, unit: dict, error: Exception) -> None:
     """Log a load failure and record it against the unit, when the unit can be identified."""
     unit_id = (unit.get("id") if isinstance(unit, dict) else None) or ""
-    logger.error("[Engine] Failed to load %s: %s", unit_id or "an unidentified unit", error)
+    logger.error("[Engine] Failed to load %s: %s", unit_id or "an unidentified unit", error, exc_info=error)
     error_reporting.capture_event("engine.init_failed", level="error", engine=engine_type, unit=unit_id, error=type(error).__name__)
     if unit_id:
         LAST_INIT_ERROR[unit_id] = describe_init_failure(engine_type, unit, error)

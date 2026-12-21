@@ -37,7 +37,15 @@ def _run_convert_to_wav(
         if not clean_wav:
             return None, ("FFmpeg conversion failed - invalid media format", 400)
         return clean_wav, None
-    except (RuntimeError, ValueError, OSError) as exc:
+    # Let storage errors escape to the route's sanitized error handler with their
+    # original traceback. A failed temp-file allocation says nothing about the media.
+    except FileNotFoundError as exc:
+        # A disappearing source is a 404. A missing output directory or FFmpeg
+        # executable belongs to the service, even though the OS reports ENOENT.
+        if exc.filename == source_path:
+            raise
+        raise RuntimeError("Audio conversion infrastructure unavailable") from exc
+    except (RuntimeError, ValueError) as exc:
         # The path and FFmpeg's message (which quotes the path) stay at DEBUG: INFO+ lines become
         # Sentry breadcrumbs when SENTRY_DSN is set, and file names must never leave the process.
         logger.warning("[Prep] FFmpeg conversion failed (%s)", type(exc).__name__)

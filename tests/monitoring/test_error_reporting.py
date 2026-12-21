@@ -9,7 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from modules.api.routes import system as system_routes
-from modules.monitoring import error_reporting
+from modules.core import betterstack_logs
+from modules.monitoring import error_reporting, handled
 
 
 @pytest.fixture(autouse=True)
@@ -101,7 +102,7 @@ def test_init_logging_keeps_the_logs_channel_off(monkeypatch: pytest.MonkeyPatch
     expected = {"level": None, "breadcrumb_level": logging.INFO, "event_level": logging.ERROR}
     assert sdk.init_kwargs["integrations"] == [("logging", expected)]
     assert sdk.ignored == ["uvicorn.access"]
-    assert sdk.ignored_events == ["uvicorn.access"]
+    assert set(sdk.ignored_events) == {"uvicorn.access", "modules.core.betterstack_logs.analytics"}
 
 
 def test_init_clamps_the_traces_sample_rate(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -127,6 +128,54 @@ def test_bad_sample_rate_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_unknown_event_rejected() -> None:
     with pytest.raises(ValueError):
         error_reporting.capture_event("not.catalogued")
+
+
+@pytest.mark.parametrize("name", ["app.started", "task.completed", "task.preempted"])
+def test_info_events_reach_logs_without_opening_issues(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    sdk = _enabled_fake(monkeypatch)
+    seen = []
+    monkeypatch.setitem(error_reporting._STATE, "analytics_sink", lambda event, **kw: seen.append((event, kw)))
+    error_reporting.capture_event(name, unit_type="CUDA")
+    assert seen == [(name, {"level": "info", "unit_type": "CUDA", "release": "whisper-pro-asr@1.6.0"})]
+    assert sdk.messages == []
+
+
+@pytest.mark.parametrize(("name", "level"), [("engine.device_unavailable", "warning"), ("task.failed", "error")])
+def test_actionable_events_reach_both_destinations_once(monkeypatch: pytest.MonkeyPatch, name: str, level: str) -> None:
+    sdk = _enabled_fake(monkeypatch)
+    seen = []
+    monkeypatch.setitem(error_reporting._STATE, "analytics_sink", lambda event, **kw: seen.append((event, kw)))
+    error_reporting.capture_event(name, level=level)
+    assert seen == [(name, {"level": level, "release": "whisper-pro-asr@1.6.0"})]
+    assert sdk.messages == [(name, level)]
+
+
+def test_log_context_preserves_actual_execution_and_limits_runtime_tags(monkeypatch: pytest.MonkeyPatch) -> None:
+    _enabled_fake(monkeypatch)
+    error_reporting.set_runtime_context(engine="FASTER-WHISPER", device="CUDA", cpu_count=8)
+    seen = []
+    monkeypatch.setitem(error_reporting._STATE, "analytics_sink", lambda _event, **kw: seen.append(kw))
+    error_reporting.capture_event("task.completed", engine="INTEL-WHISPER", device="GPU")
+    assert seen == [
+        {
+            "level": "info",
+            "release": "whisper-pro-asr@1.6.0",
+            "configured_engine": "FASTER-WHISPER",
+            "configured_device": "CUDA",
+            "engine": "INTEL-WHISPER",
+            "device": "GPU",
+        }
+    ]
+
+
+def test_logs_omit_empty_context_and_keep_event_specific_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    _enabled_fake(monkeypatch)
+    monkeypatch.setitem(error_reporting._STATE, "version", "")
+    error_reporting.set_runtime_context(engine="AUTO", device="")
+    seen = []
+    monkeypatch.setitem(error_reporting._STATE, "analytics_sink", lambda _event, **kw: seen.append(kw))
+    error_reporting.capture_event("task.completed", configured_engine="CANARY")
+    assert seen == [{"level": "info", "configured_engine": "CANARY"}]
 
 
 def test_sdk_failure_still_delivers_logs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,7 +211,7 @@ def test_capture_failure_is_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
 
     sdk.capture_message = boom
     monkeypatch.setitem(error_reporting._STATE, "sdk", sdk)
-    error_reporting.capture_event("app.started")
+    error_reporting.capture_event("task.failed", level="error")
 
 
 def test_init_failure_keeps_the_service_up(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -184,7 +233,8 @@ def test_before_send_scrubs_request_and_user() -> None:
         "user": {"ip_address": "1.2.3.4"},
     }
     out = error_reporting.before_send(event, None)
-    assert "data" not in out["request"] and "user" not in out
+    assert "data" not in out["request"]
+    assert "user" not in out
     assert out["request"]["headers"] == {"Accept": "a"}
 
 
@@ -238,8 +288,11 @@ def test_admin_audit_breadcrumbs_are_dropped() -> None:
 
 def test_redact_removes_paths_and_secrets() -> None:
     text = error_reporting.redact("convert /data/media/movie.mkv failed: api_key=SECRET at C:\\in\\a.wav")
-    assert "/data" not in text and "SECRET" not in text and "a.wav" not in text
-    assert "[path]" in text and "api_key=[scrubbed]" in text
+    assert "/data" not in text
+    assert "SECRET" not in text
+    assert "a.wav" not in text
+    assert "[path]" in text
+    assert "api_key=[scrubbed]" in text
 
 
 def test_redact_removes_whole_paths_with_spaces() -> None:
@@ -249,6 +302,23 @@ def test_redact_removes_whole_paths_with_spaces() -> None:
 @pytest.mark.parametrize("path", ["../private/Jane.raw", "./Jane.raw", r"..\private\Jane.raw", "../../Jane.raw"])
 def test_relative_paths_are_private(path: str) -> None:
     assert error_reporting.redact(f"failed: {path}") == "failed: [path]"
+
+
+@pytest.mark.parametrize("path", ["/tmp/a.b/private/upload.wav", r"C:\cache.v2\private\upload.tmp", "/tmp/v1.2.3/private"])
+def test_dotted_directories_do_not_end_path_redaction(path: str) -> None:
+    assert error_reporting.redact(f"failed: {path}") == "failed: [path]"
+
+
+@pytest.mark.parametrize("scheme", ["Bearer", "basic", "Token"])
+def test_scrub_complete_authorization_header(scheme: str) -> None:
+    assert error_reporting.redact(f"Authorization: {scheme} abc/def== failed") == "Authorization=[scrubbed] failed"
+
+
+def test_redact_dotted_directory_run_without_repeated_suffix_scans() -> None:
+    paths = "/a.b/ " * 8000
+    expected = "[path] " * 8000
+    message = f"open /a.b/My Movie.mkv then {paths}\nnext '/c.d/Private Folder' and /e.f/Other Clip.wav"
+    assert error_reporting.redact(message) == f"open [path] then {expected}\nnext '[path]' and [path]"
 
 
 def test_redact_long_word_run() -> None:
@@ -315,7 +385,8 @@ def test_client_error_route_allowlists_kind_and_page(
 ) -> None:
     seen = _capturing_route(monkeypatch)
     client.post("/system/client-error", json=payload)
-    assert (seen[0][1]["kind"], seen[0][1]["page"]) == expected
+    assert seen[0][1]["kind"] == expected[0]
+    assert seen[0][1]["page"] == expected[1]
 
 
 def test_client_error_route_is_rate_limited(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -356,6 +427,46 @@ def _real_sdk_with_memory_transport() -> tuple[Any, _MemoryTransport]:
     return sentry_sdk, memory
 
 
+def test_real_sdk_does_not_duplicate_structured_logs(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Run the actual logging integration with local capture at both destinations."""
+    sdk, memory = _real_sdk_with_memory_transport()
+    monkeypatch.setenv("LOGTAIL_ENABLED", "true")
+    monkeypatch.setattr(betterstack_logs, "_attached_handler", lambda: caplog.handler)
+    monkeypatch.setitem(error_reporting._STATE, "analytics_sink", betterstack_logs.emit_analytics)
+    caplog.set_level(logging.INFO, logger=error_reporting.ANALYTICS_LOGGER)
+    try:
+        with monkeypatch.context() as startup:
+            # Keep the in-memory transport while installing production logger exclusions.
+            startup.setattr(sdk, "init", lambda **_kwargs: None)
+            assert error_reporting._start(DSN)
+        error_reporting.capture_event("app.started")
+        error_reporting.capture_event("task.failed", level="error")
+        sdk.flush()
+    finally:
+        sdk.init(dsn=None)
+    assert [r.event for r in caplog.records if r.name == error_reporting.ANALYTICS_LOGGER] == ["app.started", "task.failed"]
+    assert [event["message"] for event in memory.events()] == ["task.failed"]
+
+
+def test_real_sdk_reports_only_safe_fallback_details(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Inspect an actual SDK envelope without transmitting any data."""
+    sdk, memory = _real_sdk_with_memory_transport()
+    monkeypatch.setitem(error_reporting._STATE, "sdk", sdk)
+    monkeypatch.setattr(handled, "_LAST", {})
+    try:
+        sdk.add_breadcrumb(message="private content")
+        handled.record("gap.decode", RuntimeError("private content"))
+        handled.record("gap.decode", RuntimeError("another request"))
+        sdk.flush()
+    finally:
+        sdk.init(dsn=None)
+    events = memory.events()
+    assert len(events) == 1
+    assert events[0]["exception"]["values"][0]["type"] == "RuntimeError"
+    assert events[0]["tags"]["fallback_stage"] == "gap.decode"
+    assert "private content" not in str(events)
+
+
 def test_init_options_are_accepted_by_the_real_sdk() -> None:
     """The pinned sentry-sdk itself validates every keyword (a fake would accept anything)."""
     sentry_sdk, _ = _real_sdk_with_memory_transport()
@@ -379,6 +490,42 @@ def test_real_sdk_sends_no_logs_and_redacts_error_events() -> None:
     assert "Hidden" not in str(events[0])
 
 
+def test_real_sdk_scrubs_upload_paths_and_authorization_across_events() -> None:
+    sdk, memory = _real_sdk_with_memory_transport()
+    try:
+        probe = logging.getLogger("wpa.sentry.probe")
+        hidden = "".join(["Private", "Sentinel"])
+        probe.warning("Authorization: Bearer %s", hidden)
+        for path in (f"/tmp/a.b/{hidden}/upload.tmp", f"/tmp/Very {hidden}"):
+            try:
+                raise PermissionError(13, "Permission denied", path)
+            except PermissionError as exc:
+                probe.exception("Upload failed: %s", exc)
+        sdk.flush()
+    finally:
+        sdk.init(dsn=None)
+    _assert_private_events(memory.events(), hidden)
+
+
+def _assert_private_events(events: list, hidden: str) -> None:
+    assert len(events) == 2
+    assert hidden not in str(events)
+    frames = events[0]["exception"]["values"][-1]["stacktrace"]["frames"]
+    assert frames[-1]["lineno"] > 0
+    assert all({"abs_path", "filename"}.isdisjoint(frame) for frame in frames)
+
+
+def test_before_send_strips_top_level_and_thread_frame_paths() -> None:
+    def stack() -> dict:
+        return {"frames": [{"abs_path": "/private/app.py", "filename": "folder/app.py", "package": "/private", "function": "run"}]}
+
+    event = {"stacktrace": stack(), "threads": {"values": [{"raw_stacktrace": stack(), "stacktrace": stack()}]}}
+    error_reporting.before_send(event, None)
+    assert event["stacktrace"]["frames"] == [{"function": "run"}]
+    assert event["threads"]["values"][0]["raw_stacktrace"] == event["stacktrace"]
+    assert event["threads"]["values"][0]["stacktrace"] == event["stacktrace"]
+
+
 def test_real_sdk_drops_client_ip_headers_from_request_context() -> None:
     """The FastAPI integration attaches request headers itself; X-Forwarded-For/X-Real-IP must not survive."""
     sentry_sdk, memory = _real_sdk_with_memory_transport()
@@ -394,7 +541,8 @@ def test_real_sdk_drops_client_ip_headers_from_request_context() -> None:
     assert len(events) == 1
     headers = events[0]["request"]["headers"]
     assert headers == {"Accept": "*/*"}
-    assert "203.0.113.7" not in str(events[0]) and "198.51.100.9" not in str(events[0])
+    assert "203.0.113.7" not in str(events[0])
+    assert "198.51.100.9" not in str(events[0])
 
 
 def _request_event_processor(event: dict, _hint: Any) -> dict:
@@ -416,14 +564,16 @@ def test_redact_leaves_huggingface_repo_ids_readable() -> None:
 def test_before_send_keeps_info_analytics() -> None:
     event = {"message": "task.completed", "level": "info", "tags": {"event": "task.completed", "unit_type": "CUDA"}}
     kept = error_reporting.before_send(event, None)
-    assert kept is not None and kept["message"] == "task.completed"
+    assert kept is not None
+    assert kept["message"] == "task.completed"
     assert kept["tags"]["event"] == "task.completed"
 
 
 def test_before_send_keeps_error_analytics() -> None:
     event = {"message": "task.failed", "level": "error", "tags": {"event": "task.failed", "status_code": "500"}}
     kept = error_reporting.before_send(event, None)
-    assert kept is not None and kept["message"] == "task.failed"
+    assert kept is not None
+    assert kept["message"] == "task.failed"
 
 
 def test_before_send_redacts_task_ctx_filenames() -> None:

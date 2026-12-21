@@ -16,6 +16,8 @@ import os
 import shutil
 import tempfile
 import threading
+from collections.abc import Callable
+from pathlib import Path
 
 from modules.core import config_nemo, engine_registry, model_integrity, nemo_catalog
 
@@ -115,6 +117,41 @@ def _stream_to_file(url, target_file, expected_sha256, timeout=120):
                 os.remove(temp_path)
 
 
+_LEGACY_CT2 = frozenset(("tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en", "large-v1", "large-v2"))
+
+
+def _legacy_size(model_id: str) -> str | None:
+    size = str(model_id).removeprefix("Systran/faster-whisper-")
+    return size if size in _LEGACY_CT2 else None
+
+
+def legacy_ct2_cache(cache_dir: str, model_id: str) -> str | None:
+    """Separate the official 80-bin exports so switching sizes never purges large-v3."""
+    if size := _legacy_size(model_id):
+        root = str(cache_dir).rstrip("/\\")
+        return f"{root}-{size}"
+    return None
+
+
+def custom_ct2_cache(cache_dir: str, model_id: str) -> str | None:
+    """Reserve the default cache for large-v3. Never embed arbitrary repository paths."""
+    if model_id in (WHISPER_ID, "large-v3", "large"):
+        return None
+    legacy = legacy_ct2_cache(cache_dir, model_id)
+    if legacy:
+        return legacy
+    suffix = hashlib.sha256(str(model_id).encode()).hexdigest()[:24]
+    root = str(cache_dir).rstrip("/\\")
+    return f"{root}-repo-{suffix}"
+
+
+def ct2_validator(model_id: str) -> Callable[[str | Path], bool]:
+    """Unknown exports and 128-bin models still require explicit preprocessing metadata."""
+    if _legacy_size(model_id):
+        return model_integrity.verify_legacy_ct2_dir
+    return model_integrity.verify_ct2_model_dir
+
+
 def ensure_ct2_whisper(target_dir, model_id=WHISPER_ID):
     """Ensure the CTranslate2 faster-whisper model exists in ``target_dir``."""
 
@@ -124,7 +161,7 @@ def ensure_ct2_whisper(target_dir, model_id=WHISPER_ID):
 
     return model_integrity.download_with_integrity_retry(
         download_fn=_download,
-        validator_fn=model_integrity.verify_ct2_model_dir,
+        validator_fn=ct2_validator(model_id),
         target_path=target_dir,
         max_retries=2,
         description=f"Faster-Whisper Model ({model_id})",
@@ -301,7 +338,8 @@ def _ct2_provisioner(config, engine: str):
     # repo id (or local path) may be forwarded as the thing to download.
     if repo_id == target_dir:
         return lambda: ensure_ct2_whisper(target_dir)
-    return lambda: ensure_ct2_whisper(target_dir, repo_id)
+    destination = custom_ct2_cache(target_dir, repo_id) or target_dir
+    return lambda: ensure_ct2_whisper(destination, repo_id)
 
 
 def _ct2_repo_id(config, engine: str) -> str:
@@ -323,7 +361,7 @@ def _required_assets(config):
     return assets
 
 
-def _fail(label, reason):
+def _fail(label, reason, error: Exception | None = None):
     """Record a provisioning failure and release the scheduler gate.
 
     The gate is opened deliberately: leaving it closed would queue every task forever
@@ -331,11 +369,11 @@ def _fail(label, reason):
     real engine error instead of an indefinite wait.
     """
     _set_progress(f"Failed: {label}", error=reason)
-    logger.error("Model provisioning failed for %s: %s", label, reason)
     # PROVISION_COMPLETE, not MODEL_READY: the gate opens so the real engine error surfaces
     # instead of an indefinite wait, while is_ready() stays False and a later
     # provision_models() call actually retries rather than returning early.
     PROVISION_COMPLETE.set()
+    logger.error("Model provisioning failed for %s: %s", label, type(error).__name__ if error else reason, exc_info=error)
 
 
 def _provision_one(label, provision) -> bool:
@@ -352,9 +390,9 @@ def _provision_one(label, provision) -> bool:
             return True
         _fail(label, f"Could not provision {label}")
     except _DOWNLOAD_ERRORS as exc:
-        _fail(label, str(exc))
+        _fail(label, str(exc), exc)
     except _ANY_EXCEPTION as exc:
-        _fail(label, f"{type(exc).__name__}: {exc}")
+        _fail(label, f"{type(exc).__name__}: {exc}", exc)
     return False
 
 

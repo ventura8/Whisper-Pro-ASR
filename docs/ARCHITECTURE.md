@@ -12,6 +12,45 @@ The architecture is concurrency-first: deadlock/livelock safety and bounded prog
 
 ## 🧬 Module Ecosystem
 
+Native diagnostics classify worker output before offering it to a shared local writer.
+The writer accepts up to 32 blocks of 8 KiB. When stderr stalls, further local output can
+be dropped while each worker reader continues draining and can release its socket.
+The reporting hook strips paths from structured frames and retains module, function and
+line information. Server-side conversion setup failures preserve their cause for HTTP 500
+handling. Other standardization exceptions retain their traceback in the application
+log before conversion returns no result. A missing client input still follows the source lookup path.
+
+The ASR completion field `queue_sec` measures time from registration to the most recent
+hardware acquisition. It can include preprocessing and an earlier detection pass. Pauses
+after acquisition are excluded, so this value alone cannot diagnose scheduler contention.
+
+When opening CT2 metadata fails with an I/O error, provisioning preserves the cached
+weights and reports the failure. Malformed JSON still triggers integrity repair.
+If a provisioned custom export passes JSON checks but the decoder rejects it, the
+loader tries the original repository once without purging either copy. This covers
+tokenizer errors that report a line and column without a specific exception type.
+
+For Intel vocal separation, a CPU-only device list and unavailable enumeration have
+different meanings. A confirmed CPU-only list routes the current request through CPU
+isolation without disabling the GPU or NPU for the process. Empty enumeration leaves
+the explicit accelerator probe available. An actual session failure still uses the
+provider fallback and circuit breaker. CPU-only separators log CPU at initialization,
+start and completion even when the transcription task owns a GPU unit.
+
+Direction tests wait for a measurable wave and finish pending status requests before teardown.
+Dashboard task and resource bars use the document direction. Logical CSS edges position
+the fill and end marker, and RTL reverses the wave animation and visual gap. Percentage
+labels isolate their digits from surrounding bidirectional text. The Playwright dashboard
+fixture loads the same shared, page and M3 styles as the server.
+
+The provisioner and Faster-Whisper engine share a size-specific cache for the ten Systran
+80-bin exports and their short names. These exports use the default feature extractor
+when `preprocessor_config.json` is absent. Validation requires weights, tokenizer, config
+and a nonempty text vocabulary. Large-v3 and unknown exports keep strict metadata checks.
+Other repository IDs use a hashed directory suffix so an alternate model cannot replace
+the default weights. A load failure in a validated, provisioned directory leaves unrelated
+Hub snapshots untouched.
+
 ### Core Runtime Modules (`modules/core/`)
 
 All core runtime modules are consolidated under `modules/core/` for improved organization and import clarity:
@@ -21,7 +60,8 @@ All core runtime modules are consolidated under `modules/core/` for improved org
 | `modules/core/bootstrap.py` | Hardware path patching and library redirection. Ensures correct hardware-optimized libraries are injected into `sys.path` before any AI modules are imported. |
 | `modules/core/config.py` | Centralized hardware detection (CUDA/NPU/iGPU), unit pool initialization, and feature flags (`DIARIZATION_HF_TOKEN`, `MODEL_IDLE_TIMEOUT`, `INITIAL_PROMPT`). |
 | `modules/core/logging_setup.py` | Orchestrates hardware banners and thread-local context filtering. |
-| `modules/core/betterstack_logs.py` | Ships redacted application logs and analytics lines to Better Stack Logs even when Errors capture fails. |
+| `modules/core/betterstack_logs.py` | Ships redacted logs when configured. The SDK excludes the structured analytics logger to prevent duplicate events and breadcrumbs. |
+| `modules/monitoring/error_reporting.py` | Routes informational analytics (`app.started`, `task.completed`, `task.preempted`) only to configured Logs. Catalogued warnings and errors also reach Errors. A failed Errors submission does not block the Logs attempt. |
 | `modules/core/constants.py` | Static constants such as `HALLUCINATION_PHRASES` used across the codebase. |
 | `modules/core/utils.py` | Managed FFmpeg normalization, **16kHz WAV Standardization**, subtitle generation with `wrap_text()` layout control, speaker label formatting, and cross-platform utilities. |
 | `modules/core/subtitles.py` | Subtitle format generation (SRT, VTT, TSV, TXT) with text wrapping, speaker labels, and layout customization. |
@@ -53,7 +93,26 @@ in `README.md` and the architecture table in `docs/SETUP.md`, which must stay in
 
 ## 🏎 Processing Pipelines
 
+Multipart uploads retry a failed asynchronous copy once when the source can be rewound.
+Terminal storage errors reach the HTTP 500 handler with their original cause. Empty input
+remains a client error. On cancellation, the open or close completion callback removes
+the partial file after the worker finishes, without retrying the upload.
+
 ### Transcription Flow (/asr)
+
+The isolated Faster-Whisper CUDA proxy retries a receive-side SIGABRT once per decode.
+It closes the failed stream before checking the channel generation and reloading the model.
+Before any output, retry metadata updates the original language information. After output, the proxy
+consumes the previously delivered segments without emitting them again. It compares a rolling SHA-256
+digest of their text, timestamps and word details before forwarding new segments. Truncated or changed
+prefixes fail the request, as does a second abort. The proxy retains only the digest and segment count.
+Timeouts, shutdowns and worker-reported errors do not trigger this retry.
+
+On POSIX, a dedicated reader drains Faster-Whisper stderr independently of the RPC lock.
+The worker uses a nonblocking descriptor and teardown waits at most 250 ms for the reader.
+Only fixed failure categories can enter the parent exception. The original text stays local.
+Inference and preprocessing workers attach handled failures to existing replies, one per stage.
+The parent releases the channel lock before reporting them. A worker that dies before replying can lose these diagnostics.
 
 ```mermaid
 graph TD
@@ -169,7 +228,13 @@ This prevents deadlocks where a task might release a unit between stages and be 
 
 The system utilizes a **Cooperative Yielding** pattern combined with an automated `release_priority` cleanup. High-priority tasks (like `/detect-language`) can signal active transcriptions to pause. Priority tasks are not globally serialized and may run in parallel across multiple available/borrowed units, while same-priority FIFO ordering is preserved at acquisition boundaries. Once a priority task completes, the context manager automatically triggers unit-scoped resumption signaling, ensuring paused tasks continue exactly where they left off.
 
-A paused decode resumes from the end of its last kept segment (`resumable_decode`). A call that already carries clips keeps resuming on clips. A whole-file call resumes on clips on engines that decode `clip_timestamps` (FASTER-WHISPER, PARAKEET, CANARY); on INTEL-WHISPER, OPENAI-WHISPER and WHISPERX (judged by the engine serving the unit, so `HYBRID_ENGINES` is respected) it resumes on a slice of the file from that point, decoded with the original call and language and shifted back onto the file's timeline (`resume_tail`). Whether a call carries clips in the first place is decided by `speech_clips._clipping_applies`, which still reads `ASR_ENGINE` (a known gap under `HYBRID_ENGINES`). See docs/CONCURRENCY.md.
+Intel-Whisper preserves whole-file decoding and the original VAD settings when a single language group matches the file language or has no label. Decoding adjacent sentences independently can lose context across a pause. A group in a different language still gets its own clips and excludes the file-language prompt. Multiple groups use separate calls.
+
+Intel-Whisper accepts ordered, disjoint pairs of `clip_timestamps` in seconds. Each clip belongs to the language group being decoded. The engine splits long clips internally, skips the gaps between clips, and keeps segment and word times relative to the original file. The pipeline has already selected speech regions, so the engine skips its own VAD pass for this path.
+
+Intel splits explicit clips at sample boundaries using the configured positive chunk duration. Whole-file splitting still prefers silence and advances to the target if the chosen gap would repeat an earlier boundary. OpenVINO segments with an open end retain that marker during word attachment and close at the source chunk end before delivery.
+
+A paused decode resumes from the end of its last kept segment (`resumable_decode`). Requests that began with clips continue with the remaining clips. For whole-file calls, FASTER-WHISPER, PARAKEET and CANARY resume with clips. INTEL-WHISPER, OPENAI-WHISPER and WHISPERX resume from a physical audio slice (`resume_tail`), preserving the original VAD setting and language. The initial clip decision uses `ASR_ENGINE`, while the whole-file resume decision uses the engine serving the unit under `HYBRID_ENGINES`. See docs/CONCURRENCY.md.
 
 - **Standard Task Yielding**: Standard tasks yield resource acquisition and loop-sleep instead of blocking on the model lock semaphore whenever priority tasks are present in the registry, preventing priority starvation.
 - **Priority Preemption Bypass**: Running priority tasks ignore preemption requests, preventing them from pausing themselves if multiple priority tasks are queued.
@@ -232,6 +297,8 @@ The system features a thread-aware logging and telemetry engine designed for ind
 ### 6. Model Download Integrity & Self-Healing
 
 All ingested models and neural weights are protected by `modules/core/model_integrity.py`:
+
+- **Failure diagnosis**. Terminal CTranslate2 validation errors distinguish missing directories, missing or undersized weights and unusable configuration files. A caught download or validation exception preserves cached bytes for the next bounded attempt. Provisioning releases waiting tasks before reporting a terminal exception and leaves readiness false.
 
 - **Structural & Checksum Verification**: Validates artifact completeness before inference (CTranslate2 structure & binary size $\ge 10\text{ MB}$, OpenVINO XML/BIN pairs with binary size $\ge 50\text{ MB}$, and SHA-256 for UVR & Silero VAD ONNX models).
 - **Auto-Purge & Redownload**: Damaged or truncated model files are automatically purged from disk cache with bounded retry mechanisms (`download_with_integrity_retry`) in preload scripts and inference engine initializers.
@@ -313,6 +380,7 @@ graph TD
 │   │   ├── config_intel_timing.py # INTEL_SEGMENT_TIMING
 │   │   ├── logging_setup.py # Task-specific logging
 │   │   ├── betterstack_logs.py # Better Stack Logs handler
+│   │   ├── logtail_delivery.py # Optional SDK worker with bounded shutdown
 │   │   ├── process_exec.py  # Subprocess execution helpers
 │   │   ├── subtitles.py     # Subtitle formatting (SRT/VTT wrapping, promo card)
 │   │   ├── utils.py         # System & audio utilities
@@ -368,7 +436,7 @@ graph TD
 │   │       └── nemo_runtime.py      # ONNX Runtime provider choice, warm-up, CPU fallback
 │   └── monitoring/          # Dashboard, Telemetry & Metrics
 │       ├── dashboard.py     # Dashboard entry point
-│       ├── error_reporting.py # Better Stack crashes + analytics event catalog (on by default; opt out via SENTRY_ENABLED=false or dashboard)
+│       ├── error_reporting.py # Errors capture and analytics routing by severity
 │       ├── task_analytics.py  # task.completed / task.preempted properties and startup hardware tags for Better Stack
 │       ├── dashboard_ui.py  # Material Design dashboard renderer (loads from templates)
 │       ├── analytics_ui.py  # Dynamic loader for analytics UI (loads from templates)

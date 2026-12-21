@@ -139,7 +139,7 @@ RUN --mount=type=cache,id=whisper-pro-asr-npm,target=/root/.npm,sharing=locked \
     --mount=type=cache,id=whisper-pro-asr-playwright,target=/var/cache/ms-playwright,sharing=locked \
     npm ci && \
     pwsh -NoLogo -NoProfile -Command "Set-PSRepository -Name PSGallery -InstallationPolicy Trusted; Install-Module -Name PSScriptAnalyzer -RequiredVersion ${PSSCRIPTANALYZER_VERSION} -Scope AllUsers -Force -AllowClobber" && \
-    PLAYWRIGHT_BROWSERS_PATH=/var/cache/ms-playwright npx playwright install --with-deps chromium && \
+    PLAYWRIGHT_BROWSERS_PATH=/var/cache/ms-playwright npx playwright install --with-deps chromium firefox webkit && \
     mkdir -p /ms-playwright && cp -a /var/cache/ms-playwright/. /ms-playwright/
 
 # Copy the rest of the source code after dependency layers.

@@ -1,6 +1,7 @@
 """Better Stack crash reporting and product analytics events, on by default with an opt-out.
 
-Events go to the project's Better Stack DSN (:data:`DEFAULT_DSN`) through the Sentry SDK,
+Routine analytics go only to a configured Logs sink.
+Warnings and failures go to the project's Better Stack DSN (:data:`DEFAULT_DSN`) through the Sentry SDK,
 unless the operator opts out: ``SENTRY_ENABLED=false`` in the environment (which also locks
 the dashboard switch), or the dashboard Settings switch (persisted in ``STATE_DIR``).
 ``SENTRY_DSN`` points reporting at a different DSN. ``sentry-sdk`` is imported lazily, so
@@ -23,6 +24,7 @@ import threading
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
+ANALYTICS_LOGGER = "modules.core.betterstack_logs.analytics"
 
 #: Event name -> what it means. Keep docs/OBSERVABILITY.md in sync.
 EVENTS: dict[str, str] = {
@@ -44,7 +46,13 @@ _SCRUBBED_KEYS = ("authorization", "x-api-key", "api_key", "admin_api_key", "coo
 # Require the slash to start a path (beginning, whitespace, or punctuation). A slash
 # inside a Hugging Face repo id ("Systran/faster-whisper-large-v3") is not a path.
 # Include explicit relative prefixes without matching the slash in a repo ID.
-_PATH_RE = re.compile(r"(?<![\w.])(?:[A-Za-z]:|\.{1,2})?[\\/](?:[^'\"\n]*?\.[A-Za-z0-9]{1,5}\b|[^\s'\"]+)")
+_PATH_START = r"(?:[A-Za-z]:|\.{1,2})?[\\/]"
+# OSError quotes the whole filename. Use that boundary even for extensionless paths with spaces.
+_QUOTED_PATH_RE = re.compile(r"""(['"])""" + _PATH_START + r"""[^\r\n]*?\1""")
+_PATH_FRAGMENT_RE = re.compile(r"""[^'"\n]+""")
+_PATH_PREFIX_RE = re.compile(r"(?<![\w.])" + _PATH_START)
+_PATH_EXTENSION_RE = re.compile(r"\.[A-Za-z0-9]{1,5}\b(?![\\/.])")
+_PATH_TOKEN_RE = re.compile(_PATH_PREFIX_RE.pattern + r"\S+")
 # Bare media/subtitle file names ("private-interview.wav") with no directory in front.
 # Spaces are allowed so a task_ctx value like "My Movie.mkv" is removed whole.
 _FILENAME_RE = re.compile(
@@ -64,6 +72,8 @@ _IP_RE = re.compile(
 # Request headers kept on an event; everything else (client IPs in X-Forwarded-For /
 # X-Real-IP, auth, cookies, user agent) is dropped.
 _SAFE_HEADERS = frozenset({"accept", "content-type", "content-length"})
+# Consume the scheme with the credential before a slash in a token can trigger path redaction.
+_AUTH_RE = re.compile(r"(?i)\b(authorization)[ \t]*[=:][ \t]*(?:bearer|basic|token)[ \t]+\S+")
 _SECRET_RE = re.compile(r"(?i)\b(api[_-]?key|admin[_-]?api[_-]?key|token|authorization|password|secret|dsn)\b\s*[=:]\s*\S+")
 
 #: The project's Better Stack DSN. A DSN is a public client key (it only allows sending
@@ -116,8 +126,27 @@ def _scrubbed_value(key: Any, value: Any) -> Any:
 def _scrub(mapping: Any) -> None:
     if not isinstance(mapping, dict):
         return
-    for key in list(mapping):
+    for key in mapping:
         mapping[key] = _scrubbed_value(key, mapping[key])
+
+
+def _redact_path_fragment(match: re.Match[str]) -> str:
+    """Scan once between quotes or newlines, consuming each extension as we find it."""
+    fragment = match.group()
+    pieces = []
+    start = 0
+    while prefix := _PATH_PREFIX_RE.search(fragment, start):
+        extension = _PATH_EXTENSION_RE.search(fragment, prefix.end())
+        if extension is None:
+            # No later path can have an extension either. Redact every remaining token
+            # in one pass so repeated dotted directories never rescan the same suffix.
+            pieces.append(_PATH_TOKEN_RE.sub("[path]", fragment[start:]))
+            return "".join(pieces)
+        path_start = prefix.start()
+        pieces.extend((fragment[start:path_start], "[path]"))
+        start = extension.end()
+    pieces.append(fragment[start:])
+    return "".join(pieces)
 
 
 def redact(text: Any) -> str:
@@ -125,7 +154,9 @@ def redact(text: Any) -> str:
     # IPs first: a route plus a dotted address can otherwise look like one path
     # ("/asr 203.0.113.44" matches the path regex through ".113").
     cleaned = _IP_RE.sub("[ip]", str(text))
-    cleaned = _PATH_RE.sub("[path]", cleaned)
+    cleaned = _AUTH_RE.sub(r"\1=[scrubbed]", cleaned)
+    cleaned = _QUOTED_PATH_RE.sub(r"\1[path]\1", cleaned)
+    cleaned = _PATH_FRAGMENT_RE.sub(_redact_path_fragment, cleaned)
     cleaned = _FILENAME_RE.sub("[file]", cleaned)
     return _SECRET_RE.sub(lambda match: f"{match.group(1)}=[scrubbed]", cleaned)
 
@@ -161,6 +192,26 @@ def _redact_exceptions(event: dict[str, Any]) -> None:
         _redact_value(exc)
 
 
+def _mapping_items(container: Any, key: str) -> list[dict[str, Any]]:
+    items = container.get(key) if isinstance(container, dict) else None
+    return [item for item in (items or ()) if isinstance(item, dict)]
+
+
+def _redact_stacks(item: dict[str, Any]) -> None:
+    """Keep module, function and line for diagnosis without exposing deployment paths."""
+    for key in ("stacktrace", "raw_stacktrace"):
+        for frame in _mapping_items(item.get(key), "frames"):
+            for field in ("abs_path", "filename", "package"):
+                frame.pop(field, None)
+
+
+def _redact_frame_paths(event: dict[str, Any]) -> None:
+    _redact_stacks(event)
+    for section in ("exception", "threads"):
+        for item in _mapping_items(event.get(section), "values"):
+            _redact_stacks(item)
+
+
 def _redact_message(event: dict[str, Any]) -> None:
     logentry = event.get("logentry")
     if isinstance(logentry, dict):
@@ -192,11 +243,18 @@ def _safe_headers(headers: dict[str, Any]) -> dict[str, Any]:
 
 def before_send(event: dict[str, Any], _hint: Any) -> Optional[dict[str, Any]]:
     """Drop request bodies, secrets and file paths before an event leaves the process."""
+    tags = event.get("tags")
+    if isinstance(tags, dict) and tags.get("fallback_stage"):
+        # A recovered failure may run after request-specific logs, or on another
+        # task's cleanup thread. Do not attribute either context to the fallback.
+        for key in ("request", "breadcrumbs", "extra", "transaction"):
+            event.pop(key, None)
     _scrub_request(event.get("request"))
     event.pop("user", None)
     _scrub(event.get("extra"))
     _redact_breadcrumbs(event)
     _redact_exceptions(event)
+    _redact_frame_paths(event)
     _redact_message(event)
     _redact_tags(event)
     return event
@@ -308,11 +366,13 @@ def _start(dsn: str) -> bool:
     try:
         sdk.init(**_init_options(dsn, _STATE["version"], sentry_logging))
     except _ANY_EXCEPTION as exc:  # a reporting misconfiguration must never stop the service
-        logger.error("[Sentry] Initialisation failed; crash reporting disabled: %s", exc)
+        logger.exception("[Sentry] Initialisation failed; crash reporting disabled: %s", exc)
         return False
     # Request-access lines are noise as breadcrumbs and can carry paths.
     sentry_logging.ignore_logger("uvicorn.access")  # Sentry Logs channel
     sentry_logging.ignore_logger_for_events("uvicorn.access")  # breadcrumbs and events
+    # A structured copy of an error must not trigger another SDK event via the root logger.
+    sentry_logging.ignore_logger_for_events(ANALYTICS_LOGGER)
     _STATE["sdk"] = sdk
     _apply_tags(sdk, _STATE["tags"])  # restore runtime tags after a dashboard re-enable
     logger.info("[Sentry] Crash reporting and analytics events enabled (opt out with SENTRY_ENABLED=false or the dashboard)")
@@ -377,6 +437,17 @@ def _apply_tags(sdk: Any, tags: dict[str, str]) -> None:
         scope.set_tag(key, value)
 
 
+def capture_handled(event: dict[str, Any]) -> None:
+    """Use the configured Errors client and its normal privacy hooks for a handled failure."""
+    sdk = _STATE["sdk"]
+    if sdk is None:
+        return
+    try:
+        sdk.capture_event(event)
+    except _ANY_EXCEPTION:
+        logger.debug("[Reporting] Could not submit handled failure")
+
+
 def register_analytics_sink(sink: Any) -> None:
     """Receive catalogued analytics events for Better Stack Logs."""
     _STATE["analytics_sink"] = sink
@@ -384,7 +455,7 @@ def register_analytics_sink(sink: Any) -> None:
 
 def _capture_error_event(name: str, level: str, properties: dict[str, Any]) -> None:
     sdk = _STATE["sdk"]
-    if sdk is None:
+    if sdk is None or level.lower() in {"info", "debug"}:
         return
     with sdk.new_scope() as scope:
         scope.set_tag("event", name)
@@ -393,12 +464,21 @@ def _capture_error_event(name: str, level: str, properties: dict[str, Any]) -> N
         sdk.capture_message(name, level=level)
 
 
+def _log_context() -> dict[str, str]:
+    """Keep configured hardware separate from the engine and device that served a task."""
+    tags = _STATE["tags"]
+    context = {f"configured_{key}": tags[key] for key in ("engine", "device") if tags.get(key)}
+    if version := _STATE["version"]:
+        context["release"] = f"whisper-pro-asr@{version}"
+    return context
+
+
 def _capture_log_event(name: str, level: str, properties: dict[str, Any]) -> None:
     if not is_enabled():
         return
     sink = _STATE.get("analytics_sink")
     if sink is not None:
-        sink(name, level=level, **properties)
+        sink(name, level=level, **(_log_context() | properties))
 
 
 def capture_event(name: str, level: str = "info", **properties: Any) -> None:

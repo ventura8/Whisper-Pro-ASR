@@ -17,6 +17,7 @@ import math
 import os
 import tempfile
 
+from modules.core.hf_cache import configure_download_caches
 from modules.core.mount_helpers import (
     ensure_dir_best_effort,
     get_custom_mount_points,
@@ -151,6 +152,7 @@ def resolve_runtime_dirs() -> dict[str, object]:
         [os.environ.get("OV_CACHE_DIR", LOCAL_CACHE), LOCAL_CACHE],
         os.path.join(runtime_fallback_root, "model_cache"),
     )
+    configure_download_caches(ov_cache_dir)
 
     # Falls back inside model_cache (a persistent bind mount) rather than tmpfs, so task
     # history survives container recreation even when /app/data is unwritable.

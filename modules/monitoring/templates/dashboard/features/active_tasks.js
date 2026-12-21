@@ -71,7 +71,7 @@ function _renderActiveTaskCard(task, now, historicalSpeeds, domKey) {
                 <div class="progress-container">
                     <div class="progress-bar ${vm.progressPulseClass}" style="width:${vm.progressPct}%"></div>
                 </div>
-                <div style="font-size:10px; color:var(--md-sys-color-secondary); text-align:right; font-weight:600;"><span class="progress-text">${vm.progressPct}</span>%</div>
+                <div style="font-size:10px; color:var(--md-sys-color-secondary); text-align:end; font-weight:600;"><bdi dir="ltr"><span class="progress-text">${vm.progressPct}</span>%</bdi></div>
             </div>
             ${renderAuditDetails(task)}
             ${vm.liveSectionHtml}

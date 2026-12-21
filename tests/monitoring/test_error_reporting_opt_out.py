@@ -83,6 +83,11 @@ def test_dashboard_opt_out_persists_across_restarts(monkeypatch: pytest.MonkeyPa
     error_reporting.set_enabled(False)
     assert sdk.client.closed is True
     assert error_reporting.is_enabled() is False
+    seen: list[str] = []
+    monkeypatch.setitem(error_reporting._STATE, "analytics_sink", lambda event, **_kw: seen.append(event))
+    error_reporting.capture_event("task.completed")
+    error_reporting.capture_event("task.failed", level="error")
+    assert seen == []
     assert json.loads((tmp_path / "sentry_preference.json").read_text()) == {"enabled": False}
 
     sdk.init_kwargs = None
@@ -216,7 +221,8 @@ def test_settings_route_returns_an_error_when_the_switch_fails(client: TestClien
     monkeypatch.setattr(error_reporting, "set_enabled", fail)
     response = client.post("/system/settings", json={"crash_reporting_enabled": False}, headers=_ADMIN)
     assert response.status_code == 500
-    assert response.json()["error"].startswith("Service error (error id ") and "could not start" not in response.json()["error"]
+    assert response.json()["error"].startswith("Service error (error id ")
+    assert "could not start" not in response.json()["error"]
 
 
 def test_settings_route_reports_and_changes_the_switch(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -197,6 +197,10 @@ h1 { font-family: 'Outfit', sans-serif; font-weight: 600; font-size: 28px; }
 }
 
 .progress-bar {
+    /* Anchor the fill to the UI's reading edge, independent of task text and OS locale. */
+    position: absolute;
+    inset-inline-start: 0;
+    top: 0;
     height: 100%;
     background: linear-gradient(90deg, var(--md-sys-color-primary), #00a8e8);
     transition: width 1.5s cubic-bezier(0.4, 0, 0.2, 1);
@@ -246,7 +250,7 @@ h1 { font-family: 'Outfit', sans-serif; font-weight: 600; font-size: 28px; }
     cursor: pointer;
     color: var(--md-sys-color-secondary);
     border-bottom: 3px solid transparent;
-    transition: all 0.2s;
+    transition: color 0.2s, border-color 0.2s;
     white-space: nowrap;
 }
 
@@ -302,7 +306,7 @@ h1 { font-family: 'Outfit', sans-serif; font-weight: 600; font-size: 28px; }
     background: var(--card-bg);
     color: var(--md-sys-color-secondary);
     cursor: pointer;
-    transition: all 0.2s, background-color 0.3s, border-color 0.3s;
+    transition: color 0.2s, background-color 0.3s, border-color 0.3s;
 }
 .btn-time.active {
     background: var(--md-sys-color-primary);
@@ -509,7 +513,7 @@ summary:hover { opacity: 0.8; }
     background: var(--card-bg);
     color: var(--md-sys-color-secondary);
     cursor: pointer;
-    transition: all 0.2s;
+    transition: color 0.2s, background-color 0.2s, border-color 0.2s;
 }
 .btn-filter.active-filter {
     background: var(--md-sys-color-primary-container);

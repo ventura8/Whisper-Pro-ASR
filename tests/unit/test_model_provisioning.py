@@ -365,7 +365,7 @@ class TestWhisperAssetSelection:
         with mock.patch.object(model_provisioning, "ensure_ct2_whisper", lambda *a: captured.setdefault("args", a)):
             model_provisioning._ct2_provisioner(config, "FASTER-WHISPER")()
 
-        assert captured["args"] == ("/app/model_cache/whisper", "Systran/faster-whisper-medium")
+        assert captured["args"] == ("/app/model_cache/whisper-medium", "Systran/faster-whisper-medium")
 
     def test_default_weights_pass_only_the_destination(self):
         """For the default model the repo id and the cache dir resolve to the same path, and

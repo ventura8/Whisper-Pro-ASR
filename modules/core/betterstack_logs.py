@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import math
 import os
 from typing import Any
 
@@ -70,14 +71,35 @@ def _secret_key(key: str) -> str:
     return key.lower().replace("-", "_")
 
 
-def _redact_extra_value(key: str, value: Any) -> str:
+_TIMINGS = frozenset(
+    {
+        "audio_sec",
+        "queue_sec",
+        "inference_sec",
+        "total_sec",
+        "isolation_sec",
+        "montage_sec",
+        "real_time_factor",
+        "end_to_end_real_time_factor",
+    }
+)
+
+
+def _numeric_timing(key: str, value: Any) -> bool:
+    return key in _TIMINGS and isinstance(value, float) and math.isfinite(value)
+
+
+def _redact_extra_value(key: str, value: Any) -> str | float:
+    # Keep only catalogued, finite durations numeric so percentile charts can use them directly.
+    if _numeric_timing(key, value):
+        return value
     if any(part in _secret_key(key) for part in _SECRET_KEY_PARTS):
         return "[scrubbed]"
     return error_reporting.redact(value)[:200]
 
 
 def _redact_extras(record: logging.LogRecord) -> None:
-    for key, value in list(record.__dict__.items()):
+    for key, value in record.__dict__.items():
         if key in _RECORD_FIELDS:
             continue
         record.__dict__[key] = _redact_extra_value(key, value)
@@ -133,14 +155,14 @@ def _build_handler() -> logging.Handler | None:
         logger.warning("[Better Stack] LOGTAIL_SOURCE_TOKEN is unset; log shipping disabled")
         return None
     try:
-        logtail = importlib.import_module("logtail")
+        logtail = importlib.import_module("modules.core.logtail_delivery")
     except ImportError:
         logger.warning("[Better Stack] logtail-python is not installed; log shipping disabled")
         return None
     try:
-        return logtail.LogtailHandler(source_token=token, host=_ingesting_host(), level=logging.INFO)
+        return logtail.LogtailHandler(source_token=token, host=_ingesting_host(), level=logging.INFO, timeout=2, flush_timeout=2)
     except (TypeError, ValueError, OSError) as exc:
-        logger.error("[Better Stack] Log handler could not start: %s", exc)
+        logger.exception("[Better Stack] Log handler could not start: %s", exc)
         return None
 
 
@@ -149,6 +171,6 @@ def emit_analytics(name: str, level: str = "info", **properties: Any) -> None:
     if not enabled() or _attached_handler() is None:
         return
     numeric = getattr(logging, str(level).upper(), logging.INFO)
-    extra = {key: error_reporting.redact(value)[:200] for key, value in properties.items()}
+    extra = {key: _redact_extra_value(key, value) for key, value in properties.items()}
     extra["event"] = name
-    logger.log(numeric, name, extra=extra)
+    logging.getLogger(error_reporting.ANALYTICS_LOGGER).log(numeric, name, extra=extra)

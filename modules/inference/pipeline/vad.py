@@ -15,6 +15,7 @@ from types import ModuleType
 from typing import Any
 
 from modules.core import config, config_paths, process_exec, utils
+from modules.monitoring import handled
 
 try:
     import faster_whisper.audio as fw_audio
@@ -227,6 +228,7 @@ def get_speech_timestamps(audio, threshold=0.35, min_silence_duration_ms=500, sp
         # Convert sample counts (at 16kHz) to seconds
         return [{"start": round(ts["start"] / 16000, 3), "end": round(ts["end"] / 16000, 3)} for ts in speech_ts]
     except _ANY_EXCEPTION as e:
+        handled.record("vad.analysis", e)
         logger.warning("[VAD] Unified segment analysis failed: %s", e)
         return []
 
@@ -248,6 +250,6 @@ def get_speech_timestamps_from_path(audio_path, threshold=0.35, **kwargs):
                 ts["start"] += start_offset
                 ts["end"] += start_offset
         return results
-    except (ImportError, RuntimeError, process_exec.CommandExecutionError, process_exec.CommandTimeoutError, OSError, ValueError) as e:
+    except (ImportError, RuntimeError, OSError, ValueError) as e:
         logger.exception("[VAD] File decoding failed: %s", e)
         return []

@@ -1,6 +1,25 @@
 # Agent Instructions
 
+Exercise cancellation drains and stalled native logging when changing worker diagnostics.
+Preserve the distinction between missing input (404) and missing server resources (500).
+
+For progress changes, preserve the document's reading direction through live status updates.
+Run the Docker frontend gate with Chromium, Firefox and WebKit installed. Measure the fill
+and wave in both directions. Browser-engine tests on Linux do not establish native OS coverage.
+
+When modifying CTranslate2 provisioning, verify legacy 80-bin exports and strict large-v3 validation separately. Check that selecting another size preserves the default cache.
+Check Hugging Face Hub and Xet cache routing under an unprivileged Docker UID. Preserve explicit paths, credential storage and existing weights.
+
+For multipart uploads, preserve storage exceptions through the HTTP 500 handler and verify that cancellation cannot retry a write. Exercise both ASR and language detection. Check redaction on the serialized error event, including quoted paths and Authorization headers.
+
 This file is the canonical pre-task instruction entrypoint for `.agent` assets.
+
+Before any release, follow the mandatory issue checks in `.agent/skills/quality/prepare_release_skill.md`.
+Check Better Stack application 2999938 and legacy Sentry project 4512600002854912 independently.
+Use aggregate completion timing by endpoint and hardware to guide improvements. Separate inference
+from wall-clock time and report missing stage data and sample limitations.
+
+For Intel speech-region changes, verify both legs of `mix_en_fr` in transcription and translation on real Intel hardware. Preserve physical slice resume for whole-file Intel requests and clip resume for requests that began with clips.
 
 ## Mandatory Pre-Task Review
 
@@ -43,6 +62,12 @@ When code/process changes impact agent guidance:
 
 Do not close any task until all impacted documentation and agent assets are synchronized with the work just completed.
 
+## Exception reporting
+
+Keep the SDK in the parent. Send only bounded handled-failure metadata over worker replies.
+Keep `app.started`, `task.completed` and `task.preempted` in configured Logs only. Send catalogued warnings and failures to Errors when reporting is enabled. Exclude the structured analytics logger from SDK capture so a log line cannot create a duplicate issue.
+Release channel locks before submitting diagnostics. Validate native crash recovery with an isolated worker and telemetry disabled.
+
 ## Hardware Validation After Every Review Wave (Mandatory)
 
 A review wave (CodeRabbit or otherwise) is **not finished when the mocked suite is green**.
@@ -71,7 +96,7 @@ Before reporting a wave complete:
 | :--- | :--- |
 | `modules/core/config*.py` engine/device/pool resolution | the box owning that accelerator (NPU logic needs the Intel NPU host) |
 | `preprocessor_pool`, `isolation_policy`, UVR routing | a hybrid NVIDIA+Intel host, with vocal separation enabled |
-| CUDA engine/decode paths | an NVIDIA host |
+| CUDA engine/decode paths | an NVIDIA host. For worker recovery, inject a single abort both before and after the first segment in disposable workers and compare with uninterrupted output. |
 | manifest expectations, tokenizers, scoring | the real-audio matrix (`--suite smoke` or above, requires synchronized fixtures) |
 
 **Why this rule exists.** It was skipped once. The 2026-09-06 wave changed `config.py` to

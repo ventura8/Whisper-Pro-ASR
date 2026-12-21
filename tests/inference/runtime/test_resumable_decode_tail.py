@@ -66,7 +66,7 @@ class _Stream:
 
 
 class _ClipBlindModel:
-    """Like INTEL-WHISPER and OPENAI-WHISPER: clips are accepted and ignored. Records calls."""
+    """Reproduce the original Intel failure by accepting and ignoring clips. Records calls."""
 
     def __init__(self, *streams, duration=60.0, language="en"):
         self.streams = [_Stream(s) for s in streams]
@@ -107,7 +107,7 @@ def fixture_intel(monkeypatch):
 
 @pytest.mark.usefixtures("intel")
 class TestTheResumeOnAClipBlindEngine:
-    """INTEL-WHISPER, and every engine outside CLIP_TIMESTAMP_ENGINES."""
+    """Whole-file Intel resumes retain the original VAD settings by slicing the tail."""
 
     def test_the_rest_is_decoded_once_from_the_last_kept_end(self, slices):
         model = _ClipBlindModel([_segment(0.0, 2.0, "a"), _segment(2.0, 4.0, "b"), _segment(4.0, 6.0, "never")], [_segment(0.5, 2.0, "c")])
@@ -161,12 +161,15 @@ class TestTheResumeOnAClipBlindEngine:
     def test_every_slice_is_removed(self, slices):
         model = _ClipBlindModel([_segment(0.0, 2.0, "a")], [_segment(0.0, 1.0, "b")])
         resumable_decode.decode(model, "/f.wav", dict(CALL), None, consume=_consume([True]))
-        assert slices and not any(s["path"].exists() for s in slices)
+        assert slices
+        assert not any(s["path"].exists() for s in slices)
 
     def test_a_pause_after_the_last_segment_decodes_nothing_more(self, slices):
         model = _ClipBlindModel([_segment(0.0, 59.95, "a")], duration=60.0)
         results, _ = resumable_decode.decode(model, "/f.wav", dict(CALL), None, consume=_consume([True]))
-        assert len(results) == 1 and len(model.calls) == 1 and not slices
+        assert len(results) == 1
+        assert len(model.calls) == 1
+        assert not slices
 
     def test_the_vad_is_not_scanned_for_the_slice(self, slices, monkeypatch):
         """The engine runs its own VAD on the slice; a scan here would only cost time."""

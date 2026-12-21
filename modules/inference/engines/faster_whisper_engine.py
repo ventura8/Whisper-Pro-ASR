@@ -64,6 +64,9 @@ def _ensure_ct2_weights(model_id: str) -> str:
     is left for the load/purge path, which already knows how to recover it.
     """
     if not _looks_like_filesystem_path(model_id):
+        cached = model_provisioning.custom_ct2_cache(config.CT2_CACHE_DIR, model_id)
+        if cached and model_provisioning.ct2_validator(model_id)(cached):
+            return cached
         return model_id
     if os.path.isdir(model_id):
         return _existing_ct2_dir(model_id)
@@ -73,13 +76,43 @@ def _ensure_ct2_weights(model_id: str) -> str:
 def _init_whisper_model(model_id: str, options: LoadOptions):
     faster_whisper = importlib.import_module("faster_whisper")
     return faster_whisper.WhisperModel(
-        _ensure_ct2_weights(model_id),
+        model_id,
         device=options.device,
         device_index=options.device_index,
         compute_type=options.compute_type,
         cpu_threads=options.cpu_threads,
         download_root=options.download_root,
     )
+
+
+_EXPORT_ERRORS = (Exception,)
+
+
+def _export_decode_error(error: Exception) -> bool:
+    # Rust tokenizers raises a bare Exception for valid JSON with an invalid model.
+    if error.__class__ is Exception:
+        message = str(error)
+        return " at line " in message and " column " in message
+    return isinstance(error, (RuntimeError, ValueError, TypeError, KeyError, EOFError))
+
+
+def _blocked_export_retry(error: Exception) -> bool:
+    # Native CT2 can report device or filesystem failures as RuntimeError.
+    message = str(error).lower()
+    blockers = ("cuda", "cublas", "cudnn", "device", "compute type", "out of memory", "permission denied")
+    return isinstance(error.__cause__, OSError) or any(marker in message for marker in blockers)
+
+
+def _load_provisioned_copy(resolved: str, model_id: str, options: LoadOptions):
+    """Try the original repository once if a structurally valid export cannot be decoded."""
+    try:
+        return _init_whisper_model(resolved, options)
+    except _EXPORT_ERRORS as error:
+        if not _export_decode_error(error) or _blocked_export_retry(error):
+            raise
+        logger.warning("[FasterWhisper] Provisioned export rejected, trying original repository once.", exc_info=True)
+    # Bypass cache selection and purge logic. Neither copy is proven corrupt.
+    return _init_whisper_model(model_id, options)
 
 
 class FasterWhisperEngine(BaseASREngine):
@@ -105,11 +138,15 @@ class FasterWhisperEngine(BaseASREngine):
             cpu_threads=cpu_threads,
             download_root=download_root,
         )
-        try:
-            self.model = _init_whisper_model(model_id, options)
-        except (RuntimeError, ValueError, OSError, EOFError) as first_err:
-            if not self._maybe_retry_after_purge(model_id, first_err, options):
-                raise
+        resolved = _ensure_ct2_weights(model_id)
+        if resolved != model_id:
+            self.model = _load_provisioned_copy(resolved, model_id, options)
+        else:
+            try:
+                self.model = _init_whisper_model(model_id, options)
+            except (RuntimeError, ValueError, OSError, EOFError) as first_err:
+                if not self._maybe_retry_after_purge(model_id, first_err, options):
+                    raise
         #: Where the model actually landed. Without it the isolated proxy had no device to
         #: report, so with isolation on -- the default -- the dashboard's ASR chip fell back
         #: to predicting from configuration on the most common engine in the project.
@@ -126,6 +163,10 @@ class FasterWhisperEngine(BaseASREngine):
         return str(getattr(handle, "device", "") or requested)
 
     def _maybe_retry_after_purge(self, model_id: str, first_err: Exception, options: LoadOptions) -> bool:
+        if isinstance(first_err, PermissionError) or isinstance(first_err.__cause__, PermissionError):
+            return False
+        if "permission denied" in str(first_err).lower():
+            return False
         if os.path.isdir(model_id):
             self._purge_corrupted_local_dir(model_id, first_err)
             return False
@@ -177,7 +218,7 @@ class FasterWhisperEngine(BaseASREngine):
 
     def _try_retry_cached_model(self, model_id: str, first_err: Exception, options: LoadOptions) -> bool:
         target_dir = self._resolve_hf_snapshot_dir(model_id, options.download_root)
-        if not (target_dir and os.path.isdir(target_dir) and not model_integrity.verify_ct2_model_dir(target_dir)):
+        if not (target_dir and os.path.isdir(target_dir) and not model_provisioning.ct2_validator(model_id)(target_dir)):
             return False
 
         if self._is_foreign_model_dir(target_dir):
@@ -193,7 +234,7 @@ class FasterWhisperEngine(BaseASREngine):
 
     def _reload_whisper_model_safe(self, model_id: str, options: LoadOptions) -> bool:
         try:
-            self.model = _init_whisper_model(model_id, options)
+            self.model = _init_whisper_model(_ensure_ct2_weights(model_id), options)
             logger.info("[FasterWhisper] Model successfully recovered and reloaded on retry.")
 
             return True

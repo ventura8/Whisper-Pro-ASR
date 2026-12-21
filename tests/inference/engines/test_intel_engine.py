@@ -42,6 +42,48 @@ def test_find_split_points():
     assert res == [0.0, 300.0, 600.0] or (len(res) == 3 and res[0] == 0.0 and 295.0 <= res[1] <= 310.0 and res[2] == 600.0)
 
 
+@pytest.mark.parametrize("clips", [[1.0], [-1.0, 1.0], [1.0, 0.5], [0.0, 2.0, 1.0, 3.0]])
+def test_invalid_clip_boundaries_are_rejected(clips: list[float]) -> None:
+    with pytest.raises(ValueError):
+        intel_engine.intel_timing.clip_spans(clips, 4.0, 300.0)
+
+
+def test_short_chunk_target_makes_progress() -> None:
+    spans = intel_engine.intel_timing.clip_spans([0.0, 100.0], 100.0, 30.0)
+    assert spans == [(0.0, 30.0), (30.0, 60.0), (60.0, 90.0), (90.0, 100.0)]
+    assert intel_engine.find_split_points(100.0, [], 30.0) == [0.0, 50.0, 80.0, 100.0]
+    with pytest.raises(ValueError):
+        intel_engine.find_split_points(100.0, [], 0.0)
+    with pytest.raises(ValueError):
+        intel_engine.intel_timing.clip_spans([0.0, 100.0], 100.0, 0.0)
+
+
+def test_long_clips_split_on_source_timeline() -> None:
+    spans = intel_engine.intel_timing.clip_spans([5.0, 605.0, 610.0, 611.0, 620.0, 621.0], 610.5, 300.0)
+    assert spans == [(5.0, 305.0), (305.0, 605.0), (610.0, 610.5)]
+
+
+@pytest.mark.parametrize(("language", "first_lock"), [(None, True), ("fr", False)])
+def test_intel_decodes_only_selected_speech(language: str | None, first_lock: bool) -> None:
+    """A second language in the middle must never reach this language's decoder."""
+    engine = intel_engine.IntelWhisperEngine("/path/to/model")
+    audio = np.linspace(-1, 1, 64000, dtype=np.float32)
+    clips = [0.5, 1.5, 2.0, 2.00001, 3.0, 4.5]
+    with mock.patch.object(engine, "_get_speech_ts_safe") as vad, mock.patch.object(engine, "_transcribe_chunk") as decode:
+        decode.side_effect = [["first"], ["last"]]
+        segments, info = engine.transcribe(audio, language=language, clip_timestamps=clips, vad_filter=False)
+        assert list(segments) == ["first", "last"]
+        vad.assert_not_called()
+    assert info.duration == 4.0
+    first, last = decode.call_args_list
+    assert first.args[1] == (1, 2, 0.5, 1.5)
+    assert last.args[1] == (2, 2, 3.0, 4.0)
+    assert first.kwargs["lock_language"] is first_lock
+    assert last.kwargs["lock_language"] is False
+    np.testing.assert_array_equal(first.args[0], audio[8000:24000])
+    np.testing.assert_array_equal(last.args[0], audio[48000:])
+
+
 class TestIntelWhisperEngine:
     """Tests for IntelWhisperEngine class."""
 

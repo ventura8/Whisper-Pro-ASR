@@ -1,8 +1,8 @@
 # Observability: Better Stack Crash Reporting, Logs and Analytics Events
 
-Whisper Pro ASR can send crashes and product-analytics events to [Better Stack Errors](https://betterstack.com/docs/errors/start/).
-The Sentry SDK stays in place; only the DSN points at Better Stack.
-Application logs and the same analytics catalog are also shipped to [Better Stack Logs](https://betterstack.com/docs/logs/python/) through `logtail-python`.
+Whisper Pro ASR sends failures and catalogued warnings to [Better Stack Errors](https://betterstack.com/docs/errors/start/).
+Routine analytics require a configured Logs source. The Errors DSN alone cannot deliver them.
+Application logs and the full analytics catalog can be sent to [Better Stack Logs](https://betterstack.com/docs/logs/python/) through `logtail-python` when a source token is set.
 Since v1.6.1 reporting is **on by default** and uses the project's own DSN
 (the DSN ships in the image as `error_reporting.DEFAULT_DSN`; a DSN only allows sending events, never reading them).
 Operators opt out in either of two ways:
@@ -29,23 +29,64 @@ The environment variable names stay `SENTRY_*` because the SDK and Compose alrea
 | `LOGTAIL_SOURCE_TOKEN` | *(unset)* | Better Stack Logs source token. Log shipping stays off until this is set. |
 | `LOGTAIL_INGESTING_HOST` | `s3000337.eu-central-1a.betterstackdata.com` | Better Stack Logs ingesting host. |
 
-Each event is tagged with the release `whisper-pro-asr@<VERSION>`. At startup, global tags `engine`, `device`, `build_target` (same source as `server_name`), `cpu_count`, `hardware_units` (accelerator names), `unit_types` and `unit_count` are set once startup has finished, so a crash after that shows which accelerator path it happened on (a crash during startup itself carries only the release). They are written to the SDK global scope and replayed there when reporting is re-enabled from the dashboard, so they stay on later events. Stack traces are attached to `logger.error` messages too. An explicit `LoggingIntegration(level=None, breadcrumb_level=INFO, event_level=ERROR)` keeps the last 100 INFO+ log lines as breadcrumbs and sends ERROR+ records as events. `level=None` keeps the SDK Logs channel off, because it has no redaction hook. `uvicorn.access` is excluded from both.
+Each SDK event is tagged with the release `whisper-pro-asr@<VERSION>`. At startup, global tags `engine`, `device`, `build_target` (same source as `server_name`), `cpu_count`, `hardware_units` (accelerator names), `unit_types` and `unit_count` are set once startup has finished, so a crash after that shows which accelerator path it happened on (a crash during startup itself carries only the release). They are written to the SDK global scope and replayed there when reporting is re-enabled from the dashboard, so they stay on later events. Stack traces are attached to `logger.error` messages too. An explicit `LoggingIntegration(level=None, breadcrumb_level=INFO, event_level=ERROR)` keeps the last 100 INFO+ log lines as breadcrumbs and sends ERROR+ records as events. `level=None` keeps the SDK Logs channel off, because it has no redaction hook. `uvicorn.access` is excluded from both.
 
 ## What is captured
 
+From v1.6.4, HTTP 500 and engine initialization logs carry the caught exception and traceback.
+For isolated model loads, the parent also attaches up to eight worker module, function and
+line locations. No worker source text, local variables or absolute paths are sent in these
+locations. The reporting hook removes file and package paths from structured stack frames.
+A `WorkerAborted` event can precede a successful task when isolated Faster-Whisper retries a CUDA abort.
+Correlate the timestamp and release with `task.failed` and the HTTP error ID before counting failures.
+On POSIX, the isolated Faster-Whisper worker also forwards stderr locally. When the worker dies during a receive,
+the parent can attach a recognized CUDA, cuBLAS or cuDNN failure category to the exception.
+The observer never uploads raw stderr. Its shared local writer buffers at most 32 blocks.
+Output can be lost under backpressure or if the observer cannot start. A blocked local writer
+does not hold the worker's diagnostic socket. Handled fallback metadata is collected even
+when the parent is draining a cancelled stream, then reported outside the channel lock.
+Use local container logs for full native diagnostics.
+
+### Handled failures
+
+Filter Better Stack Errors by `fallback_stage` and warning level to find recoverable failures.
+Each event carries the exception class and a `catch_line` tag (zero if there is no traceback).
+Events omit the exception message, request, breadcrumbs and local variables. They follow the Errors opt-out.
+The application limits these reports to one per stage and exception class per five minutes per process,
+with 128 recent combinations retained. A warning can accompany a successful request.
+
+| Area | Stages |
+| --- | --- |
+| Vocal separation | `uvr.load`, `uvr.onnx_setup`, `uvr.disk_full`, `uvr.cpu_retry`, `uvr.original_audio`, `uvr.worker_retry` |
+| Speech processing | `vad.analysis`, `gap.language`, `gap.scan`, `gap.extract`, `gap.decode`, `diarization.fallback` |
+| Lifecycle | `engine.unload`, `uvr.unload`, `engine.shutdown`, `uvr.shutdown` |
+| Uploads and persistence | `upload.async_write`, `upload.sync_write`, `storage.cleanup`, `storage.read`, `storage.history_import`, `storage.analytics_read` |
+
+### Other reports
+
 - **Crashes**: unhandled FastAPI exceptions and `logger.error(...)` records, through the SDK's FastAPI integration and the logging integration configured above. If `sdk.init()` itself fails, an error is logged and the service starts without reporting.
-- **Analytics events**: the catalog below. Each event is a message whose `event` tag holds the event name, plus one tag per property. The same event is also written as a structured Better Stack Logs line. Info-level events (`app.started`, `task.completed`, `task.preempted`, `engine.device_unavailable`) and error-level events (`task.failed`, `engine.init_failed`, `dashboard.js_error`) are all sent to Better Stack. Client 4xx failures are logged at WARNING and are not sent as `task.failed`.
+- **Analytics events**: Starting with v1.6.4, `app.started`, `task.completed` and `task.preempted` go only to configured Logs. Without a Logs token these events stay out of both remote destinations. Older releases can still send informational messages to Errors. A group count includes repeated occurrences.
+- **Actionable events**: Errors receives `engine.device_unavailable` at warning level and `task.failed`, `engine.init_failed` and `dashboard.js_error` at error level. Each carries an `event` tag and redacted properties. The SDK excludes the structured analytics logger from event capture so the Logs copy cannot trigger a second report. Client 4xx responses do not produce `task.failed`.
 - **Application logs**: `modules/core/betterstack_logs.py` attaches a `LogtailHandler` beside the existing console, file and dashboard handlers. INFO+ lines are redacted with the same path, file-name, IP and secret rules as crash reporting. `task_ctx` filenames become `[task]`, every extra LogRecord field Logtail serializes (including names that start with `_`) and exception text are scrubbed on a handler-local copy so local logs keep the original text, secret-named extras become `[scrubbed]` after hyphen and underscore names are treated as the same key (`api-key`, `x-api-key`, `api_key`), and `[Security Audit]` lines plus `uvicorn.access` records stay local.
 - **Dashboard errors**: uncaught JS errors and unhandled promise rejections. `dashboard/core/error_reporter.js` sends them to `POST /system/client-error`, which reads at most 4 KB of body (bounded while streaming, not after buffering), rejects malformed or over-deep JSON, and forwards at most 30 reports per minute process-wide. The browser never sees the DSN, and reports are limited to 10 per page load.
 
+### Logs shutdown
+
+The optional Logs handler uses a daemon worker with the SDK's queue and retries.
+At normal interpreter shutdown, logging gives the handler two seconds to flush.
+If the endpoint is unavailable, remaining records can be lost. Retry sleeps do
+not keep the process alive. Errors use their own SDK and transport.
+
 ## Event catalog
+
+Structured analytics logs include `release`, `configured_engine` and `configured_device` when available. Per-event properties take precedence. Use task hardware fields to identify execution. Coalesced detections can reuse the same underlying stage timings. Missing optional stages are omitted, and timings can overlap.
 
 The single source is `error_reporting.EVENTS`. `capture_event()` rejects any name that is not in it, so this list stays complete.
 
 | Event | Level | Properties | Emitted from |
 | --- | --- | --- | --- |
 | `app.started` | info | `version`, `engine`, `device` | `whisper_pro_asr.lifespan` |
-| `task.completed` | info | `task_type`, `endpoint` (`asr` / `openai_transcriptions` / `openai_translations` / `detect_language` / `other`), `priority`, `unit_type`, `unit_name`, `language`, `language_probability`, `segments` (count), `audio_sec`, `total_sec` (0 when the task has no valid start time), `queue_sec`, `inference_sec`, `real_time_factor` (inference seconds per audio second) | `task_analytics.report_finished`, called once per task when the scheduler archives it (ASR and language detection, coalesced or not) |
+| `task.completed` | info | `task_type`, `endpoint` (`asr` / `openai_transcriptions` / `openai_translations` / `detect_language` / `other`), `priority`, `unit_type`, `unit_name`, `language`, `language_probability`, `segments` (count), `audio_sec`, `total_sec` (0 when the task has no valid start time), `queue_sec`, `inference_sec`, `real_time_factor` (inference seconds per audio second), optional `end_to_end_real_time_factor` (elapsed seconds per audio second when both are positive), `isolation_sec` and `montage_sec` when recorded | `task_analytics.report_finished`, called once per task when the scheduler archives it (ASR and language detection, coalesced or not) |
 | `task.preempted` | info | `unit_type` | `task_analytics.report_preempted`, when a running task pauses for a priority language-detection task |
 | `task.failed` | error | `status_code`, `context` | `scheduler.task_helpers.record_task_failure` |
 | `engine.init_failed` | error | `engine`, `unit`, `error` (exception class) | `runtime.init_failures.record_init_failure` |

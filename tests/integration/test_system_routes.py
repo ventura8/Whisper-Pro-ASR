@@ -174,7 +174,8 @@ def _logged_under_the_body_id(body: str, prefix: str, caplog, detail: str) -> No
     match = re.fullmatch(rf"{prefix} \(error id ([0-9a-f]{{8}})\)", body)
     assert match, body
     lines = [r.getMessage() for r in caplog.records if f"Error {match.group(1)} (HTTP" in r.getMessage()]
-    assert len(lines) == 1 and detail in lines[0]
+    assert len(lines) == 1
+    assert detail in lines[0]
 
 
 def test_system_routes_download_logs_error(client, caplog):

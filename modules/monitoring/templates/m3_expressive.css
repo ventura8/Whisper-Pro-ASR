@@ -313,6 +313,7 @@ header {
 /* ---------- Filter / time chips: segmented, shape-morph when selected ---------- */
 .btn-filter,
 .btn-time {
+    position: relative;
     min-height: 32px;
     border-radius: var(--md-sys-shape-corner-small);
     border: 1px solid var(--md-sys-color-outline-variant);
@@ -322,9 +323,6 @@ header {
         border-radius var(--md-sys-motion-duration-fast-spatial) var(--md-sys-motion-spring-fast-spatial),
         background-color var(--md-sys-motion-duration-fast-effects) var(--md-sys-motion-spring-effects);
 }
-
-.btn-filter,
-.btn-time { position: relative; }
 
 /* Keep a 48px minimum touch target around 32px chips */
 .btn-filter::before,
@@ -471,7 +469,7 @@ button:disabled,
     content: "";
     position: absolute;
     top: 0;
-    right: 0;
+    inset-inline-end: 0;
     width: 4px;
     height: 4px;
     border-radius: var(--md-sys-shape-corner-full);
@@ -483,8 +481,12 @@ button:disabled,
     border-radius: var(--md-sys-shape-corner-full);
     background: var(--md-sys-color-primary);
     /* The 4px gap: paint the card surface just past the indicator's end */
-    box-shadow: 4px 0 0 var(--md-sys-color-surface-container-low);
+    box-shadow: var(--progress-gap, 4px) 0 0 var(--md-sys-color-surface-container-low);
     transition: width var(--md-sys-motion-duration-default-spatial) var(--md-sys-motion-spring-default-spatial);
+}
+
+.progress-container:dir(rtl) {
+    --progress-gap: -4px;
 }
 
 /* Wavy treatment for the "pulse" (busy) state: amplitude 3px, 20px wavelength
@@ -497,6 +499,10 @@ button:disabled,
     mask-size: 20px 10px;
     mask-repeat: repeat-x;
     animation: m3e-wave 1s linear infinite;
+}
+
+.progress-bar.pulse:dir(rtl) {
+    animation-direction: reverse;
 }
 
 @keyframes m3e-wave {
@@ -571,6 +577,8 @@ input[type="range"] {
 
 /* ---------- Accessibility: honour reduced motion ---------- */
 @media (prefers-reduced-motion: reduce) {
+    .progress-bar.pulse { animation: none; }
+
     *,
     *::before,
     *::after {

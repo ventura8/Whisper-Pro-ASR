@@ -31,10 +31,10 @@ function installErrorReporter(target) {
   if (!target || typeof target.addEventListener !== "function") {
     return false;
   }
-  target.addEventListener("error", (event) => sendErrorReport("error", event && event.message));
+  target.addEventListener("error", (event) => sendErrorReport("error", event?.message));
   target.addEventListener("unhandledrejection", (event) => {
-    const reason = event && event.reason;
-    sendErrorReport("unhandledrejection", reason && reason.message ? reason.message : reason);
+    const reason = event?.reason;
+    sendErrorReport("unhandledrejection", reason?.message || reason);
   });
   return true;
 }

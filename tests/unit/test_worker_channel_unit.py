@@ -177,6 +177,18 @@ def test_call_treats_recv_failure_as_a_dead_worker(channel, exc_type: type[Excep
     assert channel._state["conn"] is None
 
 
+def test_native_abort_invalidates_handle(channel: WorkerChannel) -> None:
+    """A receive-side SIGABRT is distinguishable after the channel has been torn down."""
+    conn = mock.MagicMock()
+    conn.recv.side_effect = EOFError()
+    process = _mock_process()
+    process.exitcode = -6
+    channel._state.update(process=process, conn=conn)
+    with pytest.raises(worker_channel.WorkerAborted, match="SIGABRT"):
+        channel.call("transcribe")
+    assert channel.generation() == 1
+
+
 def test_call_timeout_tears_down_and_next_call_respawns(channel):
     """A worker that never answers is treated as dead, and the next call gets a new one."""
     conn = mock.MagicMock()
@@ -407,19 +419,21 @@ class TestAbandoningAStreamTheCallerStoppedConsuming:
     """
 
     def _channel(self, conn):
-        channel = worker_channel.WorkerChannel.__new__(worker_channel.WorkerChannel)
-        channel._state = {"conn": conn, "process": None}
+        # Keep production cancellation and diagnostics state, replacing only the pipe.
+        channel = WorkerChannel(_worker_main, name="drain-test", log_tag="TestWorker")
+        channel._state["conn"] = conn
         return channel
 
     def test_a_stream_that_reaches_a_terminal_event_keeps_the_worker(self):
         """Preemption abandons streams routinely; a reload each time would be ruinous."""
         conn = mock.MagicMock()
         conn.poll.return_value = True
-        conn.recv.side_effect = [{"event": "progress"}, {"event": "done"}]
+        conn.recv.side_effect = [{"event": "progress", "_handled": {"uvr.load": ("OSError", 7)}}, {"event": "done"}]
         channel = self._channel(conn)
         with mock.patch.object(channel, "_teardown_worker") as teardown:
             channel._abandon_stream()
         teardown.assert_not_called()
+        assert channel._handled == {"uvr.load": ("OSError", 7)}
 
     def test_a_cancel_acknowledgement_also_ends_the_drain(self):
         """ "cancelled" terminates the stream exactly as "done" does."""
