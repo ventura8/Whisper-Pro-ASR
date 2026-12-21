@@ -70,6 +70,13 @@ with 128 recent combinations retained. A warning can accompany a successful requ
 - **Application logs**: `modules/core/betterstack_logs.py` attaches a `LogtailHandler` beside the existing console, file and dashboard handlers. INFO+ lines are redacted with the same path, file-name, IP and secret rules as crash reporting. `task_ctx` filenames become `[task]`, every extra LogRecord field Logtail serializes (including names that start with `_`) and exception text are scrubbed on a handler-local copy so local logs keep the original text, secret-named extras become `[scrubbed]` after hyphen and underscore names are treated as the same key (`api-key`, `x-api-key`, `api_key`), and `[Security Audit]` lines plus `uvicorn.access` records stay local.
 - **Dashboard errors**: uncaught JS errors and unhandled promise rejections. `dashboard/core/error_reporter.js` sends them to `POST /system/client-error`, which reads at most 4 KB of body (bounded while streaming, not after buffering), rejects malformed or over-deep JSON, and forwards at most 30 reports per minute process-wide. The browser never sees the DSN, and reports are limited to 10 per page load.
 
+### Logs shutdown
+
+The optional Logs handler uses a daemon worker with the SDK's queue and retries.
+At normal interpreter shutdown, logging gives the handler two seconds to flush.
+If the endpoint is unavailable, remaining records can be lost. Retry sleeps do
+not keep the process alive. Errors use their own SDK and transport.
+
 ## Event catalog
 
 Structured analytics logs include `release`, `configured_engine` and `configured_device` when available. Per-event properties take precedence. Use task hardware fields to identify execution. Coalesced detections can reuse the same underlying stage timings. Missing optional stages are omitted, and timings can overlap.

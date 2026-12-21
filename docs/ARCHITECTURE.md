@@ -373,6 +373,7 @@ graph TD
 │   │   ├── config_intel_timing.py # INTEL_SEGMENT_TIMING
 │   │   ├── logging_setup.py # Task-specific logging
 │   │   ├── betterstack_logs.py # Better Stack Logs handler
+│   │   ├── logtail_delivery.py # Optional SDK worker with bounded shutdown
 │   │   ├── process_exec.py  # Subprocess execution helpers
 │   │   ├── subtitles.py     # Subtitle formatting (SRT/VTT wrapping, promo card)
 │   │   ├── utils.py         # System & audio utilities

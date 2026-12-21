@@ -155,12 +155,12 @@ def _build_handler() -> logging.Handler | None:
         logger.warning("[Better Stack] LOGTAIL_SOURCE_TOKEN is unset; log shipping disabled")
         return None
     try:
-        logtail = importlib.import_module("logtail")
+        logtail = importlib.import_module("modules.core.logtail_delivery")
     except ImportError:
         logger.warning("[Better Stack] logtail-python is not installed; log shipping disabled")
         return None
     try:
-        return logtail.LogtailHandler(source_token=token, host=_ingesting_host(), level=logging.INFO)
+        return logtail.LogtailHandler(source_token=token, host=_ingesting_host(), level=logging.INFO, timeout=2, flush_timeout=2)
     except (TypeError, ValueError, OSError) as exc:
         logger.exception("[Better Stack] Log handler could not start: %s", exc)
         return None

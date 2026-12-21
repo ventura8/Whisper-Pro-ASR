@@ -224,4 +224,8 @@ and spawned worker recovery in `tests/monitoring/test_handled.py` and `test_erro
 
 ## Completion analytics verification
 
+Exercise the installed Logtail SDK in a subprocess with an offline HTTP 500 uploader.
+Keep the worker daemonized and the flush timeout at two seconds. A timeout alone
+cannot bound interpreter exit when Python joins a non-daemon worker first.
+
 Keep finite timing fields numeric through Logtail serialization. Check optional isolation and montage durations, end-to-end versus inference real-time factor, and configured versus actual hardware. Never substitute zero for an unavailable optional stage. Verify opt-out, redaction and one SDK event per error-level catalog call with both destinations enabled.
