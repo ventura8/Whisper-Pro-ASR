@@ -389,6 +389,7 @@ def _execute_transcription_pipeline(model, processed_path, *, params, unit_id, p
     # construction. Not behind a whole-file "is this multilingual" gate: every such signal
     # measured reads a genuinely code-switching film as monolingual, because the montage
     # samples a few windows across two hours and the foreign passages fall between them.
+    runs = run_decoding.decoded_runs(runs, clip_regions)
     language_spans = segment_languages.spans_for(runs, results, info)
     # Diarization is excluded: it speaker-fingerprints processed_path as one whole file,
     # and a gap re-transcribed on its own slice would get its own local speaker numbering

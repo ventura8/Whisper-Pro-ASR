@@ -3,7 +3,7 @@
 resumable_decode resumes a paused decode by asking for what is left as clips
 (``clip_timestamps``) with the decoder's own VAD off, since the clips are the VAD's output.
 Only the engines in ``engine_registry.CLIP_TIMESTAMP_ENGINES`` decode clips. INTEL-WHISPER
-and OPENAI-WHISPER ignore them, so their resume was a whole-file decode from 0 s with no VAD:
+and OPENAI-WHISPER historically ignored them, so their resume was a whole-file decode from 0 s with no VAD:
 on an Arc A380 (2026-12-03) a pause at 604.5 s of a 37-minute episode returned 571 segments
 instead of 438, the first ten minutes twice with different text, the output running back to
 00:00 halfway through, and 48% more time. WHISPERX refuses clips, so a paused WhisperX job
@@ -36,9 +36,11 @@ END_TOLERANCE_SEC = 0.1
 
 
 def applies(clips: list | None, model) -> bool:
-    """Whether a resume of this call must go through a slice: a whole-file call (no clips)
-    on an engine that would not honour the clips the ordinary resume sends."""
-    return clips is None and not engine_registry.engine_takes_clips(model_engine(model))
+    """Keep Intel whole-file resumes on a physical slice to preserve the original VAD and language lock."""
+    if clips is not None:
+        return False
+    engine = model_engine(model)
+    return engine == engine_registry.ENGINE_INTEL_WHISPER or not engine_registry.engine_takes_clips(engine)
 
 
 def model_engine(model) -> str:

@@ -2,6 +2,8 @@
 
 This file is the canonical pre-task instruction entrypoint for `.agent` assets.
 
+For Intel speech-region changes, verify both legs of `mix_en_fr` in transcription and translation on real Intel hardware. Preserve physical slice resume for whole-file Intel requests and clip resume for requests that began with clips.
+
 ## Mandatory Pre-Task Review
 
 Before implementation:

@@ -271,3 +271,50 @@ def _replace_namespace(obj: Any, changes: dict) -> Any:
     if "words" not in fields:
         changes = {key: value for key, value in changes.items() if key != "words"}
     return Namespace(**{**fields, **changes})
+
+
+def build_speech_gaps(audio_len_sec: float, speech_ts: List[dict]) -> List[tuple]:
+    """Return possible whole-file chunk boundaries as gaps between speech intervals."""
+    if not speech_ts:
+        return [(0.0, audio_len_sec)]
+    gaps = _leading_speech_gap(speech_ts)
+    gaps.extend(_intermediate_speech_gaps(speech_ts))
+    gaps.extend(_trailing_speech_gap(speech_ts, audio_len_sec))
+    return gaps
+
+
+def _leading_speech_gap(speech_ts: List[dict]) -> List[tuple]:
+    if speech_ts[0]["start"] > 0:
+        return [(0.0, speech_ts[0]["start"])]
+    return []
+
+
+def _intermediate_speech_gaps(speech_ts: List[dict]) -> List[tuple]:
+    gaps = []
+    for i in range(len(speech_ts) - 1):
+        if speech_ts[i + 1]["start"] > speech_ts[i]["end"]:
+            gaps.append((speech_ts[i]["end"], speech_ts[i + 1]["start"]))
+    return gaps
+
+
+def _trailing_speech_gap(speech_ts: List[dict], audio_len_sec: float) -> List[tuple]:
+    if speech_ts[-1]["end"] < audio_len_sec:
+        return [(speech_ts[-1]["end"], audio_len_sec)]
+    return []
+
+
+def clip_spans(clips: list[float], duration: float, chunk_seconds: float) -> list[tuple[float, float]]:
+    """Bound each speech region independently without decoding gaps or repeating samples."""
+    step = round(chunk_seconds * SAMPLE_RATE)
+    if step <= 0:
+        raise ValueError("Intel chunk duration must be positive")
+    spans = []
+    previous = 0.0
+    for start, end in zip(clips[::2], clips[1::2], strict=True):
+        if not previous <= start <= end:
+            raise ValueError("Expected ordered, non-overlapping clip timestamps")
+        previous = end
+        stop = round(min(end, duration) * SAMPLE_RATE)
+        for pos in range(round(start * SAMPLE_RATE), stop, step):
+            spans.append((pos / SAMPLE_RATE, min(pos + step, stop) / SAMPLE_RATE))
+    return spans

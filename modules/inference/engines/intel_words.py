@@ -474,7 +474,12 @@ def _outside_by(segment: Any, word: IntelWord) -> float:
     return max(segment.start - word.start, word.end - _segment_end(segment))
 
 
-def on_timeline(segments: list[Any], words: list[IntelWord], offset: float) -> Iterator[SegmentWrapper]:
+def _source_end(end: float, offset: float, chunk_end: float | None) -> float:
+    """Keep GenAI's open end through word attachment, then close it on the source timeline."""
+    return chunk_end if end < 0 and chunk_end is not None else end + offset
+
+
+def on_timeline(segments: list[Any], words: list[IntelWord], offset: float, *, chunk_end: float | None = None) -> Iterator[SegmentWrapper]:
     """The chunk's segments moved onto the file's timeline, each carrying its words."""
     buckets = attach_words(segments, words)
     apply_whisper_word_rules(segments, buckets)
@@ -482,7 +487,7 @@ def on_timeline(segments: list[Any], words: list[IntelWord], offset: float) -> I
     for segment, seg_words in zip(segments, buckets):
         yield SegmentWrapper(
             start=segment.start + offset,
-            end=segment.end + offset,
+            end=_source_end(segment.end, offset, chunk_end),
             text=segment.text,
             words=[replace(w, start=w.start + offset, end=w.end + offset) for w in seg_words] or None,
         )

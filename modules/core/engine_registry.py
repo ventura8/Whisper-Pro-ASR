@@ -32,7 +32,7 @@ NEMO_ENGINES = frozenset({ENGINE_PARAKEET, ENGINE_CANARY})
 #: Engines that honour ``clip_timestamps``. The pipeline hands its speech regions to the
 #: decoder as clips only for these: an engine that silently dropped them would decode the
 #: whole file as one span while the pipeline believed otherwise (see speech_clips).
-CLIP_TIMESTAMP_ENGINES = frozenset({ENGINE_FASTER_WHISPER, ENGINE_PARAKEET, ENGINE_CANARY})
+CLIP_TIMESTAMP_ENGINES = frozenset({ENGINE_FASTER_WHISPER, ENGINE_INTEL_WHISPER, ENGINE_PARAKEET, ENGINE_CANARY})
 
 #: Engines that execute ASR on an Intel GPU through OpenVINO -- Intel-Whisper natively, the
 #: NeMo engines through ONNX Runtime's OpenVINO execution provider.

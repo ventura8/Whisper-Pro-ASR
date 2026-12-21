@@ -29,6 +29,11 @@ def _ov_word(start, end, word):
     return SimpleNamespace(start_ts=start, end_ts=end, word=word, token_ids=[1])
 
 
+def test_open_segment_ends_at_the_source_clip_boundary() -> None:
+    out = _only(intel_words.on_timeline([_seg(0.5, -1.0)], [], 12.0, chunk_end=14.0))
+    assert out.end == 14.0
+
+
 def _only(segments):
     """The single SegmentWrapper a one-segment chunk produces."""
     produced = list(segments)

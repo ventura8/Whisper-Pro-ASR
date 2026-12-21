@@ -66,7 +66,7 @@ class _Stream:
 
 
 class _ClipBlindModel:
-    """Like INTEL-WHISPER and OPENAI-WHISPER: clips are accepted and ignored. Records calls."""
+    """Reproduce the original Intel failure by accepting and ignoring clips. Records calls."""
 
     def __init__(self, *streams, duration=60.0, language="en"):
         self.streams = [_Stream(s) for s in streams]
@@ -107,7 +107,7 @@ def fixture_intel(monkeypatch):
 
 @pytest.mark.usefixtures("intel")
 class TestTheResumeOnAClipBlindEngine:
-    """INTEL-WHISPER, and every engine outside CLIP_TIMESTAMP_ENGINES."""
+    """Whole-file Intel resumes retain the original VAD settings by slicing the tail."""
 
     def test_the_rest_is_decoded_once_from_the_last_kept_end(self, slices):
         model = _ClipBlindModel([_segment(0.0, 2.0, "a"), _segment(2.0, 4.0, "b"), _segment(4.0, 6.0, "never")], [_segment(0.5, 2.0, "c")])

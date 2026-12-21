@@ -165,15 +165,14 @@ Whisper Pro implements a **Zero-Wait Detection** system that allows high-priorit
 >   waits in the ordinary flow, and then issues a new call for what is left -- the clips
 >   past the last consumed segment, or the VAD's speech after that point for a whole-file
 >   call. Gap-fill slices are consumed whole; their check runs between gaps.
-> - Clips are handed only to engines that decode them (`engine_registry.CLIP_TIMESTAMP_ENGINES`:
->   FASTER-WHISPER, PARAKEET, CANARY). A whole-file decode -- a call that started without
->   clips -- on any other engine resumes on a slice of the file instead (`resume_tail`); a
->   call that started with clips keeps the clip resume. Only clip engines should get such a
->   call, but the check that decides it (`speech_clips._clipping_applies`) still reads
->   `ASR_ENGINE`, so on a `HYBRID_ENGINES` host the Intel units can be handed clips there; that
->   gap is outside the resume and not closed by it. The engine is the one serving the unit, read
->   from the model's `engine_type`, not `ASR_ENGINE`: with `HYBRID_ENGINES` an Intel unit runs
->   INTEL-WHISPER whatever `ASR_ENGINE` says. The slice is the audio from the end of the last kept segment
+> - FASTER-WHISPER, INTEL-WHISPER, PARAKEET and CANARY accept explicit clips
+>   (`engine_registry.CLIP_TIMESTAMP_ENGINES`). A call that began with clips resumes
+>   with the remaining clips. The initial clip decision reads `ASR_ENGINE`.
+>   For a whole-file call, `resume_tail` checks the serving model's `engine_type`
+>   because `HYBRID_ENGINES` can select a different engine per unit. INTEL-WHISPER
+>   preserves its VAD and language lock by resuming whole-file calls from a physical
+>   slice, even though it accepts explicit clips. OPENAI-WHISPER and WHISPERX also
+>   use a slice. The slice is the audio from the end of the last kept segment
 >   to the end of the file, decoded with the original call -- the request's own `vad_filter`,
 >   and the language the first call already settled on -- with every segment and word time
 >   moved back onto the file's timeline before it is consumed. The slice is removed once its

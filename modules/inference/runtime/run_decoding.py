@@ -28,7 +28,8 @@ the call is the plain whole-file one it always was.
 
 import logging
 
-from modules.inference.runtime import model_segment_processing, resumable_decode, speech_clips
+from modules.core import engine_registry
+from modules.inference.runtime import model_segment_processing, resumable_decode, resume_tail, speech_clips
 
 logger = logging.getLogger(__name__)
 
@@ -43,14 +44,34 @@ def decode(model, processed_path: str, runs: list, *, options: dict, consume: di
     and info. ``clips`` are the padded spans that were decoded, for gap filling to treat as
     covered; ``info`` is the dominant call's.
     """
-    clips = speech_clips.pad([region for run in runs for region in run["regions"]])
-    groups = _grouped(runs, clips)
+    groups, clips = _decode_groups(model, runs, options)
     if len(groups) <= 1:
         return _single_call(model, processed_path, groups, options=options, consume=consume) + (clips,)
     results, info = _one_call_per_language(model, processed_path, groups, options=options, consume=consume)
     if consume.get("diarize"):
         results = model_segment_processing.diarize_segments(results, info=info, **_diarization_kwargs(consume))
     return results, info, clips
+
+
+def decoded_runs(runs: list, clips: list) -> list:
+    """Whole-file calls have no region boundaries for language attribution or gap filling."""
+    return runs if clips else []
+
+
+def _decode_groups(model, runs: list, options: dict) -> tuple[list, list]:
+    """Intel needs sentence context unless the language changes or disagrees with the file."""
+    clips = speech_clips.pad([region for run in runs for region in run["regions"]])
+    groups = _grouped(runs, clips)
+    if len(groups) == 1 and _intel_whole_file(model, groups, options):
+        return [], []
+    return groups, clips
+
+
+def _intel_whole_file(model, groups: list, options: dict) -> bool:
+    """Keep foreign-language routing and prompt isolation when the run disagrees with the file."""
+    if resume_tail.model_engine(model) != engine_registry.ENGINE_INTEL_WHISPER:
+        return False
+    return groups[0][0] in (None, options.get("language"))
 
 
 def _one_call_per_language(model, processed_path: str, groups: list, *, options: dict, consume: dict) -> tuple:
