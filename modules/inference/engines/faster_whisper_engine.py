@@ -64,6 +64,9 @@ def _ensure_ct2_weights(model_id: str) -> str:
     is left for the load/purge path, which already knows how to recover it.
     """
     if not _looks_like_filesystem_path(model_id):
+        cached = model_provisioning.custom_ct2_cache(config.CT2_CACHE_DIR, model_id)
+        if cached and model_provisioning.ct2_validator(model_id)(cached):
+            return cached
         return model_id
     if os.path.isdir(model_id):
         return _existing_ct2_dir(model_id)
@@ -73,7 +76,7 @@ def _ensure_ct2_weights(model_id: str) -> str:
 def _init_whisper_model(model_id: str, options: LoadOptions):
     faster_whisper = importlib.import_module("faster_whisper")
     return faster_whisper.WhisperModel(
-        _ensure_ct2_weights(model_id),
+        model_id,
         device=options.device,
         device_index=options.device_index,
         compute_type=options.compute_type,
@@ -105,9 +108,15 @@ class FasterWhisperEngine(BaseASREngine):
             cpu_threads=cpu_threads,
             download_root=download_root,
         )
+        resolved = model_id
         try:
-            self.model = _init_whisper_model(model_id, options)
+            resolved = _ensure_ct2_weights(model_id)
+            self.model = _init_whisper_model(resolved, options)
         except (RuntimeError, ValueError, OSError, EOFError) as first_err:
+            # A validated provisioned directory was loaded directly. The Hub snapshot
+            # for the original ID was never opened and must not be purged on CUDA errors.
+            if resolved != model_id:
+                raise
             if not self._maybe_retry_after_purge(model_id, first_err, options):
                 raise
         #: Where the model actually landed. Without it the isolated proxy had no device to
@@ -177,7 +186,7 @@ class FasterWhisperEngine(BaseASREngine):
 
     def _try_retry_cached_model(self, model_id: str, first_err: Exception, options: LoadOptions) -> bool:
         target_dir = self._resolve_hf_snapshot_dir(model_id, options.download_root)
-        if not (target_dir and os.path.isdir(target_dir) and not model_integrity.verify_ct2_model_dir(target_dir)):
+        if not (target_dir and os.path.isdir(target_dir) and not model_provisioning.ct2_validator(model_id)(target_dir)):
             return False
 
         if self._is_foreign_model_dir(target_dir):
@@ -193,7 +202,7 @@ class FasterWhisperEngine(BaseASREngine):
 
     def _reload_whisper_model_safe(self, model_id: str, options: LoadOptions) -> bool:
         try:
-            self.model = _init_whisper_model(model_id, options)
+            self.model = _init_whisper_model(_ensure_ct2_weights(model_id), options)
             logger.info("[FasterWhisper] Model successfully recovered and reloaded on retry.")
 
             return True

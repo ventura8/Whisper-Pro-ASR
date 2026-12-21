@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -67,15 +68,38 @@ def _has_ct2_binary(path: Path, min_bin_bytes: int) -> bool:
     return verify_file_min_size(path / "model.bin", min_bin_bytes) or verify_file_min_size(path / "model.safetensors", min_bin_bytes)
 
 
-def _ct2_problem(path: Path, min_bin_bytes: int) -> str:
+def _ct2_problem(path: Path, min_bin_bytes: int, *, legacy: bool = False) -> str:
     """Only fixed asset names and categories may enter an integrity failure report."""
     if not path.is_dir():
         return "missing or inaccessible CT2 directory"
+    if legacy:
+        return _legacy_ct2_problem(path, min_bin_bytes)
     if not _has_ct2_binary(path, min_bin_bytes):
-        if (path / "model.bin").is_file() or (path / "model.safetensors").is_file():
-            return "undersized or unreadable CT2 weights"
-        return "missing CT2 weights"
+        return _ct2_weight_problem(path)
     return _ct2_config_problem(path)
+
+
+def _ct2_weight_problem(path: Path) -> str:
+    if (path / "model.bin").is_file() or (path / "model.safetensors").is_file():
+        return "undersized or unreadable CT2 weights"
+    return "missing CT2 weights"
+
+
+def _legacy_ct2_problem(path: Path, min_bin_bytes: int) -> str:
+    """Official 80-bin exports use vocabulary.txt and the default feature extractor."""
+    if not verify_file_min_size(path / "model.bin", min_bin_bytes):
+        return "missing or undersized CT2 model.bin"
+    for name in ("config.json", "tokenizer.json", "vocabulary.txt"):
+        if not verify_file_min_size(path / name, 1):
+            return f"missing, empty or unreadable CT2 {name}"
+    if os.path.lexists(path / "preprocessor_config.json"):
+        return _ct2_config_problem(path)
+    return ""
+
+
+def verify_legacy_ct2_dir(dir_path: str | Path) -> bool:
+    """Only for the known Systran exports with optional preprocessing metadata."""
+    return not _ct2_problem(Path(dir_path), MIN_CT2_BIN_BYTES, legacy=True)
 
 
 def _ct2_config_problem(path: Path) -> str:
@@ -217,6 +241,8 @@ def _validation_problem(validator: Callable[[str | Path], bool], target: str | P
     if validator is verify_ct2_model_dir:
         # Another writer may have finished provisioning between the two checks.
         return _ct2_problem(Path(target), MIN_CT2_BIN_BYTES)
+    if validator is verify_legacy_ct2_dir:
+        return _ct2_problem(Path(target), MIN_CT2_BIN_BYTES, legacy=True)
     return "asset failed validation"
 
 

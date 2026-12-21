@@ -12,6 +12,14 @@ The architecture is concurrency-first: deadlock/livelock safety and bounded prog
 
 ## 🧬 Module Ecosystem
 
+The provisioner and Faster-Whisper engine share a size-specific cache for the ten Systran
+80-bin exports and their short names. These exports use the default feature extractor
+when `preprocessor_config.json` is absent. Validation requires weights, tokenizer, config
+and a nonempty text vocabulary. Large-v3 and unknown exports keep strict metadata checks.
+Other repository IDs use a hashed directory suffix so an alternate model cannot replace
+the default weights. A load failure in a validated, provisioned directory leaves unrelated
+Hub snapshots untouched.
+
 ### Core Runtime Modules (`modules/core/`)
 
 All core runtime modules are consolidated under `modules/core/` for improved organization and import clarity:

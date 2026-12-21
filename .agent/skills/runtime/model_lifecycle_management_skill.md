@@ -4,6 +4,9 @@ This skill documents the configuration, lifecycle stages, and verification metho
 
 ## Objective
 
+Keep alternate repositories isolated from the default weights. Test that a device failure
+while loading a prevalidated model cannot delete an unrelated Hub snapshot.
+
 Prevent memory exhaustion and GPU/NPU/RAM leaks by configuring, verifying, and testing the system's memory release mechanisms (`AGGRESSIVE_OFFLOAD` and `MODEL_IDLE_TIMEOUT`).
 
 ---
@@ -29,7 +32,7 @@ usable IR because the runtime image ships no `optimum-cli`. `scripts/preload_mod
 fails loudly there instead, which at build/provision time is the cheap outcome.
 
 - **Structural & Checksum Verification**: Models are validated before use:
-  - CTranslate2 (Faster-Whisper): requires `model.bin` or `model.safetensors` (>= 10 MB), `config.json`, `preprocessor_config.json`, and `tokenizer.json`.
+  - CTranslate2 generally requires `model.bin` or `model.safetensors` (>= 10 MB), `config.json`, `preprocessor_config.json`, and `tokenizer.json`. For the ten allowlisted 80-bin Systran exports and their short aliases require `model.bin`, `config.json`, `tokenizer.json` and `vocabulary.txt`. Only an absent preprocessor file is optional. Reject an empty file. Exercise cold and warm starts with a separate cache for each size.
   - OpenVINO (Intel Whisper): requires `openvino_encoder_model` and `openvino_decoder_model` XML/BIN pairs (>= 50 MB), `openvino_tokenizer` and `openvino_detokenizer` XML/BIN pairs, and `generation_config.json`.
   - UVR & Silero VAD: validated via minimum file size and SHA-256 checksums.
 - **Auto-Purge & Recovery Behavior**:
