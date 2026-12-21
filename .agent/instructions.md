@@ -8,6 +8,7 @@ Run the Docker frontend gate with Chromium, Firefox and WebKit installed. Measur
 and wave in both directions. Browser-engine tests on Linux do not establish native OS coverage.
 
 When modifying CTranslate2 provisioning, verify legacy 80-bin exports and strict large-v3 validation separately. Check that selecting another size preserves the default cache.
+Check Hugging Face Hub and Xet cache routing under an unprivileged Docker UID. Preserve explicit paths, credential storage and existing weights.
 
 For multipart uploads, preserve storage exceptions through the HTTP 500 handler and verify that cancellation cannot retry a write. Exercise both ASR and language detection. Check redaction on the serialized error event, including quoted paths and Authorization headers.
 

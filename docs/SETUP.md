@@ -43,6 +43,13 @@ docker run -d --name whisper-pro-asr -p 9000:9000 \
 
 If the container still reports permission errors writing to `data`/`model_cache` (e.g. you skipped the setup step above), re-run `sudo chown -R 65534:65534 data model_cache && sudo chmod -R u+rwX data model_cache`. `docker compose` (Method 2 below) automates this via its `init-permissions` service.
 
+With the Docker default `HF_HOME=/app/model_cache/huggingface`, startup checks whether
+Hugging Face can write its Hub and Xet download caches separately. If either is
+unwritable, that cache uses a private directory under the resolved model cache,
+or a temporary directory cleaned up on normal shutdown. A temporary cache may require
+another download on restart. The token stays in its original location. Explicit
+`HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_XET_CACHE` and custom `HF_HOME` settings take precedence.
+
 Intel iGPU/Arc hosts (GPU-only, no NPU) — only if `/dev/dri` and at least one `/dev/dri/renderD*` render node exist on the host (skip this variant, use the CPU-only command above, on NVIDIA/AMD/CPU-only systems; without a renderD* node the `--group-add` derivation below resolves to an empty string and the command fails):
 
 ```bash

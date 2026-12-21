@@ -9,6 +9,12 @@ while loading a prevalidated model cannot delete an unrelated Hub snapshot.
 Parse CT2 configuration, tokenizer and applicable preprocessing metadata as UTF-8 JSON
 objects before selecting an export. Recheck cache repair and warm reuse on real weights.
 
+Resolve Docker's default Hub and Xet download caches independently in `config_paths`
+before the first Hub import. Preserve `HF_HOME`, credentials, explicit overrides and
+existing model directories. Run `tests/unit/test_hf_cache.py` in the Docker test image
+with `--user 65534:65534` as well as root. Verify startup with a root-owned
+`/app/model_cache` mounted mode 0755 and confirm the worker inherits the fallback.
+
 Prevent memory exhaustion and GPU/NPU/RAM leaks by configuring, verifying, and testing the system's memory release mechanisms (`AGGRESSIVE_OFFLOAD` and `MODEL_IDLE_TIMEOUT`).
 
 ---

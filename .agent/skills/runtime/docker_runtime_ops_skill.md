@@ -8,6 +8,11 @@ Ensure stable containerized operation across CPU, Intel, NVIDIA, and AMD hosts.
 
 ## Runtime Checklist
 
+For the default Docker `HF_HOME`, check Hub and Xet write access separately.
+An unwritable cache redirects only that download path to a private directory.
+Keep explicit cache overrides and token paths unchanged. Verify with a non-root
+Docker run and see `model_lifecycle_management_skill.md` for the regression test.
+
 1. Confirm expected device mappings:
    - Intel Linux: `/dev/dri` and `/dev/accel`; when render/accel node ACLs require `group_add`, derive the host render/accel device GID (for example via `stat -c '%g' /dev/dri/renderD* /dev/accel/*`) and configure that value. `991` is environment-specific and only an example.
    - Intel Windows/WSL2: `/dev/dxg` plus `/dev/dri` and `/dev/accel` when WSL exposes them
