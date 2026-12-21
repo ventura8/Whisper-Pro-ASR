@@ -83,6 +83,11 @@ def test_dashboard_opt_out_persists_across_restarts(monkeypatch: pytest.MonkeyPa
     error_reporting.set_enabled(False)
     assert sdk.client.closed is True
     assert error_reporting.is_enabled() is False
+    seen: list[str] = []
+    monkeypatch.setitem(error_reporting._STATE, "analytics_sink", lambda event, **_kw: seen.append(event))
+    error_reporting.capture_event("task.completed")
+    error_reporting.capture_event("task.failed", level="error")
+    assert seen == []
     assert json.loads((tmp_path / "sentry_preference.json").read_text()) == {"enabled": False}
 
     sdk.init_kwargs = None

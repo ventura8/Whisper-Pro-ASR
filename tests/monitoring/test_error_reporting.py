@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from modules.api.routes import system as system_routes
+from modules.core import betterstack_logs
 from modules.monitoring import error_reporting, handled
 
 
@@ -101,7 +102,7 @@ def test_init_logging_keeps_the_logs_channel_off(monkeypatch: pytest.MonkeyPatch
     expected = {"level": None, "breadcrumb_level": logging.INFO, "event_level": logging.ERROR}
     assert sdk.init_kwargs["integrations"] == [("logging", expected)]
     assert sdk.ignored == ["uvicorn.access"]
-    assert sdk.ignored_events == ["uvicorn.access"]
+    assert set(sdk.ignored_events) == {"uvicorn.access", "modules.core.betterstack_logs.analytics"}
 
 
 def test_init_clamps_the_traces_sample_rate(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -127,6 +128,54 @@ def test_bad_sample_rate_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_unknown_event_rejected() -> None:
     with pytest.raises(ValueError):
         error_reporting.capture_event("not.catalogued")
+
+
+@pytest.mark.parametrize("name", ["app.started", "task.completed", "task.preempted"])
+def test_info_events_reach_logs_without_opening_issues(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    sdk = _enabled_fake(monkeypatch)
+    seen = []
+    monkeypatch.setitem(error_reporting._STATE, "analytics_sink", lambda event, **kw: seen.append((event, kw)))
+    error_reporting.capture_event(name, unit_type="CUDA")
+    assert seen == [(name, {"level": "info", "unit_type": "CUDA", "release": "whisper-pro-asr@1.6.0"})]
+    assert sdk.messages == []
+
+
+@pytest.mark.parametrize(("name", "level"), [("engine.device_unavailable", "warning"), ("task.failed", "error")])
+def test_actionable_events_reach_both_destinations_once(monkeypatch: pytest.MonkeyPatch, name: str, level: str) -> None:
+    sdk = _enabled_fake(monkeypatch)
+    seen = []
+    monkeypatch.setitem(error_reporting._STATE, "analytics_sink", lambda event, **kw: seen.append((event, kw)))
+    error_reporting.capture_event(name, level=level)
+    assert seen == [(name, {"level": level, "release": "whisper-pro-asr@1.6.0"})]
+    assert sdk.messages == [(name, level)]
+
+
+def test_log_context_preserves_actual_execution_and_limits_runtime_tags(monkeypatch: pytest.MonkeyPatch) -> None:
+    _enabled_fake(monkeypatch)
+    error_reporting.set_runtime_context(engine="FASTER-WHISPER", device="CUDA", cpu_count=8)
+    seen = []
+    monkeypatch.setitem(error_reporting._STATE, "analytics_sink", lambda _event, **kw: seen.append(kw))
+    error_reporting.capture_event("task.completed", engine="INTEL-WHISPER", device="GPU")
+    assert seen == [
+        {
+            "level": "info",
+            "release": "whisper-pro-asr@1.6.0",
+            "configured_engine": "FASTER-WHISPER",
+            "configured_device": "CUDA",
+            "engine": "INTEL-WHISPER",
+            "device": "GPU",
+        }
+    ]
+
+
+def test_logs_omit_empty_context_and_keep_event_specific_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    _enabled_fake(monkeypatch)
+    monkeypatch.setitem(error_reporting._STATE, "version", "")
+    error_reporting.set_runtime_context(engine="AUTO", device="")
+    seen = []
+    monkeypatch.setitem(error_reporting._STATE, "analytics_sink", lambda _event, **kw: seen.append(kw))
+    error_reporting.capture_event("task.completed", configured_engine="CANARY")
+    assert seen == [{"level": "info", "configured_engine": "CANARY"}]
 
 
 def test_sdk_failure_still_delivers_logs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,7 +211,7 @@ def test_capture_failure_is_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
 
     sdk.capture_message = boom
     monkeypatch.setitem(error_reporting._STATE, "sdk", sdk)
-    error_reporting.capture_event("app.started")
+    error_reporting.capture_event("task.failed", level="error")
 
 
 def test_init_failure_keeps_the_service_up(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -359,6 +408,27 @@ def _real_sdk_with_memory_transport() -> tuple[Any, _MemoryTransport]:
     options = error_reporting._init_options(DSN, "1.6.0", sentry_logging)
     sentry_sdk.init(**options, transport=Transport)
     return sentry_sdk, memory
+
+
+def test_real_sdk_does_not_duplicate_structured_logs(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Run the actual logging integration with local capture at both destinations."""
+    sdk, memory = _real_sdk_with_memory_transport()
+    monkeypatch.setenv("LOGTAIL_ENABLED", "true")
+    monkeypatch.setattr(betterstack_logs, "_attached_handler", lambda: caplog.handler)
+    monkeypatch.setitem(error_reporting._STATE, "analytics_sink", betterstack_logs.emit_analytics)
+    caplog.set_level(logging.INFO, logger=error_reporting.ANALYTICS_LOGGER)
+    try:
+        with monkeypatch.context() as startup:
+            # Keep the in-memory transport while installing production logger exclusions.
+            startup.setattr(sdk, "init", lambda **_kwargs: None)
+            assert error_reporting._start(DSN)
+        error_reporting.capture_event("app.started")
+        error_reporting.capture_event("task.failed", level="error")
+        sdk.flush()
+    finally:
+        sdk.init(dsn=None)
+    assert [r.event for r in caplog.records if r.name == error_reporting.ANALYTICS_LOGGER] == ["app.started", "task.failed"]
+    assert [event["message"] for event in memory.events()] == ["task.failed"]
 
 
 def test_real_sdk_reports_only_safe_fallback_details(monkeypatch: pytest.MonkeyPatch) -> None:

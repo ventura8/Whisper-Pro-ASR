@@ -188,10 +188,16 @@ def test_emit_analytics_logs_structured_event(monkeypatch: pytest.MonkeyPatch) -
     module_logger = logging.getLogger("modules.core.betterstack_logs")
     module_logger.addHandler(handler)
     try:
-        betterstack_logs.emit_analytics("task.completed", level="info", unit_type="CUDA")
+        betterstack_logs.emit_analytics(
+            "task.completed", level="info", unit_type="CUDA", isolation_sec=2.3, end_to_end_real_time_factor=0.72
+        )
         assert handler.records[-1].getMessage() == "task.completed"
         assert handler.records[-1].event == "task.completed"
         assert handler.records[-1].unit_type == "CUDA"
+        outbound = logging.makeLogRecord(handler.records[-1].__dict__)
+        assert betterstack_logs._redact_record(outbound)
+        assert outbound.isolation_sec == 2.3
+        assert outbound.end_to_end_real_time_factor == 0.72
     finally:
         module_logger.removeHandler(handler)
         logging.root.removeHandler(handler)

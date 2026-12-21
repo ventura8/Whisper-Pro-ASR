@@ -2,6 +2,8 @@
 
 ## Global Rules
 
+- **Every release requires fresh issue checks.** Follow `.agent/skills/quality/prepare_release_skill.md`. Query Better Stack Errors and the original Sentry project independently during preparation, before merging to main, and immediately before every publishing push or tag. Include all retained releases and environments. Block publication on any unresolved issue, failed query or incomplete result. Review aggregate Better Stack performance data for improvement opportunities and keep the GitHub and SonarCloud checks in force.
+
 - **Mandatory Pre-Task Agent Review**: Before starting any implementation, read `.agent/instructions.md`, `.agent/skills/SKILLS_CATALOG.md`, and every directly relevant skill/workflow file. Do not begin coding until this review is complete.
 - **Mandatory Markdown Update (Every Task, No Exceptions)**: Every time you work on this project, you MUST update all relevant markdown files in the same task. Never ship code-only changes. This applies to every kind of change, including CI/CD, Docker, and other infrastructure/tooling work, not just application code. Before closing work, sync every impacted file among `README.md`, `docs/*.md`, and `.agent/*.md` so they describe the current implementation. A task is incomplete until relevant docs are updated.
 - **Concurrency Correctness Priority #1**: For scheduler/resource/lifecycle work, deadlock/livelock prevention and bounded progress are mandatory and take precedence over throughput optimizations.

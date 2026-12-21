@@ -1,8 +1,12 @@
 """Unit tests for audio standardization helpers exposed via request_utils."""
 
+from pathlib import Path
 from unittest import mock
 
+import pytest
+
 from modules.api.support import request_utils as routes_utils
+from modules.core import utils
 
 
 def test_get_clean_wav_or_error_corrupt():
@@ -83,11 +87,54 @@ def test_get_clean_wav_or_error_read_exception():
                     assert err is None
 
 
-def test_get_clean_wav_or_error_ffmpeg_failure():
-    """FFmpeg conversion failures should return a 400 error payload."""
+@pytest.mark.parametrize("failure", [PermissionError("private/temp"), OSError("no space in private/temp")])
+def test_temp_allocation_failure_keeps_traceback_and_returns_safe_500(tmp_path: Path, failure: OSError) -> None:
+    """A valid upload can reach normalization even when the output volume is unwritable."""
+    source = tmp_path / "source.wav"
+    source.write_bytes(b"audio")
     with (
         mock.patch("modules.api.support.audio_standardization.model_manager"),
-        mock.patch("modules.core.utils.convert_to_wav", side_effect=RuntimeError("ffmpeg down")),
+        mock.patch.object(utils, "get_audio_duration", return_value=1.0),
+        mock.patch.object(utils, "_allocate_temp_output_path", side_effect=failure),
+        mock.patch.object(utils.THREAD_CONTEXT, "input_flags", ["-f", "s16le"], create=True),
+        pytest.raises(OSError) as caught,
+    ):
+        routes_utils.get_clean_wav_or_error(str(source))
+    assert caught.value is failure
+    with mock.patch.object(routes_utils.logger, "error") as logged:
+        message, code = routes_utils.handle_error(caught.value)
+    assert code == 500
+    assert message.startswith("Service error (error id ")
+    assert "private/temp" not in message
+    assert logged.call_args.kwargs["exc_info"] is failure
+    assert failure.__traceback__ is not None
+
+
+@pytest.mark.parametrize("failure", [PermissionError("access denied"), OSError("disk full")])
+def test_conversion_io_error_removes_partial_output_and_propagates(tmp_path: Path, failure: OSError) -> None:
+    """Keep the original server error while discarding only the incomplete output."""
+    source = tmp_path / "source.wav"
+    source.write_bytes(b"audio")
+    partial = tmp_path / "partial.wav"
+    partial.write_bytes(b"partial output")
+    with (
+        mock.patch("modules.api.support.audio_standardization.model_manager"),
+        mock.patch.object(utils, "get_audio_duration", return_value=1.0),
+        mock.patch.object(utils, "_allocate_temp_output_path", return_value=str(partial)),
+        mock.patch.object(utils, "_run_ffmpeg_standardization", side_effect=failure),
+        pytest.raises(OSError) as caught,
+    ):
+        routes_utils.get_clean_wav_or_error(str(source))
+    assert caught.value is failure
+    assert not partial.exists()
+    assert source.read_bytes() == b"audio"
+
+
+def test_get_clean_wav_or_error_ffmpeg_failure():
+    """Invalid media should return a 400 error payload."""
+    with (
+        mock.patch("modules.api.support.audio_standardization.model_manager"),
+        mock.patch("modules.core.utils.convert_to_wav", side_effect=RuntimeError("invalid input data")),
     ):
         res, err = routes_utils.get_clean_wav_or_error("broken.wav")
         assert res is None

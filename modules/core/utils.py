@@ -413,7 +413,12 @@ def _convert_base(
         logger.info("[%s] Normalization sequence completed successfully.", tag)
         return track_file(output_path)
     except _ANY_EXCEPTION as err:
-        _log_and_cleanup_conversion_failure(tag, err, output_path)
+        _cleanup_conversion_failure(output_path)
+        # Storage and process launch failures belong to the caller's error handler.
+        # Returning None would blame invalid media and discard the traceback.
+        if isinstance(err, OSError):
+            raise
+        logger.error("[%s] Media standardization failed: %s", tag, err)
         return None
 
 
@@ -439,8 +444,7 @@ def _run_optional_yield(yield_cb=None):
         yield_cb()
 
 
-def _log_and_cleanup_conversion_failure(tag: str, err: Exception, output_path: str):
-    logger.error("[%s] Media standardization failed: %s", tag, err)
+def _cleanup_conversion_failure(output_path: str) -> None:
     if os.path.exists(output_path):
         try:
             os.remove(output_path)

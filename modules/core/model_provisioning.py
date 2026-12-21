@@ -323,7 +323,7 @@ def _required_assets(config):
     return assets
 
 
-def _fail(label, reason):
+def _fail(label, reason, error: Exception | None = None):
     """Record a provisioning failure and release the scheduler gate.
 
     The gate is opened deliberately: leaving it closed would queue every task forever
@@ -331,11 +331,11 @@ def _fail(label, reason):
     real engine error instead of an indefinite wait.
     """
     _set_progress(f"Failed: {label}", error=reason)
-    logger.error("Model provisioning failed for %s: %s", label, reason)
     # PROVISION_COMPLETE, not MODEL_READY: the gate opens so the real engine error surfaces
     # instead of an indefinite wait, while is_ready() stays False and a later
     # provision_models() call actually retries rather than returning early.
     PROVISION_COMPLETE.set()
+    logger.error("Model provisioning failed for %s: %s", label, type(error).__name__ if error else reason, exc_info=error)
 
 
 def _provision_one(label, provision) -> bool:
@@ -352,9 +352,9 @@ def _provision_one(label, provision) -> bool:
             return True
         _fail(label, f"Could not provision {label}")
     except _DOWNLOAD_ERRORS as exc:
-        _fail(label, str(exc))
+        _fail(label, str(exc), exc)
     except _ANY_EXCEPTION as exc:
-        _fail(label, f"{type(exc).__name__}: {exc}")
+        _fail(label, f"{type(exc).__name__}: {exc}", exc)
     return False
 
 

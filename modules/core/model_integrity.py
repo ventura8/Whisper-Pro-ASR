@@ -67,13 +67,22 @@ def _has_ct2_binary(path: Path, min_bin_bytes: int) -> bool:
     return verify_file_min_size(path / "model.bin", min_bin_bytes) or verify_file_min_size(path / "model.safetensors", min_bin_bytes)
 
 
-def _has_ct2_configs(path: Path) -> bool:
+def _ct2_problem(path: Path, min_bin_bytes: int) -> str:
+    """Only fixed asset names and categories may enter an integrity failure report."""
+    if not path.is_dir():
+        return "missing or inaccessible CT2 directory"
+    if not _has_ct2_binary(path, min_bin_bytes):
+        if (path / "model.bin").is_file() or (path / "model.safetensors").is_file():
+            return "undersized or unreadable CT2 weights"
+        return "missing CT2 weights"
+    return _ct2_config_problem(path)
 
+
+def _ct2_config_problem(path: Path) -> str:
     for name in ("config.json", "preprocessor_config.json", "tokenizer.json"):
         if not verify_file_min_size(path / name, 1):
-            logger.warning("[Integrity] CT2 model directory %s is missing %s.", path, name)
-            return False
-    return True
+            return f"missing, empty or unreadable CT2 {name}"
+    return ""
 
 
 def verify_ct2_model_dir(dir_path: str | Path, min_bin_bytes: int = MIN_CT2_BIN_BYTES) -> bool:
@@ -81,13 +90,10 @@ def verify_ct2_model_dir(dir_path: str | Path, min_bin_bytes: int = MIN_CT2_BIN_
     Verify structural and file-size integrity of a CTranslate2 (Faster-Whisper) model directory.
     Requires model.bin (or model.safetensors) and config.json / vocabulary files.
     """
-    path = Path(dir_path)
-    if not path.is_dir():
-        return False
-    if not _has_ct2_binary(path, min_bin_bytes):
-        logger.warning("[Integrity] CT2 model directory %s is missing valid weights binary.", path)
-        return False
-    return _has_ct2_configs(path)
+    problem = _ct2_problem(Path(dir_path), min_bin_bytes)
+    if problem:
+        logger.warning("[Integrity] %s", problem)
+    return not problem
 
 
 def _ov_xml_bin_pair_valid(path: Path, prefix: str, min_bin_bytes: int) -> bool:
@@ -193,6 +199,27 @@ def purge_corrupted_path(target_path: str | Path, description: str = "asset") ->
         return False
 
 
+_VALIDATION_ERRORS = (Exception,)
+
+
+def _discard_partial_download(target: str | Path, validator: Callable[[str | Path], bool], description: str) -> None:
+    """Keep indeterminate output and never replace the original download exception."""
+    try:
+        if Path(target).exists() and validator(target) is False:
+            purge_corrupted_path(target, description)
+    except _VALIDATION_ERRORS as exc:
+        logger.warning("[Integrity] Could not verify interrupted %s: %s", description, type(exc).__name__)
+
+
+def _validation_problem(validator: Callable[[str | Path], bool], target: str | Path) -> str:
+    if validator(target):
+        return ""
+    if validator is verify_ct2_model_dir:
+        # Another writer may have finished provisioning between the two checks.
+        return _ct2_problem(Path(target), MIN_CT2_BIN_BYTES)
+    return "asset failed validation"
+
+
 def _execute_download_attempt(
     download_fn: Callable[[], Any],
     validator_fn: Callable[[str | Path], bool],
@@ -201,19 +228,27 @@ def _execute_download_attempt(
     *,
     attempt: int,
     max_retries: int,
-) -> bool:
+) -> tuple[str, Exception | None] | None:
     logger.info("[Integrity] Attempt %d/%d: downloading/loading %s...", attempt, max_retries, description)
+    downloaded = False
     try:
         download_fn()
-        if validator_fn(target_path):
+        downloaded = True
+        reason = _validation_problem(validator_fn, target_path)
+        if not reason:
             logger.info("[Integrity] Validation succeeded for %s on attempt %d.", description, attempt)
-            return True
-        logger.warning("[Integrity] Validation failed for %s after attempt %d.", description, attempt)
-    except (RuntimeError, ValueError, OSError, ImportError, TypeError, KeyError) as exc:
-        logger.warning("[Integrity] Download error for %s on attempt %d: %s", description, attempt, exc)
+            return None
+    except (RuntimeError, ValueError, OSError, EOFError, ImportError, TypeError, KeyError) as exc:
+        # A transport or validator exception is not evidence that the cached bytes
+        # are corrupt. Leave them available for a resumable download or inspection.
+        if not downloaded and attempt == max_retries:
+            _discard_partial_download(target_path, validator_fn, description)
+        logger.warning("[Integrity] Attempt %d for %s raised %s", attempt, description, type(exc).__name__)
+        return type(exc).__name__, exc
 
+    logger.warning("[Integrity] Validation failed for %s after attempt %d: %s", description, attempt, reason)
     purge_corrupted_path(target_path, description)
-    return False
+    return reason, None
 
 
 def download_with_integrity_retry(
@@ -240,9 +275,12 @@ def download_with_integrity_retry(
         logger.warning("[Integrity] Existing %s failed integrity check; purging and redownloading.", description)
         purge_corrupted_path(path, description)
 
+    failure: tuple[str, Exception | None] | None = ("no attempts configured", None)
     for attempt in range(1, max_retries + 1):
-        if _execute_download_attempt(download_fn, validator_fn, target_path, description, attempt=attempt, max_retries=max_retries):
+        failure = _execute_download_attempt(download_fn, validator_fn, target_path, description, attempt=attempt, max_retries=max_retries)
+        if failure is None:
             return True
 
-    logger.error("[Integrity] All %d download/validation attempts failed for %s.", max_retries, description)
+    reason, error = failure
+    logger.error("[Integrity] All %d attempts failed for %s: %s", max_retries, description, reason, exc_info=error)
     return False

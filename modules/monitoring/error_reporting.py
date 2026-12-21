@@ -1,6 +1,7 @@
 """Better Stack crash reporting and product analytics events, on by default with an opt-out.
 
-Events go to the project's Better Stack DSN (:data:`DEFAULT_DSN`) through the Sentry SDK,
+Routine analytics go only to a configured Logs sink.
+Warnings and failures go to the project's Better Stack DSN (:data:`DEFAULT_DSN`) through the Sentry SDK,
 unless the operator opts out: ``SENTRY_ENABLED=false`` in the environment (which also locks
 the dashboard switch), or the dashboard Settings switch (persisted in ``STATE_DIR``).
 ``SENTRY_DSN`` points reporting at a different DSN. ``sentry-sdk`` is imported lazily, so
@@ -23,6 +24,7 @@ import threading
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
+ANALYTICS_LOGGER = "modules.core.betterstack_logs.analytics"
 
 #: Event name -> what it means. Keep docs/OBSERVABILITY.md in sync.
 EVENTS: dict[str, str] = {
@@ -319,6 +321,8 @@ def _start(dsn: str) -> bool:
     # Request-access lines are noise as breadcrumbs and can carry paths.
     sentry_logging.ignore_logger("uvicorn.access")  # Sentry Logs channel
     sentry_logging.ignore_logger_for_events("uvicorn.access")  # breadcrumbs and events
+    # A structured copy of an error must not trigger another SDK event via the root logger.
+    sentry_logging.ignore_logger_for_events(ANALYTICS_LOGGER)
     _STATE["sdk"] = sdk
     _apply_tags(sdk, _STATE["tags"])  # restore runtime tags after a dashboard re-enable
     logger.info("[Sentry] Crash reporting and analytics events enabled (opt out with SENTRY_ENABLED=false or the dashboard)")
@@ -401,7 +405,7 @@ def register_analytics_sink(sink: Any) -> None:
 
 def _capture_error_event(name: str, level: str, properties: dict[str, Any]) -> None:
     sdk = _STATE["sdk"]
-    if sdk is None:
+    if sdk is None or level.lower() in {"info", "debug"}:
         return
     with sdk.new_scope() as scope:
         scope.set_tag("event", name)
@@ -410,12 +414,21 @@ def _capture_error_event(name: str, level: str, properties: dict[str, Any]) -> N
         sdk.capture_message(name, level=level)
 
 
+def _log_context() -> dict[str, str]:
+    """Keep configured hardware separate from the engine and device that served a task."""
+    tags = _STATE["tags"]
+    context = {f"configured_{key}": tags[key] for key in ("engine", "device") if tags.get(key)}
+    if version := _STATE["version"]:
+        context["release"] = f"whisper-pro-asr@{version}"
+    return context
+
+
 def _capture_log_event(name: str, level: str, properties: dict[str, Any]) -> None:
     if not is_enabled():
         return
     sink = _STATE.get("analytics_sink")
     if sink is not None:
-        sink(name, level=level, **properties)
+        sink(name, level=level, **(_log_context() | properties))
 
 
 def capture_event(name: str, level: str = "info", **properties: Any) -> None:

@@ -21,7 +21,8 @@ All core runtime modules are consolidated under `modules/core/` for improved org
 | `modules/core/bootstrap.py` | Hardware path patching and library redirection. Ensures correct hardware-optimized libraries are injected into `sys.path` before any AI modules are imported. |
 | `modules/core/config.py` | Centralized hardware detection (CUDA/NPU/iGPU), unit pool initialization, and feature flags (`DIARIZATION_HF_TOKEN`, `MODEL_IDLE_TIMEOUT`, `INITIAL_PROMPT`). |
 | `modules/core/logging_setup.py` | Orchestrates hardware banners and thread-local context filtering. |
-| `modules/core/betterstack_logs.py` | Ships redacted application logs and analytics lines to Better Stack Logs even when Errors capture fails. |
+| `modules/core/betterstack_logs.py` | Ships redacted logs when configured. The SDK excludes the structured analytics logger to prevent duplicate events and breadcrumbs. |
+| `modules/monitoring/error_reporting.py` | Routes informational analytics (`app.started`, `task.completed`, `task.preempted`) only to configured Logs. Catalogued warnings and errors also reach Errors. A failed Errors submission does not block the Logs attempt. |
 | `modules/core/constants.py` | Static constants such as `HALLUCINATION_PHRASES` used across the codebase. |
 | `modules/core/utils.py` | Managed FFmpeg normalization, **16kHz WAV Standardization**, subtitle generation with `wrap_text()` layout control, speaker label formatting, and cross-platform utilities. |
 | `modules/core/subtitles.py` | Subtitle format generation (SRT, VTT, TSV, TXT) with text wrapping, speaker labels, and layout customization. |
@@ -250,6 +251,8 @@ The system features a thread-aware logging and telemetry engine designed for ind
 
 All ingested models and neural weights are protected by `modules/core/model_integrity.py`:
 
+- **Failure diagnosis**. Terminal CTranslate2 validation errors distinguish missing directories, missing or undersized weights and unusable configuration files. A caught download or validation exception preserves cached bytes for the next bounded attempt. Provisioning releases waiting tasks before reporting a terminal exception and leaves readiness false.
+
 - **Structural & Checksum Verification**: Validates artifact completeness before inference (CTranslate2 structure & binary size $\ge 10\text{ MB}$, OpenVINO XML/BIN pairs with binary size $\ge 50\text{ MB}$, and SHA-256 for UVR & Silero VAD ONNX models).
 - **Auto-Purge & Redownload**: Damaged or truncated model files are automatically purged from disk cache with bounded retry mechanisms (`download_with_integrity_retry`) in preload scripts and inference engine initializers.
 - **Faster-Whisper cache directories**: A missing configured CTranslate2 cache directory (`CT2_CACHE_DIR`) is provisioned before load. Any other missing local model directory fails instead of receiving the default weights. An existing OpenVINO IR directory is refused, because CTranslate2 cannot read it. A Hugging Face repo id is left as a repo id and is never treated as a path.
@@ -385,7 +388,7 @@ graph TD
 │   │       └── nemo_runtime.py      # ONNX Runtime provider choice, warm-up, CPU fallback
 │   └── monitoring/          # Dashboard, Telemetry & Metrics
 │       ├── dashboard.py     # Dashboard entry point
-│       ├── error_reporting.py # Better Stack crashes + analytics event catalog (on by default; opt out via SENTRY_ENABLED=false or dashboard)
+│       ├── error_reporting.py # Errors capture and analytics routing by severity
 │       ├── task_analytics.py  # task.completed / task.preempted properties and startup hardware tags for Better Stack
 │       ├── dashboard_ui.py  # Material Design dashboard renderer (loads from templates)
 │       ├── analytics_ui.py  # Dynamic loader for analytics UI (loads from templates)

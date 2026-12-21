@@ -2,6 +2,11 @@
 
 This file is the canonical pre-task instruction entrypoint for `.agent` assets.
 
+Before any release, follow the mandatory issue checks in `.agent/skills/quality/prepare_release_skill.md`.
+Check Better Stack application 2999938 and legacy Sentry project 4512600002854912 independently.
+Use aggregate completion timing by endpoint and hardware to guide improvements. Separate inference
+from wall-clock time and report missing stage data and sample limitations.
+
 For Intel speech-region changes, verify both legs of `mix_en_fr` in transcription and translation on real Intel hardware. Preserve physical slice resume for whole-file Intel requests and clip resume for requests that began with clips.
 
 ## Mandatory Pre-Task Review
@@ -48,6 +53,7 @@ Do not close any task until all impacted documentation and agent assets are sync
 ## Exception reporting
 
 Keep the SDK in the parent. Send only bounded handled-failure metadata over worker replies.
+Keep `app.started`, `task.completed` and `task.preempted` in configured Logs only. Send catalogued warnings and failures to Errors when reporting is enabled. Exclude the structured analytics logger from SDK capture so a log line cannot create a duplicate issue.
 Release channel locks before submitting diagnostics. Validate native crash recovery with an isolated worker and telemetry disabled.
 
 ## Hardware Validation After Every Review Wave (Mandatory)
