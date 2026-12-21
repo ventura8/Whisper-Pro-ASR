@@ -72,14 +72,21 @@ def _claimable(directory: str) -> bool:
     marker = os.path.join(directory, _OWNED_MARKER)
     if os.path.isfile(marker) or not os.path.isdir(directory):
         return True
-    return not os.listdir(directory)
+    # A write-only directory can pass the create probe and still refuse listing.
+    # Treat that as unclaimable so startup can continue without the marker.
+    try:
+        return not os.listdir(directory)
+    except OSError:
+        return False
 
 
 def mark_owned(directory: str) -> None:
     """Write the ownership marker only into a directory this service can claim."""
-    if not directory or not _dedicated_leaf(_path_parts(directory)) or not _claimable(directory):
+    if not directory or not _dedicated_leaf(_path_parts(directory)):
         return
     try:
+        if not _claimable(directory):
+            return
         os.makedirs(directory, exist_ok=True)
         marker = os.path.join(directory, _OWNED_MARKER)
         with open(marker, "a", encoding="utf-8"):

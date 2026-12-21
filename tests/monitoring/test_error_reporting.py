@@ -191,6 +191,8 @@ def test_before_send_redacts_every_tag() -> None:
 
 def test_before_send_scrubs_extra() -> None:
     assert error_reporting.before_send({"extra": {"api_key": "s"}}, None)["extra"]["api_key"] == "[scrubbed]"
+    assert error_reporting.before_send({"extra": {"api-key": "s"}}, None)["extra"]["api-key"] == "[scrubbed]"
+    assert error_reporting.before_send({"extra": {"admin-api-key": "s"}}, None)["extra"]["admin-api-key"] == "[scrubbed]"
     assert error_reporting.before_send({"extra": None}, None) == {"extra": None}
 
 

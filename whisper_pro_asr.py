@@ -107,6 +107,18 @@ if __name__ != "__mp_main__":
         yield
         # Cleanup on shutdown if needed
 
+    def _media_token_ok(token: str) -> bool:
+        allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.+-")
+        return bool(token) and set(token) <= allowed
+
+    def _safe_content_type(value: str) -> str:
+        """Keep a simple type/subtype; drop a caller-supplied Content-Type that is not one."""
+        media = value.split(";", 1)[0].strip()
+        parts = media.split("/")
+        if len(parts) != 2:
+            return ""
+        return media if _media_token_ok(parts[0]) and _media_token_ok(parts[1]) else ""
+
     def sanitize_query_params(query_params: QueryParams | None) -> str:
         """Sanitize query parameters for safe logging."""
         if not query_params:
@@ -126,7 +138,7 @@ if __name__ != "__mp_main__":
         body_log = f" | Body: {content_length} bytes" if content_length != "0" else ""
         query_str = sanitize_query_params(request.query_params)
         params_log = f" | Params: {query_str}" if query_str else ""
-        content_type = request.headers.get("content-type", "")
+        content_type = _safe_content_type(request.headers.get("content-type", ""))
         ct_log = f" | Content-Type: {content_type}" if content_type else ""
         return body_log, params_log, ct_log
 

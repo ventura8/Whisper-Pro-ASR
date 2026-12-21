@@ -98,7 +98,9 @@ def is_enabled() -> bool:
 
 
 def _scrubbed_value(key: Any, value: Any) -> Any:
-    if any(part in str(key).lower() for part in _SCRUBBED_KEYS):
+    # Treat api-key and admin-api-key as the same secret names as api_key.
+    normalized = str(key).lower().replace("-", "_")
+    if any(part.replace("-", "_") in normalized for part in _SCRUBBED_KEYS):
         return "[scrubbed]"
     if str(key) == "task_ctx":
         # task_ctx is the log prefix "[filename] step"; the filename must never leave.

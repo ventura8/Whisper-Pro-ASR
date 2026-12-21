@@ -215,6 +215,19 @@ def test_an_unlisted_shared_directory_is_never_swept(tmp_path):
     assert other.exists()
 
 
+def test_mark_owned_survives_a_directory_listing_error(tmp_path, monkeypatch):
+    """A list refusal must not abort startup; the directory stays unmarked and unswept."""
+    owned = tmp_path / "whisper"
+    owned.mkdir()
+
+    def deny_listing(_path):
+        raise PermissionError("listing denied")
+
+    monkeypatch.setattr(temp_sweep.os, "listdir", deny_listing)
+    temp_sweep.mark_owned(str(owned))
+    assert not (owned / temp_sweep._OWNED_MARKER).exists()
+
+
 def test_glob_characters_in_a_directory_name_match_only_that_directory(tmp_path):
     """/data/whisper[1] is one directory, not a pattern that also reaches /data/whisper1."""
     now = 1_000_000.0
