@@ -6,6 +6,11 @@ const bars = [
   `${active} .progress-bar`, '#task-list [data-task-id="dl-1"] .progress-bar',
 ];
 
+// Finish in-flight status polling before Playwright disposes the response context.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 async function openDashboard(page, request, dir) {
   await request.post("/__reset");
   let percent = 25;
@@ -125,17 +130,18 @@ for (const [size, width] of [["desktop", 1366], ["mobile", 390]]) {
       await expect(pulse).toHaveCSS("animation-name", "m3e-wave");
       await expect(pulse).toHaveCSS("animation-direction", dir === "rtl" ? "reverse" : "normal");
       // Sample the same cycle at fixed times, independent of frame rate or test scheduling.
-      const delta = await pulse.evaluate((bar) => {
+      // WebKit can expose the computed name a frame before the animation object.
+      await expect.poll(() => pulse.evaluate((bar) => {
         const wave = bar.getAnimations().find((item) => item.animationName === "m3e-wave");
+        if (!wave) return null;
         wave.pause();
         const position = (fraction) => {
           wave.currentTime = wave.effect.getTiming().duration * fraction;
           return parseFloat(getComputedStyle(bar).maskPosition);
         };
         const first = position(0.25);
-        return position(0.75) - first;
-      });
-      expect(Math.sign(delta)).toBe(dir === "rtl" ? -1 : 1);
+        return Math.sign(position(0.75) - first);
+      })).toBe(dir === "rtl" ? -1 : 1);
       await page.emulateMedia({ reducedMotion: "reduce" });
       await expect.poll(() => pulse.evaluate((bar) => bar.getAnimations().some((animation) =>
         animation.effect.getComputedTiming().activeDuration > 1))).toBe(false);

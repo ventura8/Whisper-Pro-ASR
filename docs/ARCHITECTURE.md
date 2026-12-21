@@ -24,6 +24,7 @@ The ASR completion field `queue_sec` measures time from registration to the most
 hardware acquisition. It can include preprocessing and an earlier detection pass. Pauses
 after acquisition are excluded, so this value alone cannot diagnose scheduler contention.
 
+Direction tests wait for a measurable wave and finish pending status requests before teardown.
 Dashboard task and resource bars use the document direction. Logical CSS edges position
 the fill and end marker, and RTL reverses the wave animation and visual gap. Percentage
 labels isolate their digits from surrounding bidirectional text. The Playwright dashboard

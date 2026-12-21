@@ -23,6 +23,8 @@ Load-order contract note:
 The fixture project loads responsive, dashboard and M3 styles in production order.
 The Docker test target installs Chromium, Firefox and WebKit. Chromium runs the full fixture
 suite. All three engines run `dashboard-progress-direction.spec.cjs` through `npm run test:e2e`.
+Poll for the live WebKit animation and drain status routes before teardown. Repeat the
+direction spec with `--project=webkit --repeat-each=5 --retries=0` after timing changes.
 Check desktop and mobile layouts, mixed scripts, live direction switches, reduced motion,
 fill geometry, stop position and wave motion. Keep the default English page unmodified in
 LTR cases. Run native browser inspection separately when investigating platform reports.
