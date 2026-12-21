@@ -252,11 +252,12 @@ def test_extract_uploaded_file():
     assert routes_utils.extract_uploaded_file(None, None, {"some_random_key": dummy_file}) == dummy_file
 
 
-def test_resolve_local_path_dynamic_approved_roots(tmp_path, monkeypatch):
+def test_resolve_local_path_dynamic_approved_roots(tmp_path, monkeypatch, caplog):
     """Verify resolve_local_path with configuration of APPROVED_ROOTS environment variable."""
     # 1. Path outside approved roots returns None (graceful fallback to upload)
     outside_path = "/some/random/unapproved/path/outside_file.wav"
     assert routes_utils.resolve_local_path(outside_path) is None
+    assert outside_path not in caplog.text
 
     # 2. Path inside dynamic approved roots is verified successfully
     test_file = tmp_path / "test_file.wav"

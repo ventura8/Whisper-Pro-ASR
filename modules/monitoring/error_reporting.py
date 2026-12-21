@@ -43,11 +43,14 @@ _SCRUBBED_KEYS = ("authorization", "x-api-key", "api_key", "admin_api_key", "coo
 # the next whitespace; over-redacting a sentence is the safe failure.
 # Require the slash to start a path (beginning, whitespace, or punctuation). A slash
 # inside a Hugging Face repo id ("Systran/faster-whisper-large-v3") is not a path.
-_PATH_RE = re.compile(r"(?<![\w.])(?:[A-Za-z]:)?[\\/](?:[^'\"\n]*?\.[A-Za-z0-9]{1,5}\b|[^\s'\"]+)")
+# Include explicit relative prefixes without matching the slash in a repo ID.
+_PATH_RE = re.compile(r"(?<![\w.])(?:[A-Za-z]:|\.{1,2})?[\\/](?:[^'\"\n]*?\.[A-Za-z0-9]{1,5}\b|[^\s'\"]+)")
 # Bare media/subtitle file names ("private-interview.wav") with no directory in front.
 # Spaces are allowed so a task_ctx value like "My Movie.mkv" is removed whole.
 _FILENAME_RE = re.compile(
-    r"[\w.\-]+(?: [\w.\-]+)*\.(?:wav|mp3|m4a|aac|flac|ogg|opus|wma|webm|mp4|mkv|mov|avi|wmv|ts|m2ts|srt|vtt|ass|json)\b",
+    # Start once per run of words. Retrying at each suffix makes extensionless input quadratic.
+    r"(?<![\w.-])(?<![\w.-] )[\w.-]+(?: [\w.-]+)*"
+    r"\.(?:wav|mp3|m4a|aac|flac|ogg|opus|wma|webm|mp4|mkv|mov|avi|wmv|ts|m2ts|srt|vtt|ass|json)\b",
     re.IGNORECASE,
 )
 # IPv4/IPv6 addresses (admin audit lines log the client peer and X-Forwarded-For).
@@ -402,8 +405,8 @@ def capture_event(name: str, level: str = "info", **properties: Any) -> None:
     """Send one catalogued analytics event. A no-op when reporting is disabled."""
     if name not in EVENTS:
         raise ValueError(f"Unknown analytics event {name!r}; add it to EVENTS and docs/OBSERVABILITY.md")
-    try:
-        _capture_error_event(name, level, properties)
-        _capture_log_event(name, level, properties)
-    except _ANY_EXCEPTION as exc:  # reporting must never break a task
-        logger.debug("[Sentry] Failed to send %s: %s", name, exc)
+    for deliver in (_capture_error_event, _capture_log_event):
+        try:
+            deliver(name, level, properties)
+        except _ANY_EXCEPTION as exc:  # reporting must never break a task or skip the other destination
+            logger.debug("[Reporting] %s failed for %s: %s", deliver.__name__, name, exc)

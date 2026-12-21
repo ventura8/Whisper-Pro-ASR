@@ -21,7 +21,7 @@ All core runtime modules are consolidated under `modules/core/` for improved org
 | `modules/core/bootstrap.py` | Hardware path patching and library redirection. Ensures correct hardware-optimized libraries are injected into `sys.path` before any AI modules are imported. |
 | `modules/core/config.py` | Centralized hardware detection (CUDA/NPU/iGPU), unit pool initialization, and feature flags (`DIARIZATION_HF_TOKEN`, `MODEL_IDLE_TIMEOUT`, `INITIAL_PROMPT`). |
 | `modules/core/logging_setup.py` | Orchestrates hardware banners and thread-local context filtering. |
-| `modules/core/betterstack_logs.py` | Ships redacted application logs and analytics lines to Better Stack Logs. |
+| `modules/core/betterstack_logs.py` | Ships redacted application logs and analytics lines to Better Stack Logs even when Errors capture fails. |
 | `modules/core/constants.py` | Static constants such as `HALLUCINATION_PHRASES` used across the codebase. |
 | `modules/core/utils.py` | Managed FFmpeg normalization, **16kHz WAV Standardization**, subtitle generation with `wrap_text()` layout control, speaker label formatting, and cross-platform utilities. |
 | `modules/core/subtitles.py` | Subtitle format generation (SRT, VTT, TSV, TXT) with text wrapping, speaker labels, and layout customization. |

@@ -129,6 +129,19 @@ def test_unknown_event_rejected() -> None:
         error_reporting.capture_event("not.catalogued")
 
 
+def test_sdk_failure_still_delivers_logs(monkeypatch: pytest.MonkeyPatch) -> None:
+    sdk = _enabled_fake(monkeypatch)
+    seen: list[str] = []
+
+    def fail() -> None:
+        raise RuntimeError("SDK unavailable")
+
+    monkeypatch.setattr(sdk, "new_scope", fail)
+    monkeypatch.setitem(error_reporting._STATE, "analytics_sink", lambda name, **_kw: seen.append(name))
+    error_reporting.capture_event("task.failed", level="error")
+    assert seen == ["task.failed"]
+
+
 def test_capture_event_skips_logs_when_reporting_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """Analytics stay off when crash reporting is disabled."""
     seen: list[str] = []
@@ -231,6 +244,17 @@ def test_redact_removes_paths_and_secrets() -> None:
 
 def test_redact_removes_whole_paths_with_spaces() -> None:
     assert error_reporting.redact("opening /media/My Secret Movie.mkv failed") == "opening [path] failed"
+
+
+@pytest.mark.parametrize("path", ["../private/Jane.raw", "./Jane.raw", r"..\private\Jane.raw", "../../Jane.raw"])
+def test_relative_paths_are_private(path: str) -> None:
+    assert error_reporting.redact(f"failed: {path}") == "failed: [path]"
+
+
+def test_redact_long_word_run() -> None:
+    words = "word " * 10000
+    assert error_reporting.redact(words) == words
+    assert error_reporting.redact(words + "Movie.wav") == "[file]"
 
 
 def test_redact_removes_bare_file_names() -> None:
