@@ -9,7 +9,10 @@ unload.
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterator
+from itertools import islice
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -96,13 +99,19 @@ def _engine(channel, engine_type="FASTER-WHISPER"):
     return engine
 
 
+def _aborted_events(stage: str, segment: dict) -> Iterator[dict]:
+    if stage != "before_info":
+        yield {"event": "info", "info": {"language": "es" if stage == "partial" else "en"}}
+    if stage == "partial":
+        yield segment
+
+
 @pytest.mark.parametrize("stage", ["before_info", "after_info", "partial", "twice", "cpu"])
 def test_native_abort_replay(monkeypatch, stage: str) -> None:
-    """Only CUDA may replay once, and only before the consumer sees a segment."""
+    """Only CUDA may replay once. A matching prefix must never reach the consumer twice."""
     channel = FakeChannel()
     engine = _engine(channel)
-    if stage == "cpu":
-        engine.unit["type"] = "CPU"
+    engine.unit["type"] = {"cpu": "CPU"}.get(stage, "CUDA")
     attempts = []
     segment = {"event": "segment", "segment": {"start": 0.0, "end": 1.0, "text": "hola"}}
 
@@ -112,25 +121,106 @@ def test_native_abort_replay(monkeypatch, stage: str) -> None:
             yield {"event": "info", "info": {"language": "es"}}
             yield segment
             return
-        if stage != "before_info":
-            yield {"event": "info", "info": {"language": "en"}}
-        if stage == "partial":
-            yield segment
+        yield from _aborted_events(stage, segment)
         channel._generation += 1
         raise worker_channel.WorkerAborted("SIGABRT")
 
     monkeypatch.setattr(channel, "stream", stream)
     segments, info = engine.transcribe("/clip.wav", initial_prompt="test")
-    if stage in {"partial", "twice", "cpu"}:
+    if stage in {"twice", "cpu"}:
         with pytest.raises(worker_channel.WorkerAborted):
             list(segments)
-        assert len(attempts) == (2 if stage == "twice" else 1)
+        assert len(attempts) == {"twice": 2, "cpu": 1}[stage]
         return
+    _check_single_replay(segments, info, attempts, channel)
+
+
+def _check_single_replay(segments: Iterator[Any], info: Any, attempts: list, channel: FakeChannel) -> None:
     assert [segment.text for segment in segments] == ["hola"]
     assert info.language == "es"
-    assert len(attempts) == 2
-    assert attempts[0] == attempts[1]
+    original, retry = attempts
+    assert original == retry
     assert [cmd for cmd, _ in channel.calls] == ["load_model", "engine_device"]
+
+
+_FIRST = {"start": 0.0, "end": 1.0, "text": "hola"}
+_SECOND = {"start": 1.0, "end": 2.0, "text": "mundo", "words": [{"start": 1.1, "end": 1.8, "word": "mundo"}]}
+_TAIL = {"start": 2.0, "end": 3.0, "text": "otra"}
+
+
+def _partial_stream(channel: FakeChannel, payloads: list[dict], failure: Exception | None = None) -> Iterator[dict]:
+    try:
+        yield {"event": "info", "info": {"language": "es"}}
+        for payload in payloads:
+            yield {"event": "segment", "segment": payload}
+        if failure is not None:
+            channel._generation += 1
+            raise failure
+    finally:
+        channel.closed += 1
+
+
+def _after_partial_abort(channel: FakeChannel, retry: Iterator[dict]) -> Iterator[Any]:
+    original = _partial_stream(channel, [_FIRST, _SECOND], worker_channel.WorkerAborted("first abort"))
+    with mock.patch.object(channel, "stream", side_effect=[original, retry]) as stream:
+        segments, _ = _engine(channel).transcribe("/clip.wav", language="es", word_timestamps=True)
+        assert [item.text for item in islice(segments, 2)] == ["hola", "mundo"]
+        assert stream.call_count == 1
+        yield from segments
+
+
+def test_partial_abort_replays_exact_prefix_and_emits_only_new_segments() -> None:
+    """Only new text reaches the caller after an exact replay."""
+    channel = FakeChannel()
+    retry = _partial_stream(channel, [dict(_FIRST), dict(_SECOND), _TAIL])
+    assert [segment.text for segment in _after_partial_abort(channel, retry)] == ["otra"]
+    assert channel.closed == 2
+    assert [cmd for cmd, _ in channel.calls] == ["load_model", "engine_device"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"start": 1.001},
+        {"end": 2.001},
+        {"text": "mundo!"},
+        {"words": [{"start": 1.1, "end": 1.81, "word": "mundo"}]},
+        {"extra_field": "changed"},
+        None,
+    ],
+    ids=["start", "end", "text", "word-timing", "extra-field", "truncated"],
+)
+def test_partial_abort_rejects_changed_or_short_prefix(change: dict | None) -> None:
+    """Never append an incompatible continuation to a live transcript."""
+    channel = FakeChannel()
+    payloads = [_FIRST] if change is None else [_FIRST, _SECOND | change, _TAIL]
+    # Keep a reference so garbage collection cannot hide a missing explicit close on mismatch.
+    retry = _partial_stream(channel, payloads)
+    remaining = _after_partial_abort(channel, retry)
+    detail = "ended before" if change is None else "differs from"
+    with pytest.raises(RuntimeError, match=f"CUDA replay {detail} the delivered prefix"):
+        next(remaining)
+    assert channel.closed == 2
+
+
+def test_partial_abort_does_not_retry_a_second_worker_failure() -> None:
+    """A second abort propagates and releases the replacement stream."""
+    channel = FakeChannel()
+    failure = worker_channel.WorkerAborted("second abort")
+    retry = _partial_stream(channel, [_FIRST, _SECOND], failure)
+    with pytest.raises(worker_channel.WorkerAborted) as caught:
+        next(_after_partial_abort(channel, retry))
+    assert caught.value is failure
+    assert channel.closed == 2
+
+
+def _run_pair(target: Any) -> None:
+    threads = [threading.Thread(target=target, daemon=True) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5.0)
+        assert not thread.is_alive()
 
 
 class TestChannelRegistry:
@@ -164,12 +254,7 @@ class TestChannelRegistry:
             ready.wait()
             results.append(isolated_engine.channel_for("WHISPERX"))
 
-        threads = [threading.Thread(target=arrive, daemon=True) for _ in range(2)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join(timeout=5.0)
-            assert not thread.is_alive()
+        _run_pair(arrive)
 
         assert len(built) == 1, "the loser's worker would be orphaned, holding device memory"
         assert results[0] is results[1]
@@ -204,7 +289,7 @@ class TestReloadingAfterAWorkerRestart:
         engine._generation = 3
 
         engine._ensure_loaded()
-        assert channel.calls == []
+        assert not channel.calls
 
     def test_a_bumped_generation_reloads_the_model_transparently(self):
         """This is what turns a worker death into a slow request rather than a failed one."""

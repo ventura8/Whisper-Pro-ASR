@@ -61,9 +61,12 @@ the partial file after the worker finishes, without retrying the upload.
 
 ### Transcription Flow (/asr)
 
-The isolated Faster-Whisper CUDA proxy retries a receive-side SIGABRT once before the first segment of a decode.
+The isolated Faster-Whisper CUDA proxy retries a receive-side SIGABRT once per decode.
 It closes the failed stream before checking the channel generation and reloading the model.
-Metadata may arrive again on retry. Once a segment reaches the caller, replay is disabled to avoid duplicate text.
+Before any output, retry metadata updates the original language information. After output, the proxy
+consumes the previously delivered segments without emitting them again. It compares a rolling SHA-256
+digest of their text, timestamps and word details before forwarding new segments. Truncated or changed
+prefixes fail the request, as does a second abort. The proxy retains only the digest and segment count.
 Timeouts, shutdowns and worker-reported errors do not trigger this retry.
 
 On POSIX, a dedicated reader drains Faster-Whisper stderr independently of the RPC lock.

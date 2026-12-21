@@ -86,7 +86,7 @@ Before reporting a wave complete:
 | :--- | :--- |
 | `modules/core/config*.py` engine/device/pool resolution | the box owning that accelerator (NPU logic needs the Intel NPU host) |
 | `preprocessor_pool`, `isolation_policy`, UVR routing | a hybrid NVIDIA+Intel host, with vocal separation enabled |
-| CUDA engine/decode paths | an NVIDIA host |
+| CUDA engine/decode paths | an NVIDIA host. For worker recovery, inject a single abort both before and after the first segment in disposable workers and compare with uninterrupted output. |
 | manifest expectations, tokenizers, scoring | the real-audio matrix (`--suite smoke` or above, requires synchronized fixtures) |
 
 **Why this rule exists.** It was skipped once. The 2026-09-06 wave changed `config.py` to
