@@ -513,3 +513,14 @@ class TestIntelInitializationBranches:
 
         with pytest.raises(RuntimeError, match="corrupted OpenVINO model"):
             self._engine(monkeypatch, load=load, device="GPU")
+
+    def test_a_gpu_context_failure_moves_asr_to_the_cpu(self, monkeypatch):
+        """Missing /dev/dri used to 500 every request with 'Context was not initialized'."""
+
+        def load(_model_path, dev):
+            if str(dev).upper().startswith("GPU"):
+                raise RuntimeError("[GPU] Context was not initialized for 0 device")
+            return mock.MagicMock(name=dev)
+
+        engine, _ = self._engine(monkeypatch, load=load, device="GPU")
+        assert engine.device == "CPU"

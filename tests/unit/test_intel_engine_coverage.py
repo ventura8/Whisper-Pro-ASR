@@ -128,10 +128,11 @@ def test_intel_engine_init_corrupt_model_dir_purged(tmp_path):
                 intel_engine.IntelWhisperEngine(model_path=str(corrupt_dir), device="NPU")
 
     # Initial load failed, corruption was verified, the directory was purged, the IR was
-    # re-fetched, and the one bounded retry then failed too -- so the original error stands.
+    # re-fetched, and the one bounded retry then failed too. The NPU request then tries
+    # the CPU once; that load fails on the same mock, so the original error stands.
     assert not corrupt_dir.exists()
     provision.assert_called_once()
-    assert mock_genai.WhisperPipeline.call_count == 2
+    assert mock_genai.WhisperPipeline.call_count == 3
 
 
 def test_intel_engine_does_not_retry_a_load_it_cannot_reprovision_for(tmp_path):
@@ -153,7 +154,9 @@ def test_intel_engine_does_not_retry_a_load_it_cannot_reprovision_for(tmp_path):
                 intel_engine.IntelWhisperEngine(model_path=str(corrupt_dir), device="NPU")
 
     assert not corrupt_dir.exists()
-    assert mock_genai.WhisperPipeline.call_count == 1, "no second load attempt when there are no weights to load"
+    # No same-device retry without weights. The CPU fallback is a separate recovery path
+    # and still attempts one load, which fails on the same mock.
+    assert mock_genai.WhisperPipeline.call_count == 2, "no same-device retry when there are no weights to load"
 
 
 def test_intel_engine_init_successful_retry_after_recovery(tmp_path):

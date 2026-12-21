@@ -23,6 +23,10 @@ Ensure stable containerized operation across CPU, Intel, NVIDIA, and AMD hosts.
      the image-layer `chmod`; the explicit mode keeps upload materialization
      writable for the non-root runtime user.
 4. Confirm environment flags align with desired engine/device behavior.
+   - To reproduce NVIDIA Compose defaults with standalone Docker, pass
+     `--gpus all -e ASR_DEVICE=AUTO`. With both `ASR_DEVICE` and `DEVICE` unset,
+     bootstrap defaults to CPU while ASR configuration defaults to AUTO. Check
+     measured `uvr_execution` separately from `asr_execution` after separation.
    - With `ASR_ENGINE=AUTO`, an explicit `ASR_DEVICE` constrains engine
      resolution. `ASR_DEVICE=CPU` must select `FASTER-WHISPER`, regardless of
      Intel devices discovered in the container.
@@ -35,7 +39,7 @@ Ensure stable containerized operation across CPU, Intel, NVIDIA, and AMD hosts.
      install unavailable Ubuntu packages.
 5. Confirm compose build cache configuration remains enabled (`build.cache_from/cache_to` using `.buildx-cache`) and `.dockerignore` excludes volatile artifacts **including** `.docker-build-cache`, `.buildx-cache`, `.docker-build-cache.new`, and `.docker-build-cache.old` (local BuildKit cache dirs under the project root must never enter the build context).
 6. Confirm build-time integrity checks:
-   - Production (`Dockerfile`) and test (`Dockerfile.test`) images use the same signed upstream FFmpeg source release, currently pinned to **9.0.2**. Keep both `FFMPEG_VERSION` arguments synchronized whenever updating it.
+   - Production (`Dockerfile`) and test (`Dockerfile.test`) images use the same signed upstream FFmpeg source release, currently pinned to **9.0.3**. Keep both `FFMPEG_VERSION` arguments synchronized whenever updating it.
    - ROCm apt repository key is checksum-validated before dearmor/install.
    - UVR model + Silero VAD ONNX downloads are SHA-256 verified before replacing target files.
    - Streaming HTTP responses are deterministically closed (preload scripts use `requests.get(..., stream=True)` inside a context manager).
@@ -150,7 +154,6 @@ docker run --rm whisper-pro-asr-test
 - No device-mapping or cache-path regressions.
 - Startup logs reflect expected hardware selection.
 
-
 ## Unauthenticated Exposure Warning (v1.6.0)
 
-- `docker-compose.yml` keeps publishing `"9000:9000"` (the localhost-only default proposed in PR #25 was deliberately not adopted: it would break Bazarr on another host). Startup logs `security.MISSING_API_KEY_WARNING` and/or `security.MISSING_ADMIN_KEY_WARNING` for each unset key. Docs tell LAN deployments to set both `API_KEY` and `ADMIN_API_KEY`: `API_KEY` alone leaves the admin routes on the Origin/Referer check.
+- `docker-compose.yml` keeps publishing `"9000:9000"` (the localhost-only default proposed in PR #25 was deliberately not adopted: it would break Bazarr on another host). Startup logs a `[Security] API_KEY is not set: ...` and/or `[Security] ADMIN_API_KEY is not set: ...` warning for each unset key (the texts are `security.MISSING_API_KEY_WARNING` and `MISSING_ADMIN_KEY_WARNING`). Docs tell LAN deployments to set both `API_KEY` and `ADMIN_API_KEY`: `API_KEY` alone leaves the admin routes on the Origin/Referer check.

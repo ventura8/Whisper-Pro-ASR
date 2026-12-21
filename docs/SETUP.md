@@ -1,6 +1,6 @@
 # Setup Guide
 
-> **Network exposure:** with `-p 9000:9000` / `"9000:9000"` the service is reachable from other machines. In that case set **both** `API_KEY` (protects `/status`, `/history` and transcription) and `ADMIN_API_KEY` (protects settings, purge and log download, which otherwise rely only on an Origin/Referer check). Startup logs a warning for each one that is missing. Publish `127.0.0.1:9000:9000` to keep the service local. The bundled `docker-compose.yml` passes `API_KEY`, `ADMIN_API_KEY`, `SENTRY_ENABLED` (set `false` to opt out of crash reporting, which is on by default), `SENTRY_DSN` and `SENTRY_ENVIRONMENT` through from `.env` or the shell. If you use your own Compose file, list them under `environment:` too: a value in `.env` alone never reaches the container.
+> **Network exposure:** with `-p 9000:9000` / `"9000:9000"` the service is reachable from other machines. In that case set **both** `API_KEY` (protects `/status`, `/history` and transcription) and `ADMIN_API_KEY` (protects settings, purge and log download, which otherwise rely only on an Origin/Referer check). Startup logs a warning for each one that is missing. Publish `127.0.0.1:9000:9000` to keep the service local. The bundled `docker-compose.yml` passes `API_KEY`, `ADMIN_API_KEY`, `SENTRY_ENABLED` (set `false` to opt out of crash reporting, which is on by default), `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `LOGTAIL_ENABLED` (set `false` to opt out of Better Stack Logs), `LOGTAIL_SOURCE_TOKEN` and `LOGTAIL_INGESTING_HOST` through from `.env` or the shell. If you use your own Compose file, list them under `environment:` too: a value in `.env` alone never reaches the container.
 
 ## Prerequisites
 
@@ -23,10 +23,19 @@ sudo chmod -R u+rwX data model_cache
 
 (`sudo` is required since your own user normally doesn't own files as UID 65534. The explicit `chmod` guarantees write access for that UID even if the directories pre-existed with restrictive permissions -- ownership alone doesn't grant write access if the owner-write bit was already cleared.)
 
+The commands below publish port 9000 on every interface, so they pass both keys from your shell, and refuse to start if either is unset. Set them first, for example:
+
+```bash
+API_KEY="$(openssl rand -hex 24)" && ADMIN_API_KEY="$(openssl rand -hex 24)" && export API_KEY ADMIN_API_KEY
+```
+
+If `openssl` fails, nothing is exported and the `docker run` below stops with "API_KEY: set it first" instead of starting without keys. To keep the service local instead, publish `127.0.0.1:9000:9000` and leave out the two `-e` options.
+
 CPU-only (works on any host; the service auto-detects hardware and falls back to CPU when no accelerator device is mapped):
 
 ```bash
 docker run -d --name whisper-pro-asr -p 9000:9000 \
+  -e API_KEY="${API_KEY:?set it first}" -e ADMIN_API_KEY="${ADMIN_API_KEY:?set it first}" \
   --tmpfs /tmp/whisper:size=2G --tmpfs /tmp/numba-cache:size=128M \
   -v "$(pwd)/data:/app/data" -v "$(pwd)/model_cache:/app/model_cache" \
   ventura8/whisper-pro-asr
@@ -38,6 +47,7 @@ Intel iGPU/Arc hosts (GPU-only, no NPU) — only if `/dev/dri` and at least one 
 
 ```bash
 docker run -d --name whisper-pro-asr -p 9000:9000 --device /dev/dri --user 65534:65534 \
+  -e API_KEY="${API_KEY:?set it first}" -e ADMIN_API_KEY="${ADMIN_API_KEY:?set it first}" \
   --group-add "$(stat -c '%g' /dev/dri/renderD* 2>/dev/null | head -n 1)" \
   --tmpfs /tmp/whisper:size=2G --tmpfs /tmp/numba-cache:size=128M \
   -v "$(pwd)/data:/app/data" -v "$(pwd)/model_cache:/app/model_cache" \
@@ -48,6 +58,7 @@ Intel NPU hosts — only if `/dev/dri`, `/dev/accel`, and at least one `/dev/dri
 
 ```bash
 docker run -d --name whisper-pro-asr -p 9000:9000 --device /dev/accel --device /dev/dri --user 65534:65534 \
+  -e API_KEY="${API_KEY:?set it first}" -e ADMIN_API_KEY="${ADMIN_API_KEY:?set it first}" \
   --group-add "$(stat -c '%g' /dev/dri/renderD* 2>/dev/null | head -n 1)" \
   --tmpfs /tmp/whisper:size=2G --tmpfs /tmp/numba-cache:size=128M \
   -v "$(pwd)/data:/app/data" -v "$(pwd)/model_cache:/app/model_cache" \
@@ -55,6 +66,11 @@ docker run -d --name whisper-pro-asr -p 9000:9000 --device /dev/accel --device /
 ```
 
 The two Intel commands above explicitly set `--user 65534:65534`; the CPU-only command relies on the image's built-in default user (also `65534:65534`, the `nobody` identity). In all cases the `data`/`model_cache` ownership from the setup step above already covers the required write access.
+
+For NVIDIA images started with `docker run`, pass `--gpus all -e ASR_DEVICE=AUTO` to match Compose.
+Without an explicit device, transcription can use CUDA while vocal separation runs on the CPU.
+After a request with vocal separation enabled, check `asr_execution` and `uvr_execution` under
+`/status` → `hardware_units`. Both should report `CUDA`, `measured: true` and `fallback: false`.
 
 ### Method 2: Local Build
 
@@ -452,7 +468,7 @@ For Linux AMD hosts, map `/dev/kfd` and `/dev/dri`. For Windows 11 / WSL2, map `
 
 **UVR OpenVINO device note**: For vocal separation, generic preprocess targets like `ASR_PREPROCESS_DEVICE=NPU` are resolved against OpenVINO runtime-reported device IDs. GPU slot selection is passed directly in OpenVINO `device_type` (for example `GPU.0`, `GPU.1`). NPU slot selection uses OpenVINO `load_config` with `DEVICE_ID` while keeping provider `device_type=NPU`, because the ORT OpenVINO provider in this runtime rejects dotted NPU `device_type` values such as `NPU.0`. When `ASR_PREPROCESS_DEVICE=AUTO`, the runtime selects the next available Intel accelerator in OpenVINO discovery order and falls back to CPU if no Intel accelerator is available.
 
-**OpenVINO compatibility note**: The runtime image pins OpenVINO 2026.3.1. Intel startup logs include ONNX Runtime/OpenVINO versions, provider paths, available devices, and Linux node visibility to distinguish device-mapping failures from provider compatibility failures. Hardware validation must confirm provider/device metadata identifies `GPU`; CPU fallback is not accepted as acceleration evidence.
+**OpenVINO compatibility note**: The runtime image pins OpenVINO 2026.5.1. Intel startup logs include ONNX Runtime/OpenVINO versions, provider paths, available devices, and Linux node visibility to distinguish device-mapping failures from provider compatibility failures. Hardware validation must confirm provider/device metadata identifies `GPU`; CPU fallback is not accepted as acceleration evidence.
 
 **OpenVINO runtime env note**: The container exports `INTEL_OPENVINO_DIR=/opt/intel/openvino` and extends `LD_LIBRARY_PATH` with OpenVINO runtime library paths so `onnxruntime-openvino` can load provider dependencies in non-interactive startup paths. In hybrid images, the system OpenCL ICD loader remains ahead of CUDA's bundled OpenCL library so Intel GPU discovery can use `intel.icd`; CUDA libraries remain available later in the path. `LD_LIBRARY_PATH` is composed per build target inside the image and must **not** be restated in `docker-compose.yml`.
 

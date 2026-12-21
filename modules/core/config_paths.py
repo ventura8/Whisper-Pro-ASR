@@ -17,7 +17,13 @@ import math
 import os
 import tempfile
 
-from modules.core.mount_helpers import get_custom_mount_points, is_path_writable, resolve_writable_dir
+from modules.core.mount_helpers import (
+    ensure_dir_best_effort,
+    get_custom_mount_points,
+    is_path_writable,
+    owned_temp_fallback,
+    resolve_writable_dir,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -91,28 +97,12 @@ def _state_dir_candidates(persistent_dir: str) -> list[str]:
     return [persistent_dir, "./test_state"]
 
 
-def _whisper_owned_temp_fallback() -> str:
-    """Return a whisper-owned temp directory under the runtime fallback root.
-
-    Never publish bare ``tempfile.gettempdir()`` (usually ``/tmp``) as ``TEMP_DIR``.
-    That value feeds ``get_approved_roots()`` for caller ``local_path`` / ``video_file``
-    and cleanup keyed off ``TEMP_DIR``, so allowlisting the shared system temp root
-    would expose unrelated files. Keep the boundary to a dedicated subdirectory.
-    """
-    path = os.path.join(tempfile.gettempdir(), "whisper-runtime", "temp")
-    try:
-        os.makedirs(path, exist_ok=True)
-    except OSError:
-        pass
-    return path
-
-
 def _persistent_temp_dir(ov_cache_dir: str) -> str:
     path = os.path.abspath(os.path.join(ov_cache_dir, "temp"))
     try:
         os.makedirs(path, exist_ok=True)
     except OSError:
-        return os.path.abspath(_whisper_owned_temp_fallback())
+        return os.path.abspath(owned_temp_fallback())
     return path
 
 
@@ -129,7 +119,7 @@ def _temp_dir() -> str:
     in ``resolve_temp_dir`` / ``get_temp_dir``, which may choose ``PERSISTENT_TEMP_DIR``.
     """
     path = os.environ.get("WHISPER_TEMP_DIR", tempfile.gettempdir())
-    fallback = _whisper_owned_temp_fallback()
+    fallback = owned_temp_fallback()
     try:
         os.makedirs(path, exist_ok=True)
     except OSError:
@@ -230,9 +220,4 @@ def preprocessing_cache_dir(base: str) -> str:
         os.makedirs(path, exist_ok=True)
         return path
     except OSError:
-        path = os.path.join(tempfile.gettempdir(), "preprocessing")
-        try:
-            os.makedirs(path, exist_ok=True)
-        except OSError:
-            pass
-        return path
+        return ensure_dir_best_effort(os.path.join(tempfile.gettempdir(), "preprocessing"))

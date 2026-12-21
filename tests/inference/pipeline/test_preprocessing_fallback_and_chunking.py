@@ -5,7 +5,7 @@ from unittest import mock
 import pytest
 
 from modules.inference.pipeline import preprocessing
-from modules.inference.pipeline.preprocessing import PreprocessingManager
+from modules.inference.pipeline.preprocessing import PreprocessingManager, execution
 
 
 @pytest.fixture
@@ -473,3 +473,12 @@ def test_preprocessing_helpers_patch_audio_separator_and_provider_dict_normaliza
     provider_options = [None]
     normalized = preprocessing_helpers._ensure_provider_option_entry_dict(provider_options, 0)
     assert isinstance(normalized[0], dict)
+
+
+@pytest.mark.parametrize(("setting", "passed"), [(600, 600), (0, None)])
+def test_a_zero_chunk_duration_reaches_the_separator_as_none(monkeypatch, setting, passed):
+    """UVR_CHUNK_DURATION=0 means no chunking; audio-separator 0.48.0 rejects 0 and wants None."""
+    seen = {}
+    monkeypatch.setattr(execution.config, "UVR_CHUNK_DURATION", setting)
+    execution.create_separator(lambda: lambda **kwargs: seen.update(kwargs), "/tmp/out")
+    assert seen["chunk_duration"] == passed

@@ -144,7 +144,7 @@ When using vocal isolation (UVR/WhisperX prep), the request parameter precedence
 3. `enable_vocal_separation` (legacy alias)
 4. `ENABLE_VOCAL_SEPARATION` (runtime default when no request params are provided)
 
-This precedence only controls whether the vocal isolation/prep stage runs; it does not change the `encode` raw-PCM behavior.
+This precedence only controls whether the vocal isolation/prep stage runs; it does not change the `encode` raw-PCM behavior. A request that turns isolation on runs it even when `ENABLE_VOCAL_SEPARATION=false`: the transcription path forces the isolation it decided on, as language detection already did.
 
 **Speaker Diarization**:
 When `diarize=true`, the service runs the WhisperX post-processing pipeline:
@@ -205,6 +205,18 @@ OpenAI-compatible transcription endpoint. Behaves identically to `/asr` with `ta
 **OpenAI SDK compatibility**: both endpoints accept the multipart field name `file` (OpenAI SDKs' upload field) as an alias for `audio_file` (Bazarr's field name) — if both are sent in the same request, `audio_file` takes precedence. They also accept `model` (any value; the service has one active model and the field is accepted but not used to select it), `prompt` (alias for `initial_prompt`), and `response_format` (alias for `output`, including the OpenAI-spec values `text` and `verbose_json`). `temperature`, `timestamp_granularities[]`, and `stream` are accepted and ignored — sending them (as most OpenAI client libraries do by default) will not fail the request.
 
 ---
+
+## Error responses
+
+The transcription and language-detection routes (`/asr`, `/v1/audio/*`, `/detect-language` and its `/detectlang` alias) and, for the exceptions they handle, the log download and the settings update (`GET /logs/download`, `POST /system/settings`) turn an exception into JSON, `{"error": "<message>"}`, with the HTTP status below. Other refusals keep their own bodies, such as authentication, request validation, size limits, a route's own 404 for an unknown id, or the log download's `Log file not found` when no log file exists yet (no exception and nothing internal in it).
+
+| status | when | message |
+| --- | --- | --- |
+| `400` | a `ValueError`; transcription and language detection only. It's meant for the caller's input, and is usually something they can fix | the `ValueError`'s own text, e.g. what was wrong with `task` |
+| `404` | a file is missing (`FileNotFoundError`), usually the one the request named | `Not found (error id 1a2b3c4d)` |
+| `500` | anything else, including a `ValueError` on the log-download and settings routes | `Service error (error id 1a2b3c4d)` |
+
+Since 2026-12-15, `404` and `500` bodies carry no exception text: it could name internal paths. The 8-character error id appears in the service log: a `500` at ERROR with the full exception and traceback; a `404`, a client-side condition, at WARNING with the exception (its traceback at DEBUG). Quote it when reporting a problem. Before that change, those bodies were `Service Error: <exception>` and the bare exception text.
 
 ## System Management Endpoints
 
@@ -275,7 +287,7 @@ The response contains structured cumulative and daily statistics. Each breakdown
 
 ### `POST /system/client-error`
 
-Used by the dashboard to report its own uncaught JS errors. The body is JSON `{"kind", "message", "page"}` and may be at most 4 KB. The endpoint always returns `204`. When crash reporting is on (the default), it sends a `dashboard.js_error` event to Sentry with only `kind` and `page`; when it is turned off, it does nothing. See [OBSERVABILITY.md](OBSERVABILITY.md).
+Used by the dashboard to report its own uncaught JS errors. The body is JSON such as `{"kind": "error", "page": "/analytics"}` and may be at most 4 KB. `kind` is `error` or `unhandledrejection`; `page` is the dashboard's path: `/` or `/dashboard`, or `/analytics` or `/system/analytics`. Anything else is reported as `other`. The endpoint always returns `204`, whether or not anything was reported. When crash reporting is on (the default), it sends a `dashboard.js_error` event to Better Stack with the `kind` and a `page` tag of `dashboard`, `analytics` or `other`. Any other field, such as a message, is never forwarded. An empty, malformed or oversized body, or a report beyond 30 per minute, produces no event. When reporting is turned off, it does nothing. See [OBSERVABILITY.md](OBSERVABILITY.md).
 
 ### `GET/POST /system/settings`
 
@@ -291,7 +303,7 @@ View or update service settings at runtime.
 | `ASR_DEVICE` | string | Update inference target |
 | `telemetry_retention_hours` | int | Telemetry history retention |
 | `log_retention_days` | int | Log file retention period |
-| `crash_reporting_enabled` | bool | Turn Sentry crash reporting on or off now; saved across restarts. `400` if not a boolean, `409` when enabling while `SENTRY_ENABLED=false`, `500` when the choice cannot be saved (turning it off still takes effect) or reporting cannot start |
+| `crash_reporting_enabled` | bool | Turn Better Stack crash reporting on or off now; saved across restarts. `400` if not a boolean, `409` when enabling while `SENTRY_ENABLED=false`, `500` when the choice cannot be saved (turning it off still takes effect) or reporting cannot start |
 
 ```bash
 # View settings

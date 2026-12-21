@@ -94,12 +94,14 @@ def test_malformed_numbers_become_zero(sent: list, bad: Any) -> None:
     task_analytics.report_finished(task)
     props = sent[0][1]
     assert props["audio_sec"] == props["inference_sec"] == props["real_time_factor"] == 0.0
+    assert props["total_sec"] == 0.0  # not the seconds since 1970
     assert props["language"] == "none"
 
 
 def test_missing_records_fall_back_to_placeholders_safely(sent: list) -> None:
     task_analytics.report_finished({"status": "completed", "result": "not a dict"})
     props = sent[0][1]
+    assert props["total_sec"] == 0.0
     assert (props["task_type"], props["unit_type"], props["unit_name"]) == ("ASR/LD", "none", "none")
 
 
@@ -159,5 +161,5 @@ def test_init_options_hide_the_host_name(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_init_options_fall_back_to_the_image_edition(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("BUILD_TARGET", raising=False)
     monkeypatch.setenv("WHISPER_IMAGE_EDITION", "cpu")
-    options = error_reporting._init_options("dsn", "1.6.2", type("L", (), {"LoggingIntegration": staticmethod(lambda **kw: kw)}))
+    options = error_reporting._init_options("dsn", "1.6.3", type("L", (), {"LoggingIntegration": staticmethod(lambda **kw: kw)}))
     assert options["server_name"] == "cpu"

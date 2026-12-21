@@ -472,3 +472,9 @@ def test_sanitize_query_params():
     """Verify sanitize_query_params retains only safe fields and URL-encodes keys/values."""
     qp = QueryParams([("hf_token", "secret123"), ("beam_size", "5 & more"), ("special key", "value")])
     assert whisper_pro_asr.sanitize_query_params(qp) == "beam_size=5%20%26%20more"
+
+
+def test_safe_content_type_keeps_a_simple_media_type() -> None:
+    """Request-start logs keep a normal Content-Type and drop a caller-supplied path."""
+    assert whisper_pro_asr._safe_content_type("audio/wav; charset=binary") == "audio/wav"
+    assert whisper_pro_asr._safe_content_type("/media/Private Clip.mkv") == ""

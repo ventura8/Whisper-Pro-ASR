@@ -13,6 +13,7 @@ import anyio
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from modules.api.support import request_utils as routes_utils
 from modules.api.support import security
 from modules.core import config, config_nemo, engine_registry, logging_setup, utils
 from modules.inference.runtime import model_manager
@@ -223,7 +224,7 @@ _client_error_lock = threading.Lock()
 # Only these values reach Sentry tags; anything else is reported as "other".
 _CLIENT_ERROR_KINDS = frozenset({"error", "unhandledrejection"})
 # Page paths map to plain identifiers: a slash-led tag value would be redacted as a path.
-_CLIENT_ERROR_PAGES = {"/": "dashboard", "/dashboard": "dashboard", "/analytics": "analytics"}
+_CLIENT_ERROR_PAGES = {"/": "dashboard", "/dashboard": "dashboard", "/analytics": "analytics", "/system/analytics": "analytics"}
 
 
 def _allowed(value: object, allowed: frozenset) -> str:
@@ -251,7 +252,7 @@ def _parse_client_error(body: Optional[bytes]) -> Optional[dict]:
     if body is None:
         return None
     try:
-        payload = json.loads(body or b"{}")
+        payload = json.loads(body)
     except (ValueError, RecursionError):
         return None
     return payload if isinstance(payload, dict) else None
@@ -269,10 +270,10 @@ def _client_error_allowed() -> bool:
 
 @router.post("/system/client-error", status_code=204)
 async def report_client_error(request: Request) -> Response:
-    """Forward an uncaught dashboard JS error to Sentry as ``dashboard.js_error``.
+    """Forward an uncaught dashboard JS error to Better Stack as ``dashboard.js_error``.
 
     Only an allowlisted error kind and page are forwarded (anything else becomes "other") --
-    never the free-text message, which can quote anything. A no-op when Sentry is disabled; size-capped and rate-limited.
+    never the free-text message, which can quote anything. A no-op when reporting is disabled; size-capped and rate-limited.
     """
     if not error_reporting.is_enabled() or not _client_error_allowed():
         return Response(status_code=204)
@@ -318,8 +319,8 @@ def download_logs(request: Request):
         }
         return Response(content=content, media_type="text/plain", headers=headers)
     except (RuntimeError, OSError, ValueError, KeyError, AttributeError, TypeError) as e:
-        logger.exception("[System] Log download error: %s", e)
-        return JSONResponse(content={"error": str(e)}, status_code=500)
+        msg, code = routes_utils.generic_error(e, "System", 404 if isinstance(e, FileNotFoundError) else 500)
+        return JSONResponse(content={"error": msg}, status_code=code)
 
 
 def _resolve_log_path(log_name: str) -> Optional[str]:
@@ -373,7 +374,8 @@ async def update_settings(request: Request):
     try:
         return await _update_settings_impl(request)
     except (RuntimeError, OSError, ValueError, KeyError, AttributeError, TypeError) as e:
-        return JSONResponse(content={"error": str(e)}, status_code=500)
+        msg, code = routes_utils.generic_error(e, "System", 404 if isinstance(e, FileNotFoundError) else 500)
+        return JSONResponse(content={"error": msg}, status_code=code)
 
 
 async def _update_settings_impl(request: Request):

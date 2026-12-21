@@ -31,7 +31,7 @@ HOST = os.environ.get("HOST") or ".".join(["0", "0", "0", "0"])
 
 # --- [CORE SERVICE CONFIG] ---
 APP_NAME = "Whisper Pro ASR"
-VERSION = "1.6.2"
+VERSION = "1.6.3"
 #: Which image this container was built from (cpu, intel, nvidia, amd, nvidia-intel,
 #: full), stamped per target in the Dockerfile. Two containers can run the same VERSION
 #: with very different accelerator support, so the dashboard shows both. Empty when the
@@ -430,8 +430,6 @@ ASR_FORCE_TRANSCRIPTION = config_segmentation.ASR_FORCE_TRANSCRIPTION
 
 # Debug and Logging
 DEBUG_MODE = os.environ.get("DEBUG", "false").lower() == "true"
-TEXT_LOGS = os.environ.get("TEXT_LOGS", "false").lower() == "true"
-AGGRESSIVE_OFFLOAD = os.environ.get("AGGRESSIVE_OFFLOAD", "false").lower() == "true"
 VERIFY_RUNTIME = os.environ.get("VERIFY_RUNTIME", "true").lower() == "true"
 
 TELEMETRY_RETENTION_HOURS = int(os.environ.get("TELEMETRY_RETENTION_HOURS", 24))
@@ -504,8 +502,6 @@ INITIAL_PROMPT = os.environ.get(
 
 # --- [PREPROCESSING CONFIGURATION] ---
 ENABLE_VOCAL_SEPARATION = os.environ.get("ENABLE_VOCAL_SEPARATION", "false").strip().lower() in ("true", "1", "yes")
-
-VOCAL_SEPARATION_SEGMENT_DURATION = int(os.environ.get("VOCAL_SEPARATION_SEGMENT_DURATION", 600))
 
 logger.debug("Final Preprocessing Device: %s", PREPROCESS_DEVICE)
 

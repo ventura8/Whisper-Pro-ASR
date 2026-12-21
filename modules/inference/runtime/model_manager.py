@@ -256,14 +256,14 @@ def run_transcription(
         was_auto_detect = (not language) if kwargs.get("auto_detected") is None else kwargs["auto_detected"]
         # The montage's "multilingual suspected" flag is discarded on purpose: computed from a
         # handful of windows, it reads a code-switching film as monolingual (config_segmentation).
-        language, _suspected = _detect_language_after_isolation(language, processed_path, model)
-        # A translation is English whatever was spoken, so a named language there is the main
-        # audio, not the output: every language in the file is translated from itself. Only a
-        # transcription in a named language is decoded as one -- that is what was asked to read
-        # -- unless transcription is forced, which translates the other languages instead.
-        follows_switches = was_auto_detect or decode_options.translates(task) or forced
-
         try:
+            language, _suspected = _detect_language_after_isolation(language, processed_path, model)
+            # A translation is English whatever was spoken, so a named language there is the main
+            # audio, not the output: every language in the file is translated from itself. Only a
+            # transcription in a named language is decoded as one -- that is what was asked to read
+            # -- unless transcription is forced, which translates the other languages instead.
+            follows_switches = was_auto_detect or decode_options.translates(task) or forced
+
             params = {
                 "language": language,
                 "task": task,
@@ -334,7 +334,10 @@ def _isolate_vocals_if_needed(audio_path, unit_id, perf):
     if will_isolate_vocals():
         perf["start_iso"] = time.time()
         check_preemption()
-        processed_path = run_vocal_isolation_direct(audio_path, unit_id)
+        # force: the request asked for it (clean_audio=true). Without it the preprocessor
+        # checks ENABLE_VOCAL_SEPARATION again, and with that off (the default) it returned
+        # the original audio, so a per-request clean_audio=true did nothing.
+        processed_path = run_vocal_isolation_direct(audio_path, unit_id, force=True)
         check_preemption()
         perf["dur_iso"] = time.time() - perf["start_iso"]
     return processed_path

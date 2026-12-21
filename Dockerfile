@@ -1,6 +1,6 @@
 # Declared globally because the shared application base consumes it in a FROM
 # instruction. Individual targets may override it at build time.
-ARG RUNTIME_BASE=openvino/ubuntu24_runtime:2026.3.1@sha256:fdfa0f1c42f69b4cbf010999482a32279ac04a07b2fb53f449e67246dcb5f1df
+ARG RUNTIME_BASE=openvino/ubuntu24_runtime:2026.5.1@sha256:10c6bdf111559f1022c50e1cce245e33cda9364433fdddfdb1d7f971425a71b0
 
 # Stage 0: Swagger UI Assets
 FROM swaggerapi/swagger-ui:v5.32.14@sha256:3d93169968848d371a6a56ca1ab18b47a8906ba461b8eba0688866354f5431d5 AS swagger-ui-source
@@ -11,7 +11,7 @@ FROM ubuntu:24.04@sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
 
-ARG FFMPEG_VERSION=9.0.2
+ARG FFMPEG_VERSION=9.0.3
 ARG FFMPEG_TARBALL=ffmpeg-${FFMPEG_VERSION}.tar.xz
 ARG FFMPEG_URL=https://ffmpeg.org/releases/${FFMPEG_TARBALL}
 ARG FFMPEG_SIG_URL=${FFMPEG_URL}.asc
@@ -65,9 +65,9 @@ USER root
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
 
-ARG POETRY_VERSION=2.5.1
+ARG POETRY_VERSION=2.5.3
 # Keep in sync with PIP_VERSION in scripts/ci/dependencies.env
-ARG PIP_VERSION=26.3
+ARG PIP_VERSION=26.3.1
 ENV PIP_BREAK_SYSTEM_PACKAGES=1
 ENV PIP_DEFAULT_TIMEOUT=300
 ENV INTEL_OPENVINO_DIR=/opt/intel/openvino

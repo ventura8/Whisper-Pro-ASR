@@ -33,7 +33,7 @@ fails loudly there instead, which at build/provision time is the cheap outcome.
   - OpenVINO (Intel Whisper): requires `openvino_encoder_model` and `openvino_decoder_model` XML/BIN pairs (>= 50 MB), `openvino_tokenizer` and `openvino_detokenizer` XML/BIN pairs, and `generation_config.json`.
   - UVR & Silero VAD: validated via minimum file size and SHA-256 checksums.
 - **Auto-Purge & Recovery Behavior**:
-  - **Faster-Whisper**: Directory-valued `model_id` paths are purged after validation failure but return False without attempting a reload; retry loading applies only to cached snapshot paths under `download_root` when `model_id` can be resolved for restoration.
+  - **Faster-Whisper**: Directory-valued `model_id` paths are purged after validation failure but return False without attempting a reload; retry loading applies only to cached snapshot paths under `download_root` when `model_id` can be resolved for restoration. Load refuses an OpenVINO IR directory. A missing default `CT2_CACHE_DIR` is provisioned instead of being handed to Hugging Face as a repo id; a missing custom path fails without downloading default weights into it.
   - **OpenVINO (Intel Whisper)**: If the local OpenVINO directory is corrupted, initialization purges it, re-provisions the IR through `model_provisioning.ensure_openvino_whisper` (which validates and bounded-retries), and makes one reload attempt. A failed purge, re-provision or reload preserves the original initialization failure without retrying indefinitely.
   - **UVR & Silero VAD**: Validated via SHA-256 checksums in both preload and runtime helpers with auto-purge and retry.
 

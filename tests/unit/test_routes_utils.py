@@ -1,10 +1,15 @@
 """Tests for modules/api/routes_utils.py."""
 
+import asyncio
 import io
 import os
+import threading
+import time
 from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest import mock
 
+import anyio
 import pytest
 from fastapi import UploadFile
 
@@ -194,7 +199,7 @@ def test_handle_error_filenotfound():
     """Verify error status mapping for FileNotFoundError."""
     msg, code = routes_utils.handle_error(FileNotFoundError("not found"))
     assert code == 404
-    assert "not found" in msg
+    assert msg.startswith("Not found (error id ") and "not found" not in msg
 
 
 def test_extract_local_path_from_form_data():
@@ -247,11 +252,12 @@ def test_extract_uploaded_file():
     assert routes_utils.extract_uploaded_file(None, None, {"some_random_key": dummy_file}) == dummy_file
 
 
-def test_resolve_local_path_dynamic_approved_roots(tmp_path, monkeypatch):
+def test_resolve_local_path_dynamic_approved_roots(tmp_path, monkeypatch, caplog):
     """Verify resolve_local_path with configuration of APPROVED_ROOTS environment variable."""
     # 1. Path outside approved roots returns None (graceful fallback to upload)
     outside_path = "/some/random/unapproved/path/outside_file.wav"
     assert routes_utils.resolve_local_path(outside_path) is None
+    assert outside_path not in caplog.text
 
     # 2. Path inside dynamic approved roots is verified successfully
     test_file = tmp_path / "test_file.wav"
@@ -442,3 +448,94 @@ def test_handle_upload_keeps_the_file_name_out_of_info_logs(caplog: pytest.LogCa
         source_resolution.handle_upload(upload)
     named = [record for record in caplog.records if "interview" in record.getMessage()]
     assert named and all(record.levelname == "DEBUG" for record in named)
+
+
+def test_blocked_cleanup_does_not_stop_another_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cleanup stuck past the route timeout must not pin the event loop."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocked(_request):
+        started.set()
+        assert release.wait(timeout=5), "test must release the blocked cleanup"
+
+    monkeypatch.setattr(routes_utils, "_CLEANUP_TIMEOUT_SEC", 0.2)
+    monkeypatch.setattr(routes_utils.utils, "cleanup_tracked_files", blocked)
+
+    async def scenario():
+        cleanup = asyncio.create_task(routes_utils.cleanup_request_files(SimpleNamespace()))
+        assert await asyncio.to_thread(started.wait, 5)
+        progressed = asyncio.Event()
+
+        async def other_request():
+            progressed.set()
+
+        await cleanup
+        assert not release.is_set()
+        await other_request()
+        await asyncio.wait_for(progressed.wait(), timeout=1)
+        release.set()
+
+    asyncio.run(scenario())
+
+
+def test_blocked_middleware_cleanup_does_not_block_another_http_request(client, monkeypatch: pytest.MonkeyPatch) -> None:
+    """After the route cleanup deadline, another HTTP request must still complete."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocked(_request):
+        started.set()
+        assert release.wait(timeout=5), "test must release the blocked cleanup"
+
+    monkeypatch.setattr(routes_utils, "_CLEANUP_TIMEOUT_SEC", 0.2)
+    monkeypatch.setattr(routes_utils.utils, "cleanup_tracked_files", blocked)
+
+    first = threading.Thread(target=lambda: client.get("/status"))
+    first.start()
+    assert started.wait(timeout=5)
+    time.sleep(0.3)
+    response = client.get("/status")
+    assert response.status_code == 200
+    release.set()
+    first.join(timeout=5)
+    assert not first.is_alive()
+
+
+def test_cancelled_middleware_cleanup_still_resets_and_logs(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """Cancellation during cleanup must still remove files, reset the registry, and log completion."""
+    tracked = tmp_path / "upload_cancel.wav"
+    tracked.write_bytes(b"audio")
+    request = SimpleNamespace(state=SimpleNamespace(tracked_files=[str(tracked)]))
+    logged = []
+    started = threading.Event()
+    release = threading.Event()
+    real_cleanup = routes_utils.utils.cleanup_tracked_files
+
+    def blocked_cleanup(cleanup_request):
+        started.set()
+        assert release.wait(timeout=5), "test must release the blocked cleanup"
+        real_cleanup(cleanup_request)
+
+    monkeypatch.setattr(routes_utils.utils, "cleanup_tracked_files", blocked_cleanup)
+
+    async def worker():
+        token = routes_utils.utils.REQUEST_TRACKED_FILES_VAR.set(request.state.tracked_files)
+        try:
+            await routes_utils.finish_request_cleanup(request, token, lambda: logged.append("done"))
+        finally:
+            # The request ContextVar is only observable on this task. Assert the reset
+            # here so a cancelled finish_request_cleanup cannot skip the check.
+            assert routes_utils.utils.REQUEST_TRACKED_FILES_VAR.get() is None
+
+    async def scenario():
+        with anyio.CancelScope() as scope:
+            async with anyio.create_task_group() as group:
+                group.start_soon(worker)
+                assert await asyncio.to_thread(started.wait, 5)
+                scope.cancel()
+                release.set()
+
+    anyio.run(scenario)
+    assert not tracked.exists()
+    assert logged == ["done"]

@@ -561,3 +561,11 @@ class TestNemoEngines:
         ):
             engine_factory.create_engine("CANARY", "/cache/whisper", self.UNIT)
         companion.unload.assert_called_once()
+
+
+def test_faster_whisper_refuses_an_openvino_directory(tmp_path):
+    ov_dir = tmp_path / "whisper-openvino"
+    ov_dir.mkdir()
+    with mock.patch("modules.inference.engines.faster_whisper_engine.model_integrity.verify_openvino_model_dir", return_value=True):
+        with pytest.raises(RuntimeError, match="cannot load OpenVINO"):
+            engine_factory.FasterWhisperEngine(model_id=str(ov_dir), device="cpu")

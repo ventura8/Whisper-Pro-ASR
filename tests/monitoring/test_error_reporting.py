@@ -17,7 +17,7 @@ def _reset_state(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(error_reporting._STATE, "sdk", None)
     monkeypatch.setitem(error_reporting._STATE, "tags", {})
     monkeypatch.setitem(error_reporting._STATE, "state_dir", "")
-    for name in ("SENTRY_DSN", "SENTRY_ENVIRONMENT", "SENTRY_TRACES_SAMPLE_RATE"):
+    for name in ("SENTRY_DSN", "SENTRY_ENVIRONMENT", "SENTRY_TRACES_SAMPLE_RATE", "SENTRY_PROFILES_SAMPLE_RATE"):
         monkeypatch.delenv(name, raising=False)
     # Reporting is on by default; only tests that install a fake SDK lift the opt-out.
     monkeypatch.setenv("SENTRY_ENABLED", "false")
@@ -129,6 +129,31 @@ def test_unknown_event_rejected() -> None:
         error_reporting.capture_event("not.catalogued")
 
 
+def test_sdk_failure_still_delivers_logs(monkeypatch: pytest.MonkeyPatch) -> None:
+    sdk = _enabled_fake(monkeypatch)
+    seen: list[str] = []
+
+    def fail() -> None:
+        raise RuntimeError("SDK unavailable")
+
+    monkeypatch.setattr(sdk, "new_scope", fail)
+    monkeypatch.setitem(error_reporting._STATE, "analytics_sink", lambda name, **_kw: seen.append(name))
+    error_reporting.capture_event("task.failed", level="error")
+    assert seen == ["task.failed"]
+
+
+def test_capture_event_skips_logs_when_reporting_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Analytics stay off when crash reporting is disabled."""
+    seen: list[str] = []
+    monkeypatch.setitem(error_reporting._STATE, "sdk", None)
+    error_reporting.register_analytics_sink(lambda name, **_kw: seen.append(name))
+    try:
+        error_reporting.capture_event("app.started")
+    finally:
+        error_reporting.register_analytics_sink(None)
+    assert seen == []
+
+
 def test_capture_failure_is_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
     sdk = _fake_sdk(monkeypatch)
 
@@ -163,8 +188,24 @@ def test_before_send_scrubs_request_and_user() -> None:
     assert out["request"]["headers"] == {"Accept": "a"}
 
 
+def test_before_send_drops_the_query_from_the_request_url() -> None:
+    """The SDK also puts the query in request.url, where local_path would carry a media path."""
+    event = {
+        "request": {"url": "http://host/asr?local_path=/media/films/x.mkv&output=srt", "query_string": "local_path=/media/films/x.mkv"}
+    }
+    assert error_reporting.before_send(event, None)["request"]["url"] == "http://host/asr"
+
+
+def test_before_send_redacts_every_tag() -> None:
+    """Tags set outside this module's helpers are redacted on the way out too."""
+    event = {"tags": {"source": "/media/films/x.mkv", "note": "api_key=SECRET /a/b.wav", "unit": "GPU"}}
+    assert error_reporting.before_send(event, None)["tags"] == {"source": "[path]", "note": "api_key=[scrubbed] [path]", "unit": "GPU"}
+
+
 def test_before_send_scrubs_extra() -> None:
     assert error_reporting.before_send({"extra": {"api_key": "s"}}, None)["extra"]["api_key"] == "[scrubbed]"
+    assert error_reporting.before_send({"extra": {"api-key": "s"}}, None)["extra"]["api-key"] == "[scrubbed]"
+    assert error_reporting.before_send({"extra": {"admin-api-key": "s"}}, None)["extra"]["admin-api-key"] == "[scrubbed]"
     assert error_reporting.before_send({"extra": None}, None) == {"extra": None}
 
 
@@ -205,6 +246,17 @@ def test_redact_removes_whole_paths_with_spaces() -> None:
     assert error_reporting.redact("opening /media/My Secret Movie.mkv failed") == "opening [path] failed"
 
 
+@pytest.mark.parametrize("path", ["../private/Jane.raw", "./Jane.raw", r"..\private\Jane.raw", "../../Jane.raw"])
+def test_relative_paths_are_private(path: str) -> None:
+    assert error_reporting.redact(f"failed: {path}") == "failed: [path]"
+
+
+def test_redact_long_word_run() -> None:
+    words = "word " * 10000
+    assert error_reporting.redact(words) == words
+    assert error_reporting.redact(words + "Movie.wav") == "[file]"
+
+
 def test_redact_removes_bare_file_names() -> None:
     assert error_reporting.redact("Stream analysis: private-interview.WAV (3m)") == "Stream analysis: [file] (3m)"
 
@@ -212,6 +264,12 @@ def test_redact_removes_bare_file_names() -> None:
 def test_redact_removes_compressed_ipv6() -> None:
     assert error_reporting.redact("[Source: 2001:db8::1] and ::1 done") == "[Source: [ip]] and [ip] done"
     assert error_reporting.redact("peer 2001:db8:abcd:1234::5678 end") == "peer [ip] end"
+
+
+def test_redact_keeps_a_route_from_swallowing_a_client_ip() -> None:
+    """A request-start line must not treat /asr plus a dotted IPv4 as one filesystem path."""
+    assert error_reporting.redact(">>> POST /asr [Source: 203.0.113.44]") == ">>> POST [path] [Source: [ip]]"
+    assert "203.0" not in error_reporting.redact(">>> POST /asr 203.0.113.44")
 
 
 def test_redact_removes_ip_addresses_but_not_times() -> None:
@@ -233,8 +291,8 @@ def test_client_error_route_forwards_only_allowlisted_fields(client: TestClient,
 
 @pytest.mark.parametrize(
     "body",
-    [b"not json", b"[1]", b"x" * 5000, b"[" * 2000 + b"]" * 2000],
-    ids=["not-json", "not-object", "oversized", "too-deep"],
+    [b"not json", b"[1]", b"x" * 5000, b"[" * 2000 + b"]" * 2000, b""],
+    ids=["not-json", "not-object", "oversized", "too-deep", "empty"],
 )
 def test_client_error_route_rejects_bad_bodies(client: TestClient, monkeypatch: pytest.MonkeyPatch, body: bytes) -> None:
     seen = _capturing_route(monkeypatch)
@@ -246,6 +304,7 @@ def test_client_error_route_rejects_bad_bodies(client: TestClient, monkeypatch: 
     ("payload", "expected"),
     [
         ({"kind": "unhandledrejection", "page": "/analytics"}, ("unhandledrejection", "analytics")),
+        ({"kind": "error", "page": "/system/analytics"}, ("error", "analytics")),
         ({"kind": "error", "page": "/"}, ("error", "dashboard")),
         ({"kind": "sensitive-text", "page": "/secret/path"}, ("other", "other")),
         ({"kind": ["x"], "page": 7}, ("other", "other")),
@@ -347,3 +406,43 @@ def _request_event_processor(event: dict, _hint: Any) -> dict:
         "env": {"REMOTE_ADDR": "203.0.113.7"},
     }
     return event
+
+
+def test_redact_leaves_huggingface_repo_ids_readable() -> None:
+    text = "Faster-Whisper Model (Systran/faster-whisper-large-v3)"
+    assert error_reporting.redact(text) == text
+
+
+def test_before_send_keeps_info_analytics() -> None:
+    event = {"message": "task.completed", "level": "info", "tags": {"event": "task.completed", "unit_type": "CUDA"}}
+    kept = error_reporting.before_send(event, None)
+    assert kept is not None and kept["message"] == "task.completed"
+    assert kept["tags"]["event"] == "task.completed"
+
+
+def test_before_send_keeps_error_analytics() -> None:
+    event = {"message": "task.failed", "level": "error", "tags": {"event": "task.failed", "status_code": "500"}}
+    kept = error_reporting.before_send(event, None)
+    assert kept is not None and kept["message"] == "task.failed"
+
+
+def test_before_send_redacts_task_ctx_filenames() -> None:
+    event = {"extra": {"task_ctx": "[Top Gear Episode.mkv]", "note": "opened /media/x.mkv"}}
+    extra = error_reporting.before_send(event, None)["extra"]
+    assert extra["task_ctx"] == "[task]"
+    assert extra["note"] == "opened [path]"
+
+
+def test_before_send_leaves_the_v1_6_1_task_and_hardware_tags_readable() -> None:
+    """Every tag is redacted, but 1.6.1's coarse task and hardware tags carry nothing to remove."""
+    tags = {
+        "hardware_units": "Intel(R) Arc(TM) A380 Graphics (dGPU)",
+        "unit_types": "GPU",
+        "unit_name": "Intel(R) Arc(TM) A380 Graphics (dGPU)",
+        "build_target": "intel",
+        "endpoint": "asr",
+        "language": "en",
+        "cpu_count": "8",
+        "speed": "0.09",
+    }
+    assert error_reporting.before_send({"tags": dict(tags)}, None)["tags"] == tags

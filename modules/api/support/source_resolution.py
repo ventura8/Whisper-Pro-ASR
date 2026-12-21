@@ -50,7 +50,7 @@ def resolve_local_path(raw_path):
             continue
         normalized_p = os.path.realpath(p)
         if not is_path_approved(normalized_p, approved_roots):
-            logger.warning("[System] Path not in approved roots (volume not mounted?): %s", p)
+            logger.warning("[System] Path not in approved roots (volume not mounted?)")
             return None
 
         if os.path.exists(normalized_p):

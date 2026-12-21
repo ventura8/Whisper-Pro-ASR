@@ -21,6 +21,7 @@ All core runtime modules are consolidated under `modules/core/` for improved org
 | `modules/core/bootstrap.py` | Hardware path patching and library redirection. Ensures correct hardware-optimized libraries are injected into `sys.path` before any AI modules are imported. |
 | `modules/core/config.py` | Centralized hardware detection (CUDA/NPU/iGPU), unit pool initialization, and feature flags (`DIARIZATION_HF_TOKEN`, `MODEL_IDLE_TIMEOUT`, `INITIAL_PROMPT`). |
 | `modules/core/logging_setup.py` | Orchestrates hardware banners and thread-local context filtering. |
+| `modules/core/betterstack_logs.py` | Ships redacted application logs and analytics lines to Better Stack Logs even when Errors capture fails. |
 | `modules/core/constants.py` | Static constants such as `HALLUCINATION_PHRASES` used across the codebase. |
 | `modules/core/utils.py` | Managed FFmpeg normalization, **16kHz WAV Standardization**, subtitle generation with `wrap_text()` layout control, speaker label formatting, and cross-platform utilities. |
 | `modules/core/subtitles.py` | Subtitle format generation (SRT, VTT, TSV, TXT) with text wrapping, speaker labels, and layout customization. |
@@ -29,7 +30,7 @@ All core runtime modules are consolidated under `modules/core/` for improved org
 
 | Component | Responsibility |
 | :--- | :--- |
-| `modules/inference/` | Inference stack grouped by concern: `runtime/` (`model_manager`, `concurrency`, segment consumption), `scheduler/` (nesting-safe locking via non-locking "_direct" sub-stage entry points, state/order/task helpers), `pipeline/` (`preprocessing/` package with orchestrator in `__init__.py` plus `helpers.py`, `provider.py`, `execution.py`, alongside `vad`, `language_detection`, `diarization`, `post_processing`), and `engines/` (`base`, `engine_factory`, `faster_whisper_engine`, `openai_whisper_engine`, `whisperx_engine`, `intel_engine` with `intel_words`, and the `nemo_*` modules behind `PARAKEET`/`CANARY`). |
+| `modules/inference/` | Inference stack grouped by concern: `runtime/` (`model_manager`, `concurrency`, segment consumption), `scheduler/` (nesting-safe locking via non-locking "_direct" sub-stage entry points, state/order/task helpers), `pipeline/` (`preprocessing/` package with orchestrator in `__init__.py` plus `helpers.py`, `provider.py`, `execution.py`, alongside `vad`, `language_detection`, `diarization`, `post_processing`), and `engines/` (`base`, `engine_factory`, `faster_whisper_engine`, `openai_whisper_engine`, `whisperx_engine`, `intel_engine` with `intel_words` and `intel_cpu_fallback`, and the `nemo_*` modules behind `PARAKEET`/`CANARY`). |
 | `modules/api/` | FastAPI application layer grouped by concern: `routes/` (`asr`, `detect`, `system`) and `support/` (`request_utils`, `upload_extraction`, `local_path`, `security`) for shared request/materialization/path-approval/security logic. |
 | `modules/monitoring/` | `dashboard` & `dashboard_ui` (Material Design UI renderer loading manifest-ordered modules from `templates/dashboard_js_files.txt`), `analytics_ui` (analytics dashboard loaded from `templates/analytics_js_files.txt`), `telemetry` & `telemetry_manager` (persistent telemetry history), `history_manager` (task history with dual-tier storage), and `metrics_discovery` (hardware metrics). |
 
@@ -91,6 +92,8 @@ graph TD
     ASSIGN --> FMT
     FMT --> OUT["SRT / VTT / JSON / TXT / TSV"]
 ```
+
+**Post-processing filters** (`modules/inference/pipeline/post_processing.py`) run on the assembled segments before any output is formatted. They drop low-confidence segments (below `HALLUCINATION_SILENCE_THRESHOLD`), segments containing a `HALLUCINATION_PHRASES` entry, and identical back-to-back segments past `HALLUCINATION_REPETITION_THRESHOLD`. A segment a filter empties, or one with punctuation only (".", "...": no letter, digit or music note), is removed from the result, not kept as an empty cue. The SRT, VTT and TXT writers apply the same rule, a segment's own `text` (word lists alone do not count), so no cue ever has a time and nothing to show. When a result has a `segments` list and none has text, SRT and VTT write their `[No dialogue detected]` placeholder and TXT is empty. The top-level `text` is used only when there is no `segments` list, because by the time a route renders the result, the pipeline has already stored the rendered SRT there.
 
 ### Speaker Diarization Pipeline
 
@@ -214,6 +217,7 @@ The system features a thread-aware logging and telemetry engine designed for ind
 - **Real-Time Synchronization**: The log download endpoint features a mandatory flush-to-disk sequence and zero-caching headers, ensuring diagnostics are always current.
 - **Telemetry Downsampling**: A dual-layer downsampling strategy caps telemetry data at 300 points for dashboard chart rendering. Server-side downsampling in `telemetry.py` reduces payloads before transmission, while client-side downsampling in `dashboard_ui.py` provides an additional safety net for chart performance.
 - **Hardware Utilization Probes**: `metrics_discovery.py` assembles per-unit utilization for CUDA, Intel GPU, and Intel NPU. CUDA uses `nvidia-smi` as the primary source and falls back to activity inference when direct telemetry is unavailable. Intel GPU and NPU probe in strict order: native Linux device counters, then Windows performance counters, and only then task/activity inference. The dashboard consumes the resulting `telemetry.hardware_util` map keyed by unit id, with legacy fields kept only for compatibility.
+- **Engine Precision in `/status`**: `engines.whisper.compute_type` reports the precision of the weights the configured engine runs (`modules/core/model_precision.py`). For INTEL-WHISPER it is read from the element types of the decoder IR's constant (weight) layers, once per file version (a failed read is retried on the next poll): `int4` or `int8` when any integer weight type is present, else `fp16`/`bf16`/`fp32`. Before the IR exists it is taken from the model name, and the default cache directory answers with the provisioned export (`OpenVINO/whisper-large-v3-fp16-ov`, so `fp16`); only the directory's own name counts, and a custom directory with no hint reports `unverified`. Parakeet and Canary report the onnx-asr export each of their units loads (`int8` or `fp32`; `int8/fp32` when a pool runs both, such as NPU and CUDA under `NEMO_QUANTIZATION=AUTO`). The CTranslate2 engines report `COMPUTE_TYPE` as each assigned unit runs it: CUDA keeps the configured type, and CPU, Intel GPU, and NPU units report the `int8` fallback. A mixed pool lists both values. After load, only units running that engine are counted, so a WhisperX worker that selected the CPU reports `int8`. Before WhisperX loads, `/status` reports `unverified` because the worker has not yet chosen its device. The loaded-device pool is read once for that check and for the precision conversion, so a worker unload between the two cannot fall back to the configured CUDA unit and invent `float16`. openai-whisper reports `fp16`, or `fp32` where torch put it on the CPU, from the device each loaded engine reports (an Intel GPU whose image has no XPU torch reads `fp32`); before it loads, `fp32` on CPU or NPU, `fp16` on CUDA, and `unverified` on an Intel or AMD GPU, without importing torch in the status process. `compute_type` describes the primary engine; `precision_by_engine` lists every engine in use, which on a hybrid host includes the OpenVINO unit. Before this, every engine showed `COMPUTE_TYPE`, so an Intel GPU running the fp16 export reported `int8`.
 - **Service Analytics**: The `/analytics` endpoint and dedicated analytics UI (`analytics_ui.py`) provide cumulative and daily breakdowns of task counts, durations, and usage patterns separated by HTTP endpoint surface (`/asr`, `/detect-language`/`/detectlang`, and `/v1/audio/...`) from persistent task history. The analytics dashboard composes modular HTML/CSS plus foldered JS under `modules/monitoring/templates/analytics/`, loaded in deterministic order from `templates/analytics_js_files.txt`.
 - **Industrial Quality Standard**: The entire ecosystem is maintained with a strict **10.00/10 Pylint score**, strict **Ruff static analysis and formatting compliance** at `140` columns, strict **Flake8 compliance** (`max-line-length=140`, no ignore directives), and **>90% test coverage** across all modules and tests, representing a zero-regression baseline for enterprise deployments.
 - **Incremental Dashboard Updates**: The monitoring UI utilizes an incremental DOM update pattern to maintain scroll positions in log buffers and live streams while polling the `/status` endpoint every 2 seconds. Dashboard JS is split across `modules/monitoring/templates/dashboard/core/`, `modules/monitoring/templates/dashboard/features/`, plus the orchestration entrypoint `modules/monitoring/templates/dashboard/main.js`, and concatenated in deterministic manifest order from `templates/dashboard_js_files.txt`.
@@ -223,7 +227,7 @@ The system features a thread-aware logging and telemetry engine designed for ind
 
 - **Intel ASR Chunking & Streaming**: Refactored OpenVINO engine transcription (`IntelWhisperEngine`) to split long media files dynamically into structured chunks (configured via `INTEL_ASR_CHUNK_DURATION`, default 300 seconds), guided by speech VAD timestamps (`find_split_points()`), and auto-detecting/locking the language on the first chunk to ensure stability on very long movies. Standalone language detection on the Intel engine reads only the first 30-second window: OpenVINO GenAI's `generate()` with `max_new_tokens=1` never returns on longer audio, so the engine cuts its input to one encoder window, matching the faster-whisper and openai-whisper engines.
 - **UVR Chunk Progress Tracking**: Patches the UVR vocal separation process dynamically on the scheduler to compute and emit real-time chunk progress status according to `UVR_CHUNK_DURATION` (default 600 seconds) to prevent visual hangs. Duration probing utilizes native container probe precedence in `modules.core.pcm_helpers` so video containers (`.mkv`, `.mp4`) and high-sample-rate stereo WAV files are accurately measured without inflation from raw-PCM input flags.
-- **Graceful Temp-Storage Fallback**: Establishes a 2GB minimum free space threshold and 1.5x file-size headroom multiplier to fallback gracefully to persistent storage (`PERSISTENT_TEMP_DIR`) when tmpfs runs low on space.
+- **Graceful Temp-Storage Fallback**: Establishes a 2GB minimum free space threshold and 1.5x file-size headroom multiplier to fallback gracefully to persistent storage (`PERSISTENT_TEMP_DIR`) when tmpfs runs low on space. If the persistent directory is also unwritable, runtime uses `{temp}/whisper-runtime/temp`. Startup also sweeps that owned fallback directory. A listing error while claiming a temp directory leaves it unmarked and does not abort startup.
 
 ### 6. Model Download Integrity & Self-Healing
 
@@ -231,6 +235,7 @@ All ingested models and neural weights are protected by `modules/core/model_inte
 
 - **Structural & Checksum Verification**: Validates artifact completeness before inference (CTranslate2 structure & binary size $\ge 10\text{ MB}$, OpenVINO XML/BIN pairs with binary size $\ge 50\text{ MB}$, and SHA-256 for UVR & Silero VAD ONNX models).
 - **Auto-Purge & Redownload**: Damaged or truncated model files are automatically purged from disk cache with bounded retry mechanisms (`download_with_integrity_retry`) in preload scripts and inference engine initializers.
+- **Faster-Whisper cache directories**: A missing configured CTranslate2 cache directory (`CT2_CACHE_DIR`) is provisioned before load. Any other missing local model directory fails instead of receiving the default weights. An existing OpenVINO IR directory is refused, because CTranslate2 cannot read it. A Hugging Face repo id is left as a repo id and is never treated as a path.
 
 ---
 
@@ -307,6 +312,7 @@ graph TD
 │   │   ├── config_intel.py  # INTEL_WORD_TIMESTAMPS, INTEL_WORD_LEAD_SEC
 │   │   ├── config_intel_timing.py # INTEL_SEGMENT_TIMING
 │   │   ├── logging_setup.py # Task-specific logging
+│   │   ├── betterstack_logs.py # Better Stack Logs handler
 │   │   ├── process_exec.py  # Subprocess execution helpers
 │   │   ├── subtitles.py     # Subtitle formatting (SRT/VTT wrapping, promo card)
 │   │   ├── utils.py         # System & audio utilities
@@ -349,6 +355,7 @@ graph TD
 │   │       ├── faster_whisper_engine.py
 │   │       ├── openai_whisper_engine.py
 │   │       ├── intel_engine.py
+│   │       ├── intel_cpu_fallback.py  # GPU/NPU load failure -> OpenVINO on CPU
 │   │       ├── intel_words.py       # OpenVINO word timings -> words per segment (INTEL_WORD_TIMESTAMPS)
 │   │       ├── intel_timing.py      # INTEL speech mask + segment times corrected after decoding
 │   │       ├── whisperx_engine.py
@@ -361,8 +368,8 @@ graph TD
 │   │       └── nemo_runtime.py      # ONNX Runtime provider choice, warm-up, CPU fallback
 │   └── monitoring/          # Dashboard, Telemetry & Metrics
 │       ├── dashboard.py     # Dashboard entry point
-│       ├── error_reporting.py # Sentry crashes + analytics event catalog (on by default; opt out via SENTRY_ENABLED=false or dashboard)
-│       ├── task_analytics.py  # task.completed / task.preempted properties and startup hardware tags for Sentry
+│       ├── error_reporting.py # Better Stack crashes + analytics event catalog (on by default; opt out via SENTRY_ENABLED=false or dashboard)
+│       ├── task_analytics.py  # task.completed / task.preempted properties and startup hardware tags for Better Stack
 │       ├── dashboard_ui.py  # Material Design dashboard renderer (loads from templates)
 │       ├── analytics_ui.py  # Dynamic loader for analytics UI (loads from templates)
 │       ├── templates/       # HTML, CSS, and JS dashboard/analytics templates

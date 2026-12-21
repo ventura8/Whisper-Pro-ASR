@@ -93,6 +93,10 @@ INPUT_FLAGS_VAR = contextvars.ContextVar("input_flags", default=None)
 REQUEST_TRACKED_FILES_VAR = contextvars.ContextVar("request_tracked_files", default=None)
 
 
+class RequestFileList(list):
+    """The tracked-files list the request middleware owns; ``THREAD_CONTEXT.reset()`` keeps it rather than replacing it."""
+
+
 class ContextVarProxy:
     """Proxy class for Thread/Context local storage."""
 
@@ -121,7 +125,12 @@ class ContextVarProxy:
         # Keep one mutable registry in the request context. anyio copies the
         # context into worker threads, so those workers and the route finally
         # block share this list instead of each seeing a separate fallback list.
-        REQUEST_TRACKED_FILES_VAR.set([])
+        # Inside a request it is the middleware's own list (a RequestFileList), kept as it is:
+        # replacing it left the middleware's cleanup (which runs even when the route is
+        # cancelled or returns early) blind to everything the route tracked, and emptying it
+        # would drop files tracked before this reset.
+        if not isinstance(REQUEST_TRACKED_FILES_VAR.get(), RequestFileList):
+            REQUEST_TRACKED_FILES_VAR.set([])
         FILENAME_VAR.set(NOT_SET)
         SOURCE_PATH_VAR.set(NOT_SET)
         INPUT_FLAGS_VAR.set(None)

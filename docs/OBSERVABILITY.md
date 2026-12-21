@@ -1,7 +1,9 @@
-# Observability: Sentry Crash Reporting and Analytics Events
+# Observability: Better Stack Crash Reporting, Logs and Analytics Events
 
-Whisper Pro ASR can send crashes and product-analytics events to [Sentry](https://sentry.io).
-Since v1.6.1 it is **on by default** and reports to the project's own Sentry project
+Whisper Pro ASR can send crashes and product-analytics events to [Better Stack Errors](https://betterstack.com/docs/errors/start/).
+The Sentry SDK stays in place; only the DSN points at Better Stack.
+Application logs and the same analytics catalog are also shipped to [Better Stack Logs](https://betterstack.com/docs/logs/python/) through `logtail-python`.
+Since v1.6.1 reporting is **on by default** and uses the project's own DSN
 (the DSN ships in the image as `error_reporting.DEFAULT_DSN`; a DSN only allows sending events, never reading them).
 Operators opt out in either of two ways:
 
@@ -10,25 +12,30 @@ Operators opt out in either of two ways:
   immediately and is saved in `STATE_DIR/sentry_preference.json`, so it survives restarts. Changing it needs the admin key
   like every other setting (`POST /system/settings` with `{"crash_reporting_enabled": false}`).
 
-The test image (`Dockerfile.test`) and the test suite set `SENTRY_ENABLED=false`, so tests and CI never report.
+The test image (`Dockerfile.test`) and the test suite set `SENTRY_ENABLED=false` and `LOGTAIL_ENABLED=false`, so tests and CI never report.
 The code is in `modules/monitoring/error_reporting.py`, and the `sentry-sdk` package is imported only when needed.
+The environment variable names stay `SENTRY_*` because the SDK and Compose already use them.
 
 ## Configuration
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SENTRY_ENABLED` | `true` | `false` turns reporting off and locks the dashboard switch. |
-| `SENTRY_DSN` | *(project DSN)* | Send to a different Sentry project instead. Empty means the project DSN. |
-| `SENTRY_ENVIRONMENT` | `production` | Sentry environment tag. |
+| `SENTRY_DSN` | *(project DSN)* | Send to a different DSN instead. Empty means the project Better Stack DSN. |
+| `SENTRY_ENVIRONMENT` | `production` | Environment tag. |
 | `SENTRY_TRACES_SAMPLE_RATE` | `0.0` | Performance-tracing sample rate, clamped to 0-1. |
 | `SENTRY_PROFILES_SAMPLE_RATE` | `0.0` | Profile session sample rate (`profile_session_sample_rate` in sentry-sdk 3.x), clamped to 0-1. |
+| `LOGTAIL_ENABLED` | `true` | `false` turns Better Stack Logs off. |
+| `LOGTAIL_SOURCE_TOKEN` | *(unset)* | Better Stack Logs source token. Log shipping stays off until this is set. |
+| `LOGTAIL_INGESTING_HOST` | `s3000337.eu-central-1a.betterstackdata.com` | Better Stack Logs ingesting host. |
 
-Each event is tagged with the release `whisper-pro-asr@<VERSION>`. At startup, global tags `engine`, `device`, `build_target` (same source as `server_name`), `cpu_count`, `hardware_units` (accelerator names), `unit_types` and `unit_count` are set, so every crash shows which accelerator path it happened on. They are written to the SDK global scope and replayed there when reporting is re-enabled from the dashboard, so they stay on later events. Stack traces are attached to `logger.error` messages too. An explicit `LoggingIntegration(level=None, breadcrumb_level=INFO, event_level=ERROR)` keeps the last 100 INFO+ log lines as breadcrumbs and sends ERROR+ records as events. `level=None` keeps the Sentry Logs channel off, because it has no redaction hook. `uvicorn.access` is excluded from both. `uvicorn.access` is ignored.
+Each event is tagged with the release `whisper-pro-asr@<VERSION>`. At startup, global tags `engine`, `device`, `build_target` (same source as `server_name`), `cpu_count`, `hardware_units` (accelerator names), `unit_types` and `unit_count` are set once startup has finished, so a crash after that shows which accelerator path it happened on (a crash during startup itself carries only the release). They are written to the SDK global scope and replayed there when reporting is re-enabled from the dashboard, so they stay on later events. Stack traces are attached to `logger.error` messages too. An explicit `LoggingIntegration(level=None, breadcrumb_level=INFO, event_level=ERROR)` keeps the last 100 INFO+ log lines as breadcrumbs and sends ERROR+ records as events. `level=None` keeps the SDK Logs channel off, because it has no redaction hook. `uvicorn.access` is excluded from both.
 
 ## What is captured
 
 - **Crashes**: unhandled FastAPI exceptions and `logger.error(...)` records, through the SDK's FastAPI integration and the logging integration configured above. If `sdk.init()` itself fails, an error is logged and the service starts without reporting.
-- **Analytics events**: the catalog below. Each event is a Sentry message whose `event` tag holds the event name, plus one tag per property.
+- **Analytics events**: the catalog below. Each event is a message whose `event` tag holds the event name, plus one tag per property. The same event is also written as a structured Better Stack Logs line. Info-level events (`app.started`, `task.completed`, `task.preempted`, `engine.device_unavailable`) and error-level events (`task.failed`, `engine.init_failed`, `dashboard.js_error`) are all sent to Better Stack. Client 4xx failures are logged at WARNING and are not sent as `task.failed`.
+- **Application logs**: `modules/core/betterstack_logs.py` attaches a `LogtailHandler` beside the existing console, file and dashboard handlers. INFO+ lines are redacted with the same path, file-name, IP and secret rules as crash reporting. `task_ctx` filenames become `[task]`, every extra LogRecord field Logtail serializes (including names that start with `_`) and exception text are scrubbed on a handler-local copy so local logs keep the original text, secret-named extras become `[scrubbed]` after hyphen and underscore names are treated as the same key (`api-key`, `x-api-key`, `api_key`), and `[Security Audit]` lines plus `uvicorn.access` records stay local.
 - **Dashboard errors**: uncaught JS errors and unhandled promise rejections. `dashboard/core/error_reporter.js` sends them to `POST /system/client-error`, which reads at most 4 KB of body (bounded while streaming, not after buffering), rejects malformed or over-deep JSON, and forwards at most 30 reports per minute process-wide. The browser never sees the DSN, and reports are limited to 10 per page load.
 
 ## Event catalog
@@ -38,7 +45,7 @@ The single source is `error_reporting.EVENTS`. `capture_event()` rejects any nam
 | Event | Level | Properties | Emitted from |
 | --- | --- | --- | --- |
 | `app.started` | info | `version`, `engine`, `device` | `whisper_pro_asr.lifespan` |
-| `task.completed` | info | `task_type`, `endpoint` (`asr` / `openai_transcriptions` / `openai_translations` / `detect_language` / `other`), `priority`, `unit_type`, `unit_name`, `language`, `language_probability`, `segments` (count), `audio_sec`, `total_sec`, `queue_sec`, `inference_sec`, `real_time_factor` (inference seconds per audio second) | `task_analytics.report_finished`, called once per task when the scheduler archives it (ASR and language detection, coalesced or not) |
+| `task.completed` | info | `task_type`, `endpoint` (`asr` / `openai_transcriptions` / `openai_translations` / `detect_language` / `other`), `priority`, `unit_type`, `unit_name`, `language`, `language_probability`, `segments` (count), `audio_sec`, `total_sec` (0 when the task has no valid start time), `queue_sec`, `inference_sec`, `real_time_factor` (inference seconds per audio second) | `task_analytics.report_finished`, called once per task when the scheduler archives it (ASR and language detection, coalesced or not) |
 | `task.preempted` | info | `unit_type` | `task_analytics.report_preempted`, when a running task pauses for a priority language-detection task |
 | `task.failed` | error | `status_code`, `context` | `scheduler.task_helpers.record_task_failure` |
 | `engine.init_failed` | error | `engine`, `unit`, `error` (exception class) | `runtime.init_failures.record_init_failure` |
@@ -51,6 +58,8 @@ To add an event, add it to `EVENTS`, add a row to this table, and add a test.
 
 - `server_name` is the build target (`BUILD_TARGET`, else the `WHISPER_IMAGE_EDITION` every published image sets), never the host name, which can identify a person's machine when the container uses host networking. `in_app_include` marks this service's frames so issues group on our code, not on library frames.
 
-- `data_collection` turns off user info, HTTP bodies and stack-frame local variables (sentry-sdk 3.x replaced `send_default_pii` with this). The `before_send` hook removes request bodies, cookies, query strings and user/IP data. Request headers are cut down to `Accept`, `Content-Type` and `Content-Length`, so client IPs in `X-Forwarded-For` / `X-Real-IP`, auth headers and the user agent never leave the process. It also replaces any extra key containing `token`, `api_key`, `authorization`, `cookie` or `dsn` with `[scrubbed]`.
-- `before_send` and `before_breadcrumb` also redact absolute paths (`[path]`, including ones with spaces up to the file extension), bare media/subtitle file names (`[file]`), IP addresses (`[ip]`, IPv4 and full or compressed IPv6) and `key=value` secrets from breadcrumb messages, exception values and log messages. Every tag value goes through the same `redact()`, and `[Security Audit]` lines (client IP, user agent) never become breadcrumbs. Source paths and upload file names are logged at DEBUG only, which never reaches Sentry.
+- `data_collection` turns off user info, HTTP bodies and stack-frame local variables (sentry-sdk 3.x replaced `send_default_pii` with this). The `before_send` hook removes request bodies, cookies, query strings and user/IP data. Request headers are cut down to `Accept`, `Content-Type` and `Content-Length`, so client IPs in `X-Forwarded-For` / `X-Real-IP`, auth headers and the user agent never leave the process. It also replaces any extra key containing `token`, `api_key`, `authorization`, `cookie` or `dsn` with `[scrubbed]`, after treating hyphens and underscores as the same name so `api-key` matches `api_key`.
+- `before_send` and `before_breadcrumb` also redact absolute paths (`[path]`, including ones with spaces up to the file extension), bare media/subtitle file names (`[file]`, including names with spaces), IP addresses (`[ip]`, IPv4 and full or compressed IPv6, redacted before paths so a route cannot swallow a client address) and `key=value` secrets from breadcrumb messages, exception values, log messages and extra fields. Hugging Face repo ids such as `Systran/faster-whisper-large-v3` are left readable. `extra.task_ctx` is replaced with `[task]` because it carries the request file name. Every tag value goes through the same `redact()`, and `[Security Audit]` lines (client IP, user agent) never become breadcrumbs. Source paths and upload file names are logged at DEBUG only, which never reaches Better Stack. Request-start logs keep only allowlisted query keys and a simple `type/subtype` Content-Type, including for a request later rejected by API-key checks.
 - Audio, transcripts, file names and task payloads are never attached.
+- Rejection warnings omit local paths. The scrubber also removes paths starting with `./` or `../` and their Windows equivalents.
+- Analytics delivery to Logs still runs when the Errors SDK raises an exception.

@@ -87,6 +87,10 @@ function Invoke-BoundedDocker {
     try {
         $proc = Start-Process -FilePath docker -ArgumentList $DockerArgs -NoNewWindow -PassThru `
             -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+        # Cache the native handle before waiting. Windows PowerShell otherwise leaves
+        # ExitCode unset after the process exits, and a successful GPU probe is reported
+        # as a failure -- which then recommends a CPU target on a working CUDA host.
+        $null = $proc.Handle
         if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
             # Kill the tree where the runtime supports it; PowerShell 5.1's Process.Kill()
             # takes no argument and leaves grandchildren, which is better than leaving all of it.
@@ -98,7 +102,9 @@ function Invoke-BoundedDocker {
             return [pscustomobject]@{ TimedOut = $true; ExitCode = -1; Output = @() }
         }
         $lines = @(Get-Content -Path $outFile -ErrorAction SilentlyContinue | Where-Object { $_ -and $_.Trim() })
-        return [pscustomobject]@{ TimedOut = $false; ExitCode = $proc.ExitCode; Output = $lines }
+        $exitCode = $proc.ExitCode
+        if ($null -eq $exitCode) { $exitCode = 1 }
+        return [pscustomobject]@{ TimedOut = $false; ExitCode = $exitCode; Output = $lines }
     } finally {
         Remove-Item -Path $outFile, $errFile -Force -ErrorAction SilentlyContinue
     }

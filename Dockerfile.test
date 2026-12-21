@@ -1,6 +1,6 @@
 # Stage 1: Base - Install system dependencies
-# hadolint/hadolint:v2.15.1-debian
-FROM hadolint/hadolint@sha256:9a3944b7fddcb947d1ffd90829ac1a6e5c30479223358f249d8b96c7d0019e27 AS hadolint-bin
+# hadolint/hadolint:v2.17.0-debian
+FROM hadolint/hadolint@sha256:60a367c4f6679361127a2ab02bf783bbcea8f08bc6abc244416824423861c92b AS hadolint-bin
 # koalaman/shellcheck:v0.11.0
 FROM koalaman/shellcheck@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d AS shellcheck-bin
 # rhysd/actionlint:1.7.12
@@ -17,15 +17,16 @@ FROM python:3.13-slim AS base
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 ENV PYTHONUNBUFFERED=1
-# Tests and CI must never report to the project's Sentry (reporting is on by default).
+# Tests and CI must never report to the project's Better Stack apps (reporting is on by default).
 ENV SENTRY_ENABLED=false
+ENV LOGTAIL_ENABLED=false
 
-ARG POETRY_VERSION=2.5.1
+ARG POETRY_VERSION=2.5.3
 # Keep in sync with PIP_VERSION in scripts/ci/dependencies.env
-ARG PIP_VERSION=26.3
+ARG PIP_VERSION=26.3.1
 ARG SETUPTOOLS_VERSION=84.2.1
-ARG NPM_VERSION=12.2.2
-ARG FFMPEG_VERSION=9.0.2
+ARG NPM_VERSION=12.2.3
+ARG FFMPEG_VERSION=9.0.3
 ARG FFMPEG_TARBALL=ffmpeg-${FFMPEG_VERSION}.tar.xz
 ARG FFMPEG_URL=https://ffmpeg.org/releases/${FFMPEG_TARBALL}
 ARG FFMPEG_SIG_URL=${FFMPEG_URL}.asc

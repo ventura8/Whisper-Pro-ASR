@@ -30,6 +30,7 @@ def test_model_lock_ctx_success():
 
 def test_model_lock_ctx_contention():
     """Test contention tracking in model_lock_ctx."""
+    model_manager.MODEL_POOL["CPU"] = mock.MagicMock()
     scheduler.STATE.model_lock.acquire()  # Busy
 
     results = []
@@ -218,7 +219,7 @@ class TestRunTranscription:
                     with mock.patch("os.remove") as mock_remove:
                         model_manager.run_transcription("original.wav", language="en", task="transcribe", batch_size=1)
                         pm.preprocess_audio.assert_called_with(
-                            "original.wav", force=False, yield_cb=model_manager.check_preemption, stage="Vocal Separation"
+                            "original.wav", force=True, yield_cb=model_manager.check_preemption, stage="Vocal Separation"
                         )
                         mock_remove.assert_called_with("isolated.wav")
 

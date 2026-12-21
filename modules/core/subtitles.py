@@ -106,19 +106,53 @@ def _get_normalized_segments(result):
 
 
 def _extract_or_build_fallback_segments(result) -> tuple[list, bool]:
-    if _has_explicit_segments(result):
-        return result.get("segments", []), False
-    return _build_text_fallback_segments(result), True
+    if not _has_segments_key(result):
+        return _build_text_fallback_segments(result), True
+    # A result that has segments, all of them empty, has no dialogue. Its top-level "text" is
+    # not a fallback here: by the time a route renders the result, the pipeline has already
+    # put the rendered SRT there.
+    spoken = _spoken_segments(result)
+    return (spoken, False) if spoken else ([_NO_DIALOGUE_SEGMENT.copy()], True)
 
 
-def _has_explicit_segments(result) -> bool:
-    return bool(result and isinstance(result, dict) and "segments" in result and result.get("segments"))
+def _spoken_segments(result: dict) -> list:
+    return [seg for seg in result["segments"] or [] if _has_text(seg)]
+
+
+def _has_segments_key(result) -> bool:
+    return bool(result and isinstance(result, dict) and "segments" in result)
+
+
+_MUSIC_NOTES = frozenset("♪♫♬")
+
+
+def _has_text(segment: dict) -> bool:
+    """Whether a segment has text to show.
+
+    A segment whose text a filter blanked still has its times, and writing it gave a cue with
+    a time and no text: 37 of them in one 37-minute episode, delivered to Bazarr as they were.
+    The segment's own text is what every writer renders, so it alone decides; the
+    post-processing filters use the same rule (:func:`has_spoken_text`).
+    """
+    return has_spoken_text(segment.get("text"))
+
+
+def has_spoken_text(text) -> bool:
+    """Whether ``text`` holds a letter, a digit or a music note, not just punctuation.
+
+    The decoder also emits segments of only "." or "...": on the A380, one "." lasted 29 s.
+    """
+    return any(char.isalnum() or char in _MUSIC_NOTES for char in str(text or ""))
+
+
+_NO_DIALOGUE_SEGMENT = {"start": 0.0, "end": 5.0, "text": "[No dialogue detected]"}
 
 
 def _build_text_fallback_segments(result) -> list[dict]:
     text_val = result.get("text", "").strip() if (result and isinstance(result, dict)) else ""
-    fallback_text = text_val if text_val else "[No dialogue detected]"
-    return [{"start": 0.0, "end": 5.0, "text": fallback_text}]
+    if not has_spoken_text(text_val):
+        return [_NO_DIALOGUE_SEGMENT.copy()]
+    return [{"start": 0.0, "end": 5.0, "text": text_val}]
 
 
 def _promo_is_enabled() -> bool:
@@ -236,20 +270,12 @@ def generate_txt(result):
     """
     Generate plain text transcript.
     """
-    if not result:
-        return ""
-    segments = result.get("segments")
-    if segments:
-        txt_lines = []
-        for segment in segments:
-            text = segment.get("text", "").strip()
-            speaker = segment.get("speaker")
-            if speaker:
-                txt_lines.append(f"[{speaker}]: {text}")
-            else:
-                txt_lines.append(text)
-        return "\n".join(txt_lines)
-    return result.get("text", "").strip()
+    if not _has_segments_key(result):
+        text = result.get("text", "").strip() if result else ""
+        return text if has_spoken_text(text) else ""
+    # With a segments list, even an empty one, the text is the segments': the top-level
+    # "text" may already hold the rendered SRT by the time a route asks for plain text.
+    return "\n".join(_apply_speaker_prefix(seg.get("text", "").strip(), seg.get("speaker")) for seg in _spoken_segments(result))
 
 
 def generate_tsv(result):

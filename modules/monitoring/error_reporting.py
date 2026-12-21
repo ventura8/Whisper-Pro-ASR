@@ -1,9 +1,9 @@
-"""Sentry crash reporting and product analytics events, on by default with an opt-out.
+"""Better Stack crash reporting and product analytics events, on by default with an opt-out.
 
-Events go to the project's own Sentry DSN (:data:`DEFAULT_DSN`) unless the operator
-opts out: ``SENTRY_ENABLED=false`` in the environment (which also locks the dashboard
-switch), or the dashboard Settings switch (persisted in ``STATE_DIR``). ``SENTRY_DSN``
-points reporting at a different Sentry project. ``sentry-sdk`` is imported lazily, so
+Events go to the project's Better Stack DSN (:data:`DEFAULT_DSN`) through the Sentry SDK,
+unless the operator opts out: ``SENTRY_ENABLED=false`` in the environment (which also locks
+the dashboard switch), or the dashboard Settings switch (persisted in ``STATE_DIR``).
+``SENTRY_DSN`` points reporting at a different DSN. ``sentry-sdk`` is imported lazily, so
 the service runs unchanged when the package is absent. No request bodies, audio,
 transcripts, file names, IPs or API keys are ever sent (``data_collection`` options
 and the ``before_send`` / ``before_breadcrumb`` scrubbers).
@@ -41,10 +41,16 @@ _SCRUBBED_KEYS = ("authorization", "x-api-key", "api_key", "admin_api_key", "coo
 # (log breadcrumbs, exception messages, tag values) before it can leave the process.
 # A path runs to its first file extension even across spaces ("/media/My Movie.mkv"), else to
 # the next whitespace; over-redacting a sentence is the safe failure.
-_PATH_RE = re.compile(r"(?:[A-Za-z]:)?[\\/](?:[^'\"\n]*?\.[A-Za-z0-9]{1,5}\b|[^\s'\"]+)")
+# Require the slash to start a path (beginning, whitespace, or punctuation). A slash
+# inside a Hugging Face repo id ("Systran/faster-whisper-large-v3") is not a path.
+# Include explicit relative prefixes without matching the slash in a repo ID.
+_PATH_RE = re.compile(r"(?<![\w.])(?:[A-Za-z]:|\.{1,2})?[\\/](?:[^'\"\n]*?\.[A-Za-z0-9]{1,5}\b|[^\s'\"]+)")
 # Bare media/subtitle file names ("private-interview.wav") with no directory in front.
+# Spaces are allowed so a task_ctx value like "My Movie.mkv" is removed whole.
 _FILENAME_RE = re.compile(
-    r"[\w.\-]+\.(?:wav|mp3|m4a|aac|flac|ogg|opus|wma|webm|mp4|mkv|mov|avi|wmv|ts|m2ts|srt|vtt|ass|json)\b",
+    # Start once per run of words. Retrying at each suffix makes extensionless input quadratic.
+    r"(?<![\w.-])(?<![\w.-] )[\w.-]+(?: [\w.-]+)*"
+    r"\.(?:wav|mp3|m4a|aac|flac|ogg|opus|wma|webm|mp4|mkv|mov|avi|wmv|ts|m2ts|srt|vtt|ass|json)\b",
     re.IGNORECASE,
 )
 # IPv4/IPv6 addresses (admin audit lines log the client peer and X-Forwarded-For).
@@ -60,13 +66,13 @@ _IP_RE = re.compile(
 _SAFE_HEADERS = frozenset({"accept", "content-type", "content-length"})
 _SECRET_RE = re.compile(r"(?i)\b(api[_-]?key|admin[_-]?api[_-]?key|token|authorization|password|secret|dsn)\b\s*[=:]\s*\S+")
 
-#: The project's own Sentry DSN. A DSN is a public client key (it only allows sending
+#: The project's Better Stack DSN. A DSN is a public client key (it only allows sending
 #: events, never reading them), so it is safe to ship in the image.
-DEFAULT_DSN = "https://3791d0776b78a2fc1069682edaf5f291@o4506992967352320.ingest.us.sentry.io/4512600002854912"
+DEFAULT_DSN = "https://f8SDXjs5EuYYMeSpe2B8NZyr@s2999938.eu-central-1a.betterstackdata.com/2999938"
 _PREFERENCE_FILE = "sentry_preference.json"
 _FALSE_VALUES = frozenset({"0", "false", "no", "off"})
 
-_STATE: dict[str, Any] = {"sdk": None, "version": "", "state_dir": "", "tags": {}}
+_STATE: dict[str, Any] = {"sdk": None, "version": "", "state_dir": "", "tags": {}, "analytics_sink": None}
 # Serialises the dashboard switch: saving the preference and starting/stopping the SDK
 # form one transaction, so concurrent settings calls cannot leave them out of sync.
 _SWITCH_LOCK = threading.Lock()
@@ -94,19 +100,33 @@ def is_enabled() -> bool:
     return _STATE["sdk"] is not None
 
 
+def _scrubbed_value(key: Any, value: Any) -> Any:
+    # Treat api-key and admin-api-key as the same secret names as api_key.
+    normalized = str(key).lower().replace("-", "_")
+    if any(part.replace("-", "_") in normalized for part in _SCRUBBED_KEYS):
+        return "[scrubbed]"
+    if str(key) == "task_ctx":
+        # task_ctx is the log prefix "[filename] step"; the filename must never leave.
+        return "[task]"
+    if isinstance(value, str):
+        return redact(value)
+    return value
+
+
 def _scrub(mapping: Any) -> None:
     if not isinstance(mapping, dict):
         return
     for key in list(mapping):
-        if any(part in str(key).lower() for part in _SCRUBBED_KEYS):
-            mapping[key] = "[scrubbed]"
+        mapping[key] = _scrubbed_value(key, mapping[key])
 
 
 def redact(text: Any) -> str:
     """Remove file paths and key=value secrets from free text."""
-    cleaned = _PATH_RE.sub("[path]", str(text))
+    # IPs first: a route plus a dotted address can otherwise look like one path
+    # ("/asr 203.0.113.44" matches the path regex through ".113").
+    cleaned = _IP_RE.sub("[ip]", str(text))
+    cleaned = _PATH_RE.sub("[path]", cleaned)
     cleaned = _FILENAME_RE.sub("[file]", cleaned)
-    cleaned = _IP_RE.sub("[ip]", cleaned)
     return _SECRET_RE.sub(lambda match: f"{match.group(1)}=[scrubbed]", cleaned)
 
 
@@ -152,23 +172,42 @@ def _redact_message(event: dict[str, Any]) -> None:
         event["message"] = redact(event["message"])
 
 
-def before_send(event: dict[str, Any], _hint: Any) -> dict[str, Any]:
+def _scrub_request(request: Any) -> None:
+    """Bodies, cookies, the query (also inside the URL: it can carry local_path), unsafe headers, env."""
+    if not isinstance(request, dict):
+        return
+    for key in ("data", "cookies", "query_string", "env"):
+        request.pop(key, None)
+    url = request.get("url")
+    if isinstance(url, str):
+        request["url"] = url.split("?", 1)[0]
+    headers = request.get("headers")
+    if isinstance(headers, dict):
+        request["headers"] = _safe_headers(headers)
+
+
+def _safe_headers(headers: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in headers.items() if str(key).lower() in _SAFE_HEADERS}
+
+
+def before_send(event: dict[str, Any], _hint: Any) -> Optional[dict[str, Any]]:
     """Drop request bodies, secrets and file paths before an event leaves the process."""
-    request = event.get("request")
-    if isinstance(request, dict):
-        request.pop("data", None)
-        request.pop("cookies", None)
-        request.pop("query_string", None)
-        headers = request.get("headers")
-        if isinstance(headers, dict):
-            request["headers"] = {key: value for key, value in headers.items() if str(key).lower() in _SAFE_HEADERS}
-        request.pop("env", None)
+    _scrub_request(event.get("request"))
     event.pop("user", None)
     _scrub(event.get("extra"))
     _redact_breadcrumbs(event)
     _redact_exceptions(event)
     _redact_message(event)
+    _redact_tags(event)
     return event
+
+
+def _redact_tags(event: dict[str, Any]) -> None:
+    """Every tag value, including ones the SDK or a direct set_tag call added outside this module."""
+    tags = event.get("tags")
+    if isinstance(tags, dict):
+        for key, value in tags.items():
+            tags[key] = redact(value)
 
 
 def _sample_rate(name: str, default: str) -> float:
@@ -338,18 +377,36 @@ def _apply_tags(sdk: Any, tags: dict[str, str]) -> None:
         scope.set_tag(key, value)
 
 
-def capture_event(name: str, level: str = "info", **properties: Any) -> None:
-    """Send one catalogued analytics event. A no-op when Sentry is disabled."""
-    if name not in EVENTS:
-        raise ValueError(f"Unknown analytics event {name!r}; add it to EVENTS and docs/OBSERVABILITY.md")
+def register_analytics_sink(sink: Any) -> None:
+    """Receive catalogued analytics events for Better Stack Logs."""
+    _STATE["analytics_sink"] = sink
+
+
+def _capture_error_event(name: str, level: str, properties: dict[str, Any]) -> None:
     sdk = _STATE["sdk"]
     if sdk is None:
         return
-    try:
-        with sdk.new_scope() as scope:
-            scope.set_tag("event", name)
-            for key, value in properties.items():
-                scope.set_tag(key, redact(value)[:200])
-            sdk.capture_message(name, level=level)
-    except _ANY_EXCEPTION as exc:  # reporting must never break a task
-        logger.debug("[Sentry] Failed to send %s: %s", name, exc)
+    with sdk.new_scope() as scope:
+        scope.set_tag("event", name)
+        for key, value in properties.items():
+            scope.set_tag(key, redact(value)[:200])
+        sdk.capture_message(name, level=level)
+
+
+def _capture_log_event(name: str, level: str, properties: dict[str, Any]) -> None:
+    if not is_enabled():
+        return
+    sink = _STATE.get("analytics_sink")
+    if sink is not None:
+        sink(name, level=level, **properties)
+
+
+def capture_event(name: str, level: str = "info", **properties: Any) -> None:
+    """Send one catalogued analytics event. A no-op when reporting is disabled."""
+    if name not in EVENTS:
+        raise ValueError(f"Unknown analytics event {name!r}; add it to EVENTS and docs/OBSERVABILITY.md")
+    for deliver in (_capture_error_event, _capture_log_event):
+        try:
+            deliver(name, level, properties)
+        except _ANY_EXCEPTION as exc:  # reporting must never break a task or skip the other destination
+            logger.debug("[Reporting] %s failed for %s: %s", deliver.__name__, name, exc)

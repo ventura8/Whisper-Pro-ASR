@@ -24,6 +24,7 @@ e.g. `tests/js/*.test.js`), unless marked Python-only below:
 
 - **Global state cleanup**: Any test that mutates global state (e.g. `scheduler.STATE.task_registry`) MUST restore it in a `try/finally` block so a mid-test assertion failure does not leak dirty state into subsequent tests.
 - **Bounded thread joins**: Prefer the shared helpers in `tests/thread_join_helpers.py` (`join_scenario_threads`, `join_if_started`, …) for preemption scenarios that start worker threads, so unstarted/straggler joins stay consistent across priority-stage and e2e preemption modules.
+- **Heartbeat and progress streams**: Assert that the result arrives, last, with only heartbeat or progress events before it, not an exact count of ticks. With a 1 ms heartbeat a loaded runner can emit another tick between release and result.
 - **Workload-relative timing thresholds**: Use `baseline_duration * N + fixed_overhead` bounds instead of fixed absolute second values for elapsed-time assertions. Fixed bounds are fragile on slow CI runners; relative bounds absorb runner variance while still catching real regressions.
 
 The following patterns are Python-only (they rely on Python-specific language semantics with
@@ -45,6 +46,8 @@ no direct JS equivalent) and apply to `tests/**/*.py`, not to `tests/js/*.test.j
    - throughput: max concurrent workers
 5. Validate wait policy explicitly: priority/preemption paths do not fail on scheduler timeout, and queued waits unblock correctly when resources/events are released.
 6. Add at least one stress-style regression for queue contention when scheduler behavior changes.
+7. Faster-Whisper provisioning coverage lives in `tests/inference/engines/test_faster_whisper_provision.py`, so `test_engine_factory.py` stays within the 600-line limit. The default-cache test must provision the supplied destination and refuse model construction until those files exist. Assert ordering only where the scheduler sets it. Same-tier FIFO is enforced at unit acquisition (`scheduler.ordering.has_earlier_task`), not in `wait_for_priority()`, so an order of `waited` events after staggered sleeps measures thread timing. Release the latest detect-language task first, wait for its acquisition checkpoint, and assert the order the unit is taken in (`test_detect_language_tasks_processed_in_fifo_order`); if that checkpoint never arrives, release the remaining gates and join the workers before the test-wide acquisition patch exits. Check such a test by breaking the rule in the scheduler and seeing it fail.
+8. The concurrency harness seeds mock model and preprocessor pools, and also mocks `engine_factory.create_engine` and `preprocessing.create_manager`. Idle-timeout tests unload those pools and then send traffic that lazy-reloads; the test image has no weights at `./model_cache/whisper`, so a real engine load would fail before the lock and reload behaviour under test can run.
 
 ## Task Status Display Regression Testing
 

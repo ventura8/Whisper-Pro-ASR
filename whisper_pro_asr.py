@@ -29,10 +29,11 @@ if __name__ != "__mp_main__":
     from modules.api.routes import asr as routes_asr
     from modules.api.routes import detect as routes_detect
     from modules.api.routes import system as routes_system
+    from modules.api.support import request_utils as routes_utils
     from modules.api.support import security
 
     # CRITICAL: Bootstrap hardware path before ANY other first-party imports
-    from modules.core import bootstrap, config, logging_setup, model_provisioning, utils
+    from modules.core import bootstrap, config, logging_setup, model_provisioning, mount_helpers, temp_sweep, utils
     from modules.inference.runtime import model_manager
     from modules.monitoring import error_reporting, task_analytics
 
@@ -76,6 +77,10 @@ if __name__ != "__mp_main__":
     async def lifespan(fastapi_app: FastAPI) -> AsyncGenerator[None, None]:
         """Manage application startup and shutdown lifecycle hooks."""
         _warm_up_torch_stack()
+        sweep_dirs = [config.TEMP_DIR, config.PERSISTENT_TEMP_DIR, mount_helpers.owned_temp_fallback()]
+        for directory in sweep_dirs:
+            temp_sweep.mark_owned(directory)
+        temp_sweep.sweep(sweep_dirs)
         model_manager.init_pool()
 
         # Models are not baked into the image; fetch them into the persistent cache
@@ -102,6 +107,18 @@ if __name__ != "__mp_main__":
         yield
         # Cleanup on shutdown if needed
 
+    def _media_token_ok(token: str) -> bool:
+        allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.+-")
+        return bool(token) and set(token) <= allowed
+
+    def _safe_content_type(value: str) -> str:
+        """Keep a simple type/subtype; drop a caller-supplied Content-Type that is not one."""
+        media = value.split(";", 1)[0].strip()
+        parts = media.split("/")
+        if len(parts) != 2:
+            return ""
+        return media if _media_token_ok(parts[0]) and _media_token_ok(parts[1]) else ""
+
     def sanitize_query_params(query_params: QueryParams | None) -> str:
         """Sanitize query parameters for safe logging."""
         if not query_params:
@@ -121,7 +138,7 @@ if __name__ != "__mp_main__":
         body_log = f" | Body: {content_length} bytes" if content_length != "0" else ""
         query_str = sanitize_query_params(request.query_params)
         params_log = f" | Params: {query_str}" if query_str else ""
-        content_type = request.headers.get("content-type", "")
+        content_type = _safe_content_type(request.headers.get("content-type", ""))
         ct_log = f" | Content-Type: {content_type}" if content_type else ""
         return body_log, params_log, ct_log
 
@@ -169,7 +186,7 @@ if __name__ != "__mp_main__":
             log_func = _log_request_start(request)
 
             # Scope tracked files per request using a contextvar and request.state
-            tracked_list = []
+            tracked_list = utils.RequestFileList()
             token = utils.REQUEST_TRACKED_FILES_VAR.set(tracked_list)
             request.state.tracked_files = tracked_list
 
@@ -178,9 +195,14 @@ if __name__ != "__mp_main__":
                 auth_response = security.api_key_rejection_response(request)
                 response = auth_response if auth_response is not None else await call_next(request)
             finally:
-                utils.cleanup_tracked_files(request)
-                utils.REQUEST_TRACKED_FILES_VAR.reset(token)
-                _log_request_complete(request, response, log_func)
+                # Keep filesystem cleanup off the event loop. A shielded worker that hit the
+                # 30 s cap may still be blocked on exists/remove; this fallback must not
+                # retry those calls on the loop.
+                await routes_utils.finish_request_cleanup(
+                    request,
+                    token,
+                    lambda: _log_request_complete(request, response, log_func),
+                )
 
             return response
 
