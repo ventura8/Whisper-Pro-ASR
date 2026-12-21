@@ -3,6 +3,7 @@
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -44,6 +45,30 @@ def test_optional_preprocessor_survives_warm_reuse(tmp_path: Path, monkeypatch: 
     assert model_provisioning.ensure_ct2_whisper(target, model_id) is True
     download.assert_called_once_with(model_id, output_dir=target)
     assert not (target / "preprocessor_config.json").exists()
+
+
+@pytest.mark.parametrize("model_id", ["base", "large-v3"])
+def test_read_denied_metadata_preserves_weights(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_id: str) -> None:
+    """Stat succeeds but opening a configuration file fails under the runtime UID."""
+    target = tmp_path / "ct2"
+    download = _install_download(monkeypatch)
+    download(model_id, output_dir=target)
+    download.reset_mock()
+    (target / "preprocessor_config.json").write_text("{}", encoding="utf-8")
+    config = target / "config.json"
+    original = Path.open
+
+    def deny_config(path: Path, *args: Any, **kwargs: Any) -> Any:
+        """Only deny the metadata read, leaving file size checks intact."""
+        if path == config:
+            raise PermissionError("configuration access denied")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny_config)
+    assert not model_provisioning.ensure_ct2_whisper(target, model_id)
+    download.assert_not_called()
+    assert config.is_file()
+    assert (target / "model.bin").stat().st_size == model_integrity.MIN_CT2_BIN_BYTES
 
 
 def test_default_large_v3_requires_preprocessor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

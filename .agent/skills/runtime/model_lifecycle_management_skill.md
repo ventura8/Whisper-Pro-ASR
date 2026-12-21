@@ -8,6 +8,13 @@ Keep alternate repositories isolated from the default weights. Test that a devic
 while loading a prevalidated model cannot delete an unrelated Hub snapshot.
 Parse CT2 configuration, tokenizer and applicable preprocessing metadata as UTF-8 JSON
 objects before selecting an export. Recheck cache repair and warm reuse on real weights.
+When a provisioned non-default export passes validation but the loader rejects its
+contents, retry the original repository ID once with identical options. Bypass
+provisioned selection on retry and keep both copies. Device and permission failures
+must propagate without deleting weights. A validator I/O failure must never enter
+the loader's purge path.
+When metadata opens fail, preserve existing weights. Test read denial separately from
+invalid JSON for both legacy and default exports.
 
 Resolve Docker's default Hub and Xet download caches independently in `config_paths`
 before the first Hub import. Preserve `HF_HOME`, credentials, explicit overrides and

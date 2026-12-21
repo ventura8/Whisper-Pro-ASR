@@ -107,7 +107,7 @@ def _is_ct2_json_object(path: Path) -> bool:
     try:
         with path.open(encoding="utf-8") as handle:
             return isinstance(json.load(handle), dict)
-    except (OSError, ValueError, RecursionError):
+    except (ValueError, RecursionError):
         return False
 
 
@@ -295,6 +295,18 @@ def _execute_download_attempt(
     return reason, None
 
 
+def _reuse_cached_asset(path: Path, validator: Callable[[str | Path], bool], description: str) -> bool:
+    """Only a completed negative validation permits replacing an existing asset."""
+    if not path.exists():
+        return False
+    if validator(path):
+        logger.info("[Integrity] %s already exists and passed integrity verification.", description)
+        return True
+    logger.warning("[Integrity] Existing %s failed integrity check; purging and redownloading.", description)
+    purge_corrupted_path(path, description)
+    return False
+
+
 def download_with_integrity_retry(
     download_fn: Callable[[], Any],
     validator_fn: Callable[[str | Path], bool],
@@ -309,15 +321,13 @@ def download_with_integrity_retry(
     (e.g., `max_retries=2` executes up to two total attempts).
     """
 
-    path = Path(target_path)
-
     # Initial check: if already present and valid, skip download
-    if path.exists():
-        if validator_fn(path):
-            logger.info("[Integrity] %s already exists and passed integrity verification.", description)
+    try:
+        if _reuse_cached_asset(Path(target_path), validator_fn, description):
             return True
-        logger.warning("[Integrity] Existing %s failed integrity check; purging and redownloading.", description)
-        purge_corrupted_path(path, description)
+    except OSError:
+        logger.exception("[Integrity] Cannot inspect cached %s; preserving existing files", description)
+        return False
 
     failure: tuple[str, Exception | None] | None = ("no attempts configured", None)
     for attempt in range(1, max_retries + 1):

@@ -52,3 +52,51 @@ def test_provisioning_repairs_invalid_config_and_reuses_result(tmp_path: Path, m
     assert model_provisioning.ensure_ct2_whisper(target, "custom/whisper")
     assert model_provisioning.ensure_ct2_whisper(target, "custom/whisper")
     download.assert_called_once_with("custom/whisper", output_dir=target)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [RuntimeError("invalid model version"), TypeError("invalid config"), KeyError("lang"), Exception("Model missing. at line 1 column 2")],
+)
+def test_rejected_export_tries_repository_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    """A valid JSON object can still be incompatible with the installed runtime."""
+    root = str(tmp_path / "whisper")
+    model_id = "custom/whisper"
+    monkeypatch.setattr(faster_whisper_engine.config, "CT2_CACHE_DIR", root)
+    cached = model_provisioning.custom_ct2_cache(root, model_id)
+    assert cached is not None
+    _write_bundle(Path(cached))
+    model = object()
+    load = mock.Mock(side_effect=[error, model])
+    monkeypatch.setattr(faster_whisper_engine, "_init_whisper_model", load)
+    with mock.patch.object(model_integrity, "purge_corrupted_path") as purge:
+        engine = faster_whisper_engine.FasterWhisperEngine(model_id, device="cpu", download_root=str(tmp_path))
+    purge.assert_not_called()
+    assert engine.model is model
+    options = faster_whisper_engine.LoadOptions(device="cpu", download_root=str(tmp_path))
+    assert load.call_args_list == [mock.call(cached, options), mock.call(model_id, options)]
+
+
+def test_repository_retry_failure_is_terminal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed fallback never purges the unrelated Hub directory or loops back to the export."""
+    monkeypatch.setattr(faster_whisper_engine, "_ensure_ct2_weights", mock.Mock(return_value="local-export"))
+    (tmp_path / "small").mkdir()
+    load = mock.Mock(side_effect=[ValueError("incompatible config"), RuntimeError("offline")])
+    monkeypatch.setattr(faster_whisper_engine, "_init_whisper_model", load)
+    with mock.patch.object(model_integrity, "purge_corrupted_path") as purge, pytest.raises(RuntimeError, match="offline"):
+        faster_whisper_engine.FasterWhisperEngine("small", device="cpu", download_root=str(tmp_path))
+    purge.assert_not_called()
+    assert load.call_count == 2
+
+
+@pytest.mark.parametrize("resolved", ["small", "local-export"])
+def test_unreadable_weights_never_purged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolved: str) -> None:
+    """No Hub cleanup or download is appropriate when the process lacks permission."""
+    monkeypatch.setattr(faster_whisper_engine, "_ensure_ct2_weights", mock.Mock(return_value=resolved))
+    (tmp_path / "small").mkdir()
+    load = mock.Mock(side_effect=PermissionError("unreadable"))
+    monkeypatch.setattr(faster_whisper_engine, "_init_whisper_model", load)
+    with mock.patch.object(model_integrity, "purge_corrupted_path") as purge, pytest.raises(PermissionError):
+        faster_whisper_engine.FasterWhisperEngine("small", device="cpu", download_root=str(tmp_path))
+    purge.assert_not_called()
+    load.assert_called_once()

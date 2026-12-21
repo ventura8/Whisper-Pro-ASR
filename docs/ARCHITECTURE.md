@@ -24,6 +24,12 @@ The ASR completion field `queue_sec` measures time from registration to the most
 hardware acquisition. It can include preprocessing and an earlier detection pass. Pauses
 after acquisition are excluded, so this value alone cannot diagnose scheduler contention.
 
+When opening CT2 metadata fails with an I/O error, provisioning preserves the cached
+weights and reports the failure. Malformed JSON still triggers integrity repair.
+If a provisioned custom export passes JSON checks but the decoder rejects it, the
+loader tries the original repository once without purging either copy. This covers
+tokenizer errors that report a line and column without a specific exception type.
+
 Direction tests wait for a measurable wave and finish pending status requests before teardown.
 Dashboard task and resource bars use the document direction. Logical CSS edges position
 the fill and end marker, and RTL reverses the wave animation and visual gap. Percentage
