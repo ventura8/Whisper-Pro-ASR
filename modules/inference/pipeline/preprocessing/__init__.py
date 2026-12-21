@@ -257,9 +257,7 @@ def create_manager(assigned_unit=None):
 
 
 class PreprocessingManager:
-    """
-    Orchestrates audio cleaning models (UVR/MDX-NET) for a specific hardware unit.
-    """
+    """Orchestrates audio cleaning models (UVR/MDX-NET) for a specific hardware unit."""
 
     def unload_model(self):
         """Release the ONNX session and clear RAM."""
@@ -279,6 +277,7 @@ class PreprocessingManager:
         self._device_type = assigned_unit["type"] if assigned_unit else config.PREPROCESS_DEVICE
 
         self.separator = None
+        self._cpu_selected = False
         self._lock = threading.Lock()
 
         _ensure_openvino_onnxruntime(self._device_type)
@@ -310,7 +309,7 @@ class PreprocessingManager:
     def _init_separator(self):
         """Initialize the separator instance pinned to the assigned unit."""
         with self._lock:
-            if self.separator is not None:
+            if self.separator is not None and preprocessing_provider.reusable(self._cpu_selected, self._resolve_providers, ort):
                 return self.separator
             self.separator = self._create_separator_for_unit()
             self._load_separator_model(self.separator)
@@ -332,7 +331,7 @@ class PreprocessingManager:
         available_providers = ort.get_available_providers()
         logger.debug("Active ORT Version: %s | Providers: %s", ort.__version__, available_providers)
         target_providers, target_options = self._resolve_providers(available_providers)
-        unit_name = self._unit["name"] if self._unit else self._device_id
+        unit_name = preprocessing_provider.unit_label(self._unit, self._device_id, target_providers)
         actual_provider = target_providers[0] if target_providers else "CPUExecutionProvider"
         logger.info(
             "[System] Initializing UVR (%s) on %s... [ONNX provider: %s]",
@@ -342,6 +341,7 @@ class PreprocessingManager:
         )
         separator = preprocessing_execution.create_separator(_lazy_import_separator, str(CACHE_DIR))
         separator.onnx_execution_provider = target_providers
+        self._cpu_selected = preprocessing_provider.cpu_selected(self._device_type, target_providers)
         openvino_resolver.set_openvino_context_options(target_options)
         _enable_separator_acceleration_flag(separator, target_providers, unit_name)
         return separator
@@ -402,7 +402,7 @@ class PreprocessingManager:
     def _load_separator_model(self, separator):
         seen_before = onnx_session_watch.sessions_seen()
         try:
-            if openvino_resolver.is_openvino_target(self._device_type):
+            if openvino_resolver.is_openvino_target(self._device_type) and not preprocessing_provider.cpu_separator(separator):
                 self._load_separator_model_openvino_serialized(separator)
             else:
                 self._load_separator_model_default(separator)
@@ -559,20 +559,20 @@ class PreprocessingManager:
 
     def _run_isolation_pipeline(self, sep, audio_path, yield_cb=None):
         audio_dur = utils.get_audio_duration(audio_path)
-        unit_name = self._unit["name"] if self._unit else self._device_id
         actual_provider = getattr(sep, "onnx_execution_provider", ["CPUExecutionProvider"])
+        unit_name = preprocessing_provider.unit_label(self._unit, self._device_id, actual_provider)
         logger.info(
             "[UVR] Starting vocal isolation on %s [ONNX: %s]...",
             unit_name,
             actual_provider[0] if actual_provider else "CPUExecutionProvider",
         )
         p_start = time.time()
-        _, target_options = self._resolve_providers(ort.get_available_providers())
+        cpu, target_options = preprocessing_provider.separation_options(sep, self._device_type, self._resolve_providers, ort)
         active_yield_cb = self._build_active_yield_cb(yield_cb)
         stems, effective_sep = self._separate_audio(
             sep,
             audio_path,
-            use_cpu_lock=self._device_type == "CPU",
+            use_cpu_lock=cpu,
             target_options=target_options,
             active_yield_cb=active_yield_cb,
         )

@@ -4,6 +4,8 @@ This skill documents instructions for configuring, debugging, and testing OpenVI
 
 ## Runtime Resilience Notes
 
+- For explicit UVR Intel targets, preserve the hybrid CUDA safety check first. If OpenVINO returns exactly `["CPU"]`, select CPU without forcing an OpenVINO session or disabling the requested family. Empty discovery is inconclusive. Keep the CPU separator warm, clear OpenVINO context, use the CPU lock, and check for acceleration again before reuse. Test both GPU.0 and NPU.0 recovery in `test_preprocessing_cpu_only.py`.
+
 - Production runtime auto-falls back to writable `/tmp`-based paths when mounted state/cache directories are not writable, preventing UVR and telemetry failures from host ACL mismatches.
 - OpenVINO device enumeration is authoritative for runnable Intel GPU/NPU scheduler units. Linux device nodes (`/dev/accel/accel0`, `/dev/dri`) are diagnostic signals only when OpenVINO reports no usable accelerator devices; do not register node-only Intel units for scheduling.
 - Docker deployments must pass `/dev/dri` and `/dev/accel`. Compose uses non-root runtime (`user: "65534:65534"`) with `group_add: ["991"]` on Intel NUC hosts so Intel device-node access works without root.

@@ -30,6 +30,13 @@ If a provisioned custom export passes JSON checks but the decoder rejects it, th
 loader tries the original repository once without purging either copy. This covers
 tokenizer errors that report a line and column without a specific exception type.
 
+For Intel vocal separation, a CPU-only device list and unavailable enumeration have
+different meanings. A confirmed CPU-only list routes the current request through CPU
+isolation without disabling the GPU or NPU for the process. Empty enumeration leaves
+the explicit accelerator probe available. An actual session failure still uses the
+provider fallback and circuit breaker. CPU-only separators log CPU at initialization,
+start and completion even when the transcription task owns a GPU unit.
+
 Direction tests wait for a measurable wave and finish pending status requests before teardown.
 Dashboard task and resource bars use the document direction. Logical CSS edges position
 the fill and end marker, and RTL reverses the wave animation and visual gap. Percentage

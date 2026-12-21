@@ -381,6 +381,9 @@ CodeRabbit review guidance is stored in [.coderabbit.yaml](.coderabbit.yaml) and
 
 The **NPU accelerates vocal isolation (UVR)**, not ASR: with `ASR_PREPROCESS_DEVICE=NPU`,
 UVR runs on `Intel(R) AI Boost` while ASR goes to the iGPU or CPU per the table above.
+If OpenVINO lists only CPU for vocal separation, the service uses CPU for that
+request and checks again on later work. Check device passthrough, render group
+membership and Intel drivers if the accelerator remains unavailable.
 
 > [!IMPORTANT]
 > **AMD is unverified.** The ROCm paths are implemented and reasoned through, but have

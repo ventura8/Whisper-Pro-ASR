@@ -4,6 +4,12 @@ Use this skill for any changes that impact task visibility, ordering, progress, 
 
 ## Objective
 
+For CPU-only OpenVINO discovery on explicit Intel UVR requests, verify one
+`engine.device_unavailable` warning per requested family per process with
+`reason=uvr_cpu_only`. This indicates a discovery fallback. Only a genuine
+provider failure can trip the runtime circuit breaker. Check device mappings,
+render group access and drivers when investigating the warning.
+
 Keep stderr classification independent from local writes. Simulate a blocked sink across
 worker restarts and verify that each socket closes. Scrub filenames, absolute paths and package
 paths in structured error frames as well as messages. Verify the serialized SDK payload.
