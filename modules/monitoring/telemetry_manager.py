@@ -38,7 +38,7 @@ def _stored_snapshots() -> list[dict[str, Any]]:
 
 
 def _load_telemetry_entries() -> list[Any] | None:
-    if not os.path.exists(TELEMETRY_FILE):
+    if io_utils.is_missing(TELEMETRY_FILE):
         return None
     return load_json_list_file(TELEMETRY_FILE, owned=True)
 

@@ -25,6 +25,17 @@ _FILES_LOCK = threading.RLock()
 _NOT_KEPT_YET: set[str] = set()
 
 
+def is_missing(path: str) -> bool:
+    """Whether there is no such file. ``os.path.exists`` also says so when the storage fails."""
+    try:
+        os.stat(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def load_json_list_file(path: str, *, owned: bool = False) -> Optional[list[Any]]:
     """Load a JSON list from disk, returning None when missing or invalid.
 

@@ -46,7 +46,7 @@ KEPT_PREFIX = "uvr-part-"
 MIN_NEW_WORK_SEC = 10.0
 
 #: Memory for the steps of one chunk. The default chunk needs about 280 MB. With chunking turned
-#: off, a long file stops being remembered here and repeats the rest after a pause.
+#: off, a long file stops being remembered here. After one pause the rest then runs uninterrupted.
 MAX_STEP_BYTES = 512 * 1024 * 1024
 
 _CURRENT = threading.local()
@@ -89,27 +89,34 @@ class Progress:
             return self._steps[key].copy()
         started = time.monotonic()
         output = compute()
-        self._remember_step(key, output)
-        self._new_work_sec += time.monotonic() - started
+        if self._remember_step(key, output):  # what the next attempt repeats is no progress
+            self._new_work_sec += time.monotonic() - started
         self.may_pause = self.may_pause or self._new_work_sec >= MIN_NEW_WORK_SEC
         return output
 
-    def _remember_step(self, key: bytes, output: Any) -> None:
-        if self._step_bytes + output.nbytes <= MAX_STEP_BYTES:
-            self._steps[key] = output.copy()
-            self._step_bytes += output.nbytes
+    def _remember_step(self, key: bytes, output: Any) -> bool:
+        if self._step_bytes + output.nbytes > MAX_STEP_BYTES:
+            return False
+        self._steps[key] = output.copy()
+        self._step_bytes += output.nbytes
+        return True
 
     def chunk(self, path: str, compute: Callable[[], list[str]]) -> list[str]:
         """The stems of the chunk at ``path``."""
         with open(path, "rb") as handle:
             key = hashlib.file_digest(handle, "blake2b").digest()
-        if key not in self._chunks:
+        if not self._has_stems(key):
             folder = os.path.dirname(path)
             self._chunks[key] = [os.path.join(folder, stem) for stem in compute()]
             self._steps.clear()
             self._step_bytes = 0
             self.may_pause = True
         return list(self._chunks[key])
+
+    def _has_stems(self, key: bytes) -> bool:
+        """An attempt that failed instead of being paused took its stems with it, and a retry follows."""
+        stems = self._chunks.get(key)
+        return stems is not None and all(os.path.exists(stem) for stem in stems)
 
     def _keep_chunks(self) -> None:
         for key, stems in list(self._chunks.items()):

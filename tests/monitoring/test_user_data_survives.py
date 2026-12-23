@@ -1,6 +1,7 @@
 """Hard rule (AGENTS.md): the task history and the statistics are never lost."""
 
 import json
+import threading
 
 import pytest
 
@@ -19,6 +20,7 @@ def _state(monkeypatch, tmp_path):
     monkeypatch.setattr(history_manager, "LEGACY_ANALYTICS_FILES", [])
     monkeypatch.setattr(history_manager, "HISTORY_CACHE", [])
     monkeypatch.setattr(history_manager, "ANALYTICS_CACHE", None)
+    monkeypatch.setattr(history_manager, "UNCOUNTED", [])
     monkeypatch.setattr(telemetry_manager, "TELEMETRY_FILE", str(tmp_path / "telemetry_history.json"))
     monkeypatch.setattr(telemetry_manager.config, "STATE_DIR", str(tmp_path))
     return tmp_path
@@ -181,5 +183,59 @@ def test_a_kept_copy_that_cannot_be_deleted_does_not_bring_the_history_back(stat
         raise PermissionError("no access")
 
     monkeypatch.setattr(io_utils, "remove_damaged", refuse)
-    history_manager.clear_history()
+    with pytest.raises(PermissionError):
+        history_manager.clear_history()
     assert not (state / "task_history.json").exists()
+
+
+def test_a_slow_first_read_does_not_drop_a_task_that_finishes_meanwhile(state, monkeypatch):
+    """The reader found nothing on disk, and must not put that over the task added since."""
+    reading, finished = threading.Event(), threading.Event()
+    load = getattr(history_manager, "_load_history_cache_from_disk")
+
+    def slow_load():
+        found = load()
+        if threading.current_thread() is reader:
+            reading.set()
+            finished.wait(0.5)
+        return found
+
+    def finish_a_task():
+        history_manager.log_completed_task({"task_id": "new", "result": {}})
+        finished.set()
+
+    monkeypatch.setattr(history_manager, "_load_history_cache_from_disk", slow_load)
+    reader = threading.Thread(target=history_manager.ensure_loaded)
+    writer = threading.Thread(target=finish_a_task)
+    reader.start()
+    assert reading.wait(5)
+    writer.start()
+    for thread in (reader, writer):
+        thread.join(5)
+    assert [task["task_id"] for task in history_manager.HISTORY_CACHE] == ["new"]
+    assert [task["task_id"] for task in json.loads((state / "task_history.json").read_text(encoding="utf-8"))] == ["new"]
+
+
+def test_a_failing_disk_is_not_a_missing_file(state, monkeypatch):
+    """os.path.exists says "no" to both, and the next save would then start from nothing."""
+    path = state / "task_history.json"
+    path.write_text('[{"task_id": "old"}]', encoding="utf-8")
+    with monkeypatch.context() as patch:
+
+        def fail(*_args, **_kwargs):
+            raise OSError("I/O error")
+
+        patch.setattr(io_utils.os, "stat", fail)
+        patch.setattr(io_utils, "_parsed", fail)
+        history_manager.log_completed_task({"task_id": "new", "result": {}})
+    assert json.loads(path.read_text(encoding="utf-8")) == [{"task_id": "old"}]
+    history_manager.flush_history()
+    assert [task["task_id"] for task in json.loads(path.read_text(encoding="utf-8"))] == ["new", "old"]
+
+
+def test_an_upgrade_counts_the_first_finished_task_once(state):
+    """Statistics in the old format are rebuilt from the history."""
+    (state / "analytics_stats.json").write_text("{}", encoding="utf-8")
+    history_manager.log_completed_task({"task_id": "new", "status": "completed", "result": {}, "video_duration": 5})
+    stored = json.loads((state / "analytics_stats.json").read_text(encoding="utf-8"))
+    assert [day["count"] for day in stored.values() if isinstance(day, dict)] == [1]

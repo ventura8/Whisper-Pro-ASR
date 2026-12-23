@@ -325,7 +325,7 @@ curl -H "X-API-Key: <KEY>" http://localhost:9000/history
 
 ### `POST /system/history/clear`
 
-Purges all task records from the history manager.
+Purges all task records from the history manager. Answers `500` when a file could not be deleted, so the purge can be repeated.
 
 ```bash
 curl -X POST -H "X-API-Key: <ADMIN_KEY>" http://localhost:9000/system/history/clear

@@ -5,6 +5,7 @@ This module handles the storage and retrieval of task history, providing
 persistent storage on disk and a RAM cache for fast access.
 """
 
+import functools
 import logging
 import os
 import sys
@@ -12,7 +13,7 @@ import threading
 import time
 from copy import deepcopy
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from modules.core import config
 from modules.monitoring import handled, io_utils
@@ -56,6 +57,22 @@ ANALYTICS_SCHEMA_VERSION = 2
 ANALYTICS_SCHEMA_KEY = "__schema_version__"
 
 
+#: Guards HISTORY_CACHE and its file. Taken after ANALYTICS_LOCK when both are needed.
+HISTORY_LOCK = threading.RLock()
+
+
+def _one_at_a_time(function: Callable[..., None]) -> Callable[..., None]:
+    """A load, a finished task, a save and a purge must not act on each other's half-done work."""
+
+    @functools.wraps(function)
+    def run(*args: Any) -> None:
+        with HISTORY_LOCK:
+            function(*args)
+
+    return run
+
+
+@_one_at_a_time
 def ensure_loaded() -> None:
     """
     Lazy load history from SSD into RAM cache.
@@ -90,7 +107,7 @@ def _load_history_cache_from_disk() -> tuple[List[Dict[str, Any]], bool]:
 
 
 def _load_primary_history_entries() -> Optional[List[Dict[str, Any]]]:
-    if not os.path.exists(HISTORY_FILE):
+    if io_utils.is_missing(HISTORY_FILE):
         return None
     try:
         return _load_disk_history()
@@ -151,7 +168,7 @@ def _default_analytics_cache() -> Dict[str, Any]:
 
 
 def _read_analytics_cache_file() -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    if not os.path.exists(ANALYTICS_FILE):
+    if io_utils.is_missing(ANALYTICS_FILE):
         legacy_path = _find_legacy_file(LEGACY_ANALYTICS_FILES, ANALYTICS_FILE)
         if legacy_path:
             return io_utils.load_json_dict_file(legacy_path), legacy_path
@@ -341,14 +358,9 @@ def _analytics_date_for_task(task_data: Dict[str, Any]) -> str:
 
 
 def log_completed_task(task_data: Dict[str, Any]) -> None:
-    """
-    Appends a task to RAM cache and defers flushing to SSD for performance.
-
-    Parameters:
-        task_data: Dictionary containing task details and results.
-    """
-    module = sys.modules[__name__]
+    """Add a finished task to the history and the statistics, and save both."""
     try:
+        ensure_analytics_loaded()  # first: a rebuild from the history would count this task too
         ensure_loaded()
         _ensure_completion_timestamp(task_data)
         _compute_elapsed_fields(task_data)
@@ -366,21 +378,21 @@ def log_completed_task(task_data: Dict[str, Any]) -> None:
         history_entry = task_data.copy()
         truncate_large_segments(history_entry)
 
-        module.HISTORY_CACHE.insert(0, history_entry)
-        module.HISTORY_CACHE = module.HISTORY_CACHE[:MAX_HISTORY_DISK]
-
-        # Invalidate stats cache so it's recalculated on next request
-        module.STATS_CACHE = None
-        module.UNSAVED_COUNT += 1
-
-        # Immediate persistence: Save to SSD after every task completion as requested
-        flush_history()
-
-        # Update analytics stats
+        _remember(history_entry)
         update_analytics(task_data)
 
     except (KeyError, ValueError, TypeError) as e:
         logger.exception("[History] Failed to log task history: %s", e)
+
+
+@_one_at_a_time
+def _remember(history_entry: Dict[str, Any]) -> None:
+    """Add a finished task and save it at once."""
+    module = sys.modules[__name__]
+    module.HISTORY_CACHE = [history_entry, *module.HISTORY_CACHE][:MAX_HISTORY_DISK]
+    module.STATS_CACHE = None  # recalculated on the next request
+    module.UNSAVED_COUNT += 1
+    flush_history()
 
 
 def _ensure_completion_timestamp(task_data: Dict[str, Any]) -> None:
@@ -454,6 +466,7 @@ def _log_result_shape(task_data: Dict[str, Any]) -> None:
     logger.warning("[History] Saving task WITHOUT result field! Task: %s", task_data.get("task_id"))
 
 
+@_one_at_a_time
 def flush_history() -> None:
     """
     Synchronizes the RAM cache to the physical SSD.
@@ -480,7 +493,7 @@ def _load_disk_history() -> List[Dict[str, Any]]:
 
 
 def _read_history_file_entries() -> Optional[List[Any]]:
-    if not os.path.exists(HISTORY_FILE):
+    if io_utils.is_missing(HISTORY_FILE):
         return None
     return load_json_list_file(HISTORY_FILE, owned=True)
 
@@ -508,12 +521,7 @@ def _persist_history_data(data_to_save: List[Dict[str, Any]]) -> None:
 
 
 def get_history() -> List[Dict[str, Any]]:
-    """
-    Retrieves history from RAM cache.
-
-    Returns:
-        List of historical task dictionaries.
-    """
+    """The most recent tasks, newest first, from the RAM cache."""
     ensure_loaded()
     module = sys.modules[__name__]
     # Filter out corrupted or legacy entries that don't match the task schema
@@ -566,9 +574,10 @@ def get_analytics_data() -> Dict[str, Any]:
     return {"cumulative": stats, "daily": daily_snapshot}
 
 
+@_one_at_a_time
 def clear_history() -> None:
     """
-    Purges all history from RAM cache and SSD.
+    Purges all history from RAM cache and SSD. Raises OSError when a file could not be deleted.
     """
     module = sys.modules[__name__]
     module.HISTORY_CACHE = []
@@ -582,3 +591,4 @@ def clear_history() -> None:
         io_utils.remove_damaged(HISTORY_FILE)
     except OSError as e:
         logger.exception("[History] Failed to purge history file: %s", e)
+        raise

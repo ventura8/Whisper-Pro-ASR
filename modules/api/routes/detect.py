@@ -8,7 +8,7 @@ import time
 from typing import Optional
 
 import anyio
-from fastapi import APIRouter, File, Query, Request, Response, UploadFile
+from fastapi import APIRouter, File, Query, Request, UploadFile
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from modules.api.routes import detect_coalescing
@@ -41,7 +41,7 @@ async def detect_language(
     """
     utils.THREAD_CONTEXT.reset()
     if not model_manager.is_engine_initialized():
-        return Response("Model not loaded", status_code=503)
+        return detect_coalescing.failure_response("Model not loaded", 503)
 
     try:
         # 1. Parse request parameters dynamically

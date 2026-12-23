@@ -157,14 +157,15 @@ def test_history_manager_clear_logic(tmp_path):
         history_manager.clear_history()
         assert not os.path.exists(str(history_file))
 
-    # Test removal failure (OSError)
+    # A failed removal is reported to the caller, and the RAM cache is empty either way.
     with (
         mock.patch("os.path.exists", return_value=True),
         mock.patch("os.remove", side_effect=OSError("Permission denied")),
+        pytest.raises(OSError, match="Permission denied"),
     ):
         history_manager.clear_history()
-        assert history_manager.HISTORY_CACHE == []
-        assert history_manager.UNSAVED_COUNT == 0
+    assert history_manager.HISTORY_CACHE == []
+    assert history_manager.UNSAVED_COUNT == 0
 
 
 def test_history_stats_persistent_on_clear():

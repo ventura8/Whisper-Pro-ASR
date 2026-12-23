@@ -292,3 +292,31 @@ def test_match_mode_is_not_a_step():
 def test_a_missing_source_is_known_by_name():
     """The separation itself reports the missing file."""
     assert separation_progress._identity("/no/such/file") == ("/no/such/file",)
+
+
+def test_a_retry_after_a_failure_does_not_use_the_deleted_chunks(film):
+    """The CPU fallback runs in the same attempt, after the library deleted its directory."""
+    model = _Model(lambda: None)
+    manager, store = _Manager(_Separator(model)), separation_progress.Store()
+
+    def fail_in_the_second_chunk():
+        if model.ran == 13:
+            raise RuntimeError("device lost")
+
+    model._on_step = fail_in_the_second_chunk
+    with store.attempt(film, lambda: False, limit=1) as progress:
+        with pytest.raises(RuntimeError, match="device lost"):
+            manager.preprocess_audio(film, yield_cb=progress.check, stage="Vocal Separation")
+        samples = np.load(manager.preprocess_audio(film, yield_cb=progress.check, stage="Vocal Separation"))
+    np.testing.assert_array_equal(samples, _separated(film, stop_after=STEPS + 1)[0])
+
+
+def test_work_that_is_not_remembered_does_not_allow_a_pause(monkeypatch):
+    """The next attempt would repeat it, and steady detections would never let it end."""
+    monkeypatch.setattr(separation_progress, "MAX_STEP_BYTES", 0)
+    monkeypatch.setattr(separation_progress, "MIN_NEW_WORK_SEC", 0.0)
+    progress = separation_progress.Progress()
+    progress.attempt(lambda: False, resumed=True)
+    progress._new_work_sec = -1.0
+    progress.step(_Tensor(np.ones(4, dtype=np.float32)), lambda: np.zeros(4, dtype=np.float32))
+    assert not progress.may_pause
