@@ -151,3 +151,41 @@ def test_the_engine_decodes_up_to_the_quiet_moment(slow_engine, monkeypatch):
     segments, _info = engine.transcribe(_quiet_at(_loud(600), 304.0), language="en")
     assert len(list(segments)) == 4
     assert decoded == pytest.approx([304.0, 296.0], abs=0.3)
+
+
+WORDS = [(at * 0.5, at * 0.5 + 0.5) for at in range(1200)]  # 600 s of speech without any pause
+
+
+def _hear(audio, _config, size=8):
+    """A decoder that knows the words whole; one that is cut comes out as "?"."""
+    begin, stop = audio[0], audio[-1] + 1 / RATE
+    heard = [(number, start, end) for number, (start, end) in enumerate(WORDS) if end > begin + 1e-3 and start < stop - 1e-3]
+    lines = [heard[at:][:size] for at in range(0, len(heard), size)]
+    chunks = []
+    for line in lines:
+        text = " ".join(str(n) if start > begin - 1e-3 and end < stop + 1e-3 else "?" for n, start, end in line)
+        chunks.append(SimpleNamespace(start_ts=max(line[0][1] - begin, 0.0), end_ts=min(line[-1][2], stop) - begin, text=text))
+    return SimpleNamespace(chunks=chunks, words=None, language="en")
+
+
+@pytest.mark.parametrize("pace", [0.0, A310])
+@pytest.mark.parametrize("clips", [None, [0.0, 600.0]])
+def test_every_word_is_heard_whole_in_speech_without_a_pause(monkeypatch, pace, clips):
+    """The audio is its own clock, so the decoder knows which words a cut went through."""
+    audio = np.arange(600 * RATE, dtype=np.float64) / RATE
+    monkeypatch.setattr(intel_engine.intel_window_pad, "generate", lambda _pipeline, part, config: _hear(part, config))
+    monkeypatch.setattr(intel_engine.intel_pace, "measured", lambda *_args: pace)
+    monkeypatch.setattr(intel_engine.IntelWhisperEngine, "_prepare_transcription_audio", lambda _self, samples: samples)
+    engine = intel_engine.IntelWhisperEngine.__new__(intel_engine.IntelWhisperEngine)
+    engine.pipeline = object()
+    monkeypatch.setattr(engine, "_get_speech_ts_safe", lambda *_args, **_kwargs: (None, [{"start": 0.0, "end": 600.0}]))
+    monkeypatch.setattr(engine, "prepare_gen_config", lambda *_args, **_kwargs: SimpleNamespace(num_beams=1))
+    segments, _info = engine.transcribe(audio, language="en", **({"clip_timestamps": clips} if clips else {}))
+    assert " ".join(line.text for line in segments).split() == [str(n) for n in range(1200)]
+
+
+def test_a_line_is_kept_when_holding_it_back_would_not_move_on():
+    lines = [SimpleNamespace(start=300.0, end=305.0), SimpleNamespace(start=305.0, end=360.0)]
+    assert intel_pace.hold_back(lines, 300.0, True) == (lines, None)
+    assert intel_pace.hold_back(lines, 290.0, True) == (lines[:1], 305.0)
+    assert intel_pace.hold_back(lines, 290.0, False) == (lines, None)

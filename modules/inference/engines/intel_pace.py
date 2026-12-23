@@ -8,7 +8,9 @@ it. The time each decode takes is measured, and the next ones are cut to stay fa
 limit. A device that decodes faster than half of real time keeps its whole chunks.
 
 A chunk ends in a silence the VAD found. Speech without one was cut at a fixed second, through a
-word, which came out wrong on both sides. Such an edge now moves to the quietest moment nearby.
+word, which came out wrong on both sides. Such an edge moves to the quietest moment nearby. Fast
+speech may not have one, so the end of that decode is open: its last line, which may be cut, is held
+back, and the next decode starts where the line before it ended and hears those words whole.
 """
 
 from __future__ import annotations
@@ -24,6 +26,8 @@ SAMPLE_RATE = 16000
 WINDOW_SEC = 30.0
 #: Shorter decodes would give the model too little context.
 SHORTEST_SEC = 60.0
+#: A line is held back only when the lines before it cover this much, so that decoding moves on.
+PROGRESS_SEC = 10.0
 #: How far a cut may move to find a quiet moment, and how long that moment is.
 _REACH = 5 * SAMPLE_RATE
 _MOMENT = SAMPLE_RATE // 5
@@ -57,6 +61,36 @@ def quiet_spans(audio: Any, spans: list[tuple[float, float]], clips: list[float]
     """``spans`` with the edges inside a clip moved to a quiet moment. A clip's own edges stay."""
     edges = {at: _moved(audio, start, at, _clip_end(clips, at)) for start, at in spans}
     return [(edges.get(start, start), edges[end]) for start, end in spans]
+
+
+def point_blocks(audio: Any, points: list[float], speech: list[dict]) -> list[tuple[float, float, bool]]:
+    """``(start, end, open_end)`` for each chunk between ``points``; an end inside speech is open."""
+    quiet = quiet_points(audio, points, speech)
+    opened = [*(_in_speech(at, speech) for at in points[1:-1]), False]
+    return list(zip(quiet[:-1], quiet[1:], opened, strict=True))
+
+
+def span_blocks(audio: Any, spans: list[tuple[float, float]], clips: list[float]) -> list[tuple[float, float, bool]]:
+    """The same for decodes by clip; the end of a clip, or of the audio, is never open."""
+    last = len(spans) - 1
+    opened = [index < last and _clip_end(clips, end) != end for index, (_, end) in enumerate(spans)]
+    return [(*span, is_open) for span, is_open in zip(quiet_spans(audio, spans, clips), opened, strict=True)]
+
+
+def earlier(start: float, resume: float | None) -> float:
+    """Where a decode starts: at a held back line when there is one."""
+    return start if resume is None else min(start, resume)
+
+
+def hold_back(lines: list, start: float, open_end: bool) -> tuple[list, float | None]:
+    """``(lines to deliver, where the next decode starts)``; ``None`` when nothing is held back."""
+    if not open_end or not lines:
+        return lines, None
+    *kept, cut = lines
+    resume = kept[-1].end if kept else cut.start
+    if resume - start < PROGRESS_SEC:
+        return lines, None
+    return kept, resume
 
 
 def _clip_end(clips: list[float], at: float) -> float:
