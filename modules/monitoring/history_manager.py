@@ -22,6 +22,7 @@ from modules.monitoring.history_helpers import (
     backfill_single_task_filename,
     backfill_single_task_request_json,
     backfill_task_filenames,
+    compute_elapsed_fields,
     iter_unique_legacy_paths,
     merge_legacy_analytics,
     new_stats_payload,
@@ -116,7 +117,7 @@ def _load_primary_history_entries() -> Optional[List[Dict[str, Any]]]:
 
 
 def _load_legacy_history_entries() -> Optional[Tuple[str, List[Dict[str, Any]]]]:
-    legacy_path = _find_legacy_file(LEGACY_HISTORY_FILES, HISTORY_FILE)
+    legacy_path = _legacy_history_path()
     if not legacy_path:
         return None
 
@@ -126,6 +127,18 @@ def _load_legacy_history_entries() -> Optional[Tuple[str, List[Dict[str, Any]]]]
 
     legacy_entries = [entry for entry in legacy_loaded if isinstance(entry, dict)]
     return legacy_path, legacy_entries
+
+
+def _legacy_history_path() -> Optional[str]:
+    return None if _was_damaged(HISTORY_FILE) else _find_legacy_file(LEGACY_HISTORY_FILES, HISTORY_FILE)
+
+
+def _was_damaged(path: str) -> bool:
+    """A kept damaged copy means the legacy file was imported long ago and is older than what was lost."""
+    try:
+        return bool(io_utils.damaged_copies(path))
+    except OSError:
+        return False  # an unlistable directory must not hide a history that can be read
 
 
 def _find_legacy_file(candidates: List[str], current_file: str) -> Optional[str]:
@@ -150,6 +163,21 @@ def ensure_analytics_loaded() -> None:
         module.STATS_CACHE = None
         if _analytics_cache_needs_rebuild(module.ANALYTICS_CACHE):
             _rebuild_and_persist_analytics(module)
+            _drop_rebuilt()
+        _count_waiting(module.ANALYTICS_CACHE)
+
+
+def _drop_rebuilt() -> None:
+    """The rebuild counted the completed tasks that wait: they entered the history first."""
+    UNCOUNTED[:] = [task for task in UNCOUNTED if task.get("status") != "completed"]
+
+
+def _count_waiting(cache: Dict[str, Any]) -> None:
+    if not UNCOUNTED:
+        return
+    while UNCOUNTED:
+        _count_task(cache, UNCOUNTED.pop(0))
+    _persist_analytics_cache(cache)
 
 
 def _load_analytics_cache_from_disk() -> Dict[str, Any]:
@@ -283,7 +311,7 @@ def rebuild_analytics_from_history() -> None:
 def _accumulate_task_into_daily_cache(new_cache: Dict[str, Any], task: Dict[str, Any]) -> None:
     if task.get("status") != "completed":
         return
-    duration = float(task.get("video_duration", 0.0))
+    duration = float(task.get("video_duration") or 0.0)
     date_str = _extract_task_date(task)
     category = categorize_task(task)
     day_data = _ensure_daily_bucket(new_cache, date_str)
@@ -324,15 +352,13 @@ def update_analytics(task_data: Dict[str, Any]) -> None:
     Updates the persistent analytics stats with a completed task's duration.
     """
     try:
-        ensure_analytics_loaded()
         module = sys.modules[__name__]
         with ANALYTICS_LOCK:
+            ensure_analytics_loaded()
             UNCOUNTED.append(task_data)
             if module.ANALYTICS_CACHE is None:
                 return
-            while UNCOUNTED:
-                _count_task(module.ANALYTICS_CACHE, UNCOUNTED.pop(0))
-            _persist_analytics_cache(module.ANALYTICS_CACHE)
+            _count_waiting(module.ANALYTICS_CACHE)
 
         # Invalidate stats cache
         module.STATS_CACHE = None
@@ -342,7 +368,7 @@ def update_analytics(task_data: Dict[str, Any]) -> None:
 
 
 def _count_task(cache: Dict[str, Any], task_data: Dict[str, Any]) -> None:
-    dur = float(task_data.get("video_duration", 0.0))
+    dur = float(task_data.get("video_duration") or 0.0)
     day_data = _ensure_daily_bucket(cache, _analytics_date_for_task(task_data))
     _ensure_daily_categories(day_data)
     for bucket in (day_data, day_data[categorize_task(task_data)]):
@@ -360,10 +386,10 @@ def _analytics_date_for_task(task_data: Dict[str, Any]) -> str:
 def log_completed_task(task_data: Dict[str, Any]) -> None:
     """Add a finished task to the history and the statistics, and save both."""
     try:
-        ensure_analytics_loaded()  # first: a rebuild from the history would count this task too
+        _prepare_analytics()  # first: a rebuild from the history would count this task too
         ensure_loaded()
         _ensure_completion_timestamp(task_data)
-        _compute_elapsed_fields(task_data)
+        compute_elapsed_fields(task_data)
         backfill_single_task_filename(task_data)
         backfill_single_task_request_json(task_data)
         _update_log_count(task_data)
@@ -395,46 +421,17 @@ def _remember(history_entry: Dict[str, Any]) -> None:
     flush_history()
 
 
+def _prepare_analytics() -> None:
+    """Statistics that cannot be prepared must not keep the task out of the history."""
+    try:
+        ensure_analytics_loaded()
+    except (AttributeError, KeyError, ValueError, TypeError) as e:
+        logger.exception("[Analytics] Failed to prepare the statistics: %s", e)
+
+
 def _ensure_completion_timestamp(task_data: Dict[str, Any]) -> None:
     if "completed_at" not in task_data:
         task_data["completed_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-
-def _compute_elapsed_fields(task_data: Dict[str, Any]) -> None:
-    start_time = task_data.get("start_time", time.time())
-    start_active = task_data.get("start_active")
-    total_elapsed = round(time.time() - start_time, 2)
-    task_data["total_elapsed_sec"] = total_elapsed
-
-    perf_queue = _extract_perf_queue_seconds(task_data)
-    if perf_queue is not None:
-        _set_elapsed_from_queue(task_data, total_elapsed, perf_queue)
-        return
-    if start_active is not None:
-        _set_elapsed_from_start_active(task_data, start_time, start_active, total_elapsed)
-        return
-    task_data["queue_elapsed_sec"] = total_elapsed
-    task_data["active_elapsed_sec"] = 0.0
-
-
-def _extract_perf_queue_seconds(task_data: Dict[str, Any]) -> Optional[float]:
-    perf = (task_data.get("result") or {}).get("performance", {}) or (task_data.get("response_json") or {}).get("performance", {})
-    value = perf.get("queue_sec")
-    if value is None:
-        return None
-    return float(value)
-
-
-def _set_elapsed_from_queue(task_data: Dict[str, Any], total_elapsed: float, perf_queue: float) -> None:
-    queue_elapsed = round(perf_queue, 2)
-    task_data["queue_elapsed_sec"] = queue_elapsed
-    task_data["active_elapsed_sec"] = round(max(0.0, total_elapsed - queue_elapsed), 2)
-
-
-def _set_elapsed_from_start_active(task_data: Dict[str, Any], start_time: float, start_active: float, total_elapsed: float) -> None:
-    queue_elapsed = round(start_active - start_time, 2)
-    task_data["queue_elapsed_sec"] = queue_elapsed
-    task_data["active_elapsed_sec"] = round(max(0.0, total_elapsed - queue_elapsed), 2)
 
 
 def _update_log_count(task_data: Dict[str, Any]) -> None:

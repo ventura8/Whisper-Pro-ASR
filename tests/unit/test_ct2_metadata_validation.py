@@ -100,3 +100,15 @@ def test_unreadable_weights_never_purged(tmp_path: Path, monkeypatch: pytest.Mon
         faster_whisper_engine.FasterWhisperEngine("small", device="cpu", download_root=str(tmp_path))
     purge.assert_not_called()
     load.assert_called_once()
+
+
+def test_a_local_folder_is_checked_and_not_downloaded(tmp_path: Path) -> None:
+    """It is no repository id, and a failed download would also stop the assets after it."""
+    folder = tmp_path / "nemo-parakeet-companion"
+    folder.mkdir()
+    config = SimpleNamespace(MODEL_ID=str(folder), CT2_CACHE_DIR=str(tmp_path / "whisper"))
+    with mock.patch.object(model_provisioning, "ensure_ct2_whisper") as download:
+        assert model_provisioning._ct2_provisioner(config, "FASTER-WHISPER")() is False
+        _write_bundle(folder)
+        assert model_provisioning._ct2_provisioner(config, "FASTER-WHISPER")() is True
+    download.assert_not_called()

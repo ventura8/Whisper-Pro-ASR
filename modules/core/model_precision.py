@@ -196,12 +196,13 @@ def _precision_from_name(model_dir: str) -> str:
     export's name answers for it.
     """
     names = os.path.basename(os.path.normpath(model_dir))
-    if _is_default_ov_dir(model_dir):
+    if is_default_ov_dir(model_dir):
         names = f"{names} {model_provisioning.OV_MODEL_ID}"
     return next((hint for hint in _NAME_HINTS if hint in names.lower()), "unverified")
 
 
-def _is_default_ov_dir(model_dir: str) -> bool:
+def is_default_ov_dir(model_dir: str) -> bool:
+    """Whether this service provisions the directory, as opposed to a model the operator supplied."""
     defaults = (config.OV_CACHE_MODEL_DIR, config.OV_MODEL_PATH, config.OV_MODEL_BAKED, config.OV_MODEL_LEGACY)
     return os.path.normpath(model_dir) in {os.path.normpath(str(path)) for path in defaults}
 

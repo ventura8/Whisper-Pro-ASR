@@ -9,7 +9,7 @@ Operators opt out in either of two ways:
 
 - **Environment**: `SENTRY_ENABLED=false` (also `0`, `no`, `off`). This also locks the dashboard switch off.
 - **Dashboard**: Settings → *Crash reporting & usage analytics* switch → *Save Configuration*. The choice takes effect
-  immediately and is saved in `STATE_DIR/sentry_preference.json`, so it survives restarts. Changing it needs the admin key
+  immediately and is saved in `STATE_DIR/sentry_preference.json`, so it survives restarts. A saved file that cannot be read counts as an opt-out. Changing it needs the admin key
   like every other setting (`POST /system/settings` with `{"crash_reporting_enabled": false}`).
 
 The test image (`Dockerfile.test`) and the test suite set `SENTRY_ENABLED=false` and `LOGTAIL_ENABLED=false`, so tests and CI never report.

@@ -177,6 +177,8 @@ def _detect_on_whole_file(audio_path, model_manager):
     input_flags = getattr(utils.THREAD_CONTEXT, "input_flags", None)
     if not input_flags:
         return model_manager.run_language_detection(audio_path)
+    if os.path.exists(audio_path) and os.path.getsize(audio_path) < 2:
+        raise ValueError("The uploaded PCM audio holds no complete sample.")
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False, dir=config.get_temp_dir()) as wav:
         wav_path = wav.name
     try:
@@ -191,7 +193,8 @@ def _start_of_pcm_command(source: str, input_flags: list[str], output: str) -> l
     """The detector hears the first 30 seconds of speech, so a film's upload is not converted whole."""
     return [
         *("ffmpeg", "-y", "-threads", str(config.FFMPEG_THREADS), "-loglevel", "error"),
-        *("-t", str(FALLBACK_SEC), *input_flags, "-i", source, *utils.STANDARD_AUDIO_FLAGS, output),
+        *("-t", str(FALLBACK_SEC), *input_flags, "-i", source),
+        *("-af", utils.STANDARD_NORMALIZATION_FILTERS, *utils.STANDARD_AUDIO_FLAGS, output),
     ]
 
 

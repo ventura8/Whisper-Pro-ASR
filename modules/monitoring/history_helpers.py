@@ -3,6 +3,7 @@
 import math
 import ntpath
 import os
+import time
 from typing import Any, Dict, Optional
 
 from modules.api.support.local_path import extract_path_from_mapping_keys, normalize_bazarr_request_params
@@ -325,3 +326,41 @@ def truncate_large_segments(task_data: dict) -> None:
         "segments_total_count": len(segments),
         "segments_truncated": True,
     }
+
+
+def compute_elapsed_fields(task_data: Dict[str, Any]) -> None:
+    """Split a finished task's duration into waiting and working."""
+    start_time = task_data.get("start_time", time.time())
+    start_active = task_data.get("start_active")
+    total_elapsed = round(time.time() - start_time, 2)
+    task_data["total_elapsed_sec"] = total_elapsed
+
+    perf_queue = _extract_perf_queue_seconds(task_data)
+    if perf_queue is not None:
+        _set_elapsed_from_queue(task_data, total_elapsed, perf_queue)
+        return
+    if start_active is not None:
+        _set_elapsed_from_start_active(task_data, start_time, start_active, total_elapsed)
+        return
+    task_data["queue_elapsed_sec"] = total_elapsed
+    task_data["active_elapsed_sec"] = 0.0
+
+
+def _extract_perf_queue_seconds(task_data: Dict[str, Any]) -> Optional[float]:
+    perf = (task_data.get("result") or {}).get("performance", {}) or (task_data.get("response_json") or {}).get("performance", {})
+    value = perf.get("queue_sec")
+    if value is None:
+        return None
+    return float(value)
+
+
+def _set_elapsed_from_queue(task_data: Dict[str, Any], total_elapsed: float, perf_queue: float) -> None:
+    queue_elapsed = round(perf_queue, 2)
+    task_data["queue_elapsed_sec"] = queue_elapsed
+    task_data["active_elapsed_sec"] = round(max(0.0, total_elapsed - queue_elapsed), 2)
+
+
+def _set_elapsed_from_start_active(task_data: Dict[str, Any], start_time: float, start_active: float, total_elapsed: float) -> None:
+    queue_elapsed = round(start_active - start_time, 2)
+    task_data["queue_elapsed_sec"] = queue_elapsed
+    task_data["active_elapsed_sec"] = round(max(0.0, total_elapsed - queue_elapsed), 2)

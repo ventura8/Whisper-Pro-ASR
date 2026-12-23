@@ -9,7 +9,7 @@ from typing import Any, List, Optional, Tuple
 
 import numpy as np
 
-from modules.core import config, model_integrity, model_provisioning, utils
+from modules.core import config, model_integrity, model_precision, model_provisioning, utils
 from modules.inference.engines import intel_cpu_fallback, intel_timing, intel_window_pad, intel_words
 from modules.inference.engines.base import decoded_together
 from modules.inference.pipeline import vad
@@ -24,6 +24,12 @@ _VAD_FAILURE_SENTINEL = object()
 # One Whisper encoder window. Language ID reads the language token from a single window,
 # which is also what the faster-whisper and openai-whisper engines see.
 _LANGUAGE_ID_WINDOW_SAMPLES = 30 * 16000
+
+
+def _is_own_corrupted_dir(model_path: str) -> bool:
+    if not (model_precision.is_default_ov_dir(model_path) and os.path.isdir(model_path)):
+        return False
+    return not model_integrity.verify_openvino_model_dir(model_path)
 
 
 def find_split_points(audio_len_sec: float, speech_ts: List[dict], target_chunk_len: float = 300.0) -> List[float]:
@@ -193,9 +199,10 @@ class IntelWhisperEngine:
 
         Purging deletes the directory, so a retry that skipped the re-provision could only
         fail with "path does not exist" -- a bounded retry guaranteed to spend an attempt and
-        bury the real initialization error under a less informative one.
+        bury the real initialization error under a less informative one. The operator's own
+        directory is left alone: it can hold other files, and the download is another model.
         """
-        if not os.path.isdir(model_path) or model_integrity.verify_openvino_model_dir(model_path):
+        if not _is_own_corrupted_dir(model_path):
             return False
         if not model_integrity.purge_corrupted_path(model_path, description=f"OpenVINO model ({model_path})"):
             return False

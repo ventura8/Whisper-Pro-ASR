@@ -124,7 +124,7 @@ def test_closing_separation_stream_aborts_the_manager_yield_callback(fake_manage
     stream = preprocessing_worker._separate("test:0", "/tmp/cancel.wav")
 
     assert next(stream)["event"] == "tick"
-    assert fake_manager.started.is_set()
+    assert fake_manager.started.wait(10)
     closer = real_threading.Thread(target=stream.close, daemon=True)
     closer.start()
     assert abort_set.wait(timeout=1)

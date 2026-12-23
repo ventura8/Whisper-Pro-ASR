@@ -259,13 +259,14 @@ def test_faster_whisper_engine_retry_failure_reraises(tmp_path):
     assert not fake_model_dir.exists()
 
 
-def test_faster_whisper_engine_local_path_purges_without_retry(tmp_path):
+def test_faster_whisper_engine_local_path_purges_without_retry(tmp_path, monkeypatch):
     mock_faster_whisper = mock.MagicMock()
     mock_faster_whisper.WhisperModel.side_effect = RuntimeError("Local model file corrupted")
 
     corrupt_local_dir = tmp_path / "corrupt_local_dir"
     corrupt_local_dir.mkdir()
     (corrupt_local_dir / "model.bin").write_bytes(b"corrupt")
+    monkeypatch.setattr(engine_factory.config, "CT2_CACHE_DIR", str(corrupt_local_dir))
 
     with mock.patch("importlib.import_module", return_value=mock_faster_whisper):
         with pytest.raises(RuntimeError, match="Local model file corrupted"):

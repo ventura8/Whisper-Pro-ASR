@@ -5,19 +5,20 @@ that cannot be parsed is moved aside instead of being treated as empty, because 
 would replace it. A save reaches the disk before it takes the old file's place.
 """
 
-import glob
+import errno
 import json
 import logging
 import os
 import threading
 import time
-from contextlib import suppress
 from typing import Any, Optional
 
 from modules.monitoring import handled
 
 logger = logging.getLogger(__name__)
 _DAMAGED = ".damaged-"
+#: How a system says that it cannot open or sync a directory: Windows, and some network shares.
+_NO_DIRECTORY_SYNC = {errno.EACCES, errno.EPERM, errno.EISDIR, errno.EINVAL, errno.ENOTSUP, errno.ENOSYS}
 
 #: Held while a file is moved aside or replaced, so neither acts on what the other just changed.
 _FILES_LOCK = threading.RLock()
@@ -107,6 +108,7 @@ def keep_damaged(path: str, version: Optional[tuple[int, int, int]] = None) -> b
             os.replace(path, kept)
         except FileNotFoundError:
             return False
+        _sync_directory(os.path.dirname(path) or ".")
     logger.error("[Storage] %s could not be used. It is kept as %s", path, os.path.basename(kept))
     return True
 
@@ -131,19 +133,32 @@ def put_in_place(temporary: str, path: str) -> None:
 
 
 def _sync_directory(directory: str) -> None:
-    """Make a rename survive a power cut. Not every system can open or sync a directory."""
-    with suppress(OSError):
+    """Make a rename survive a power cut. A failing disk raises, so the save is not taken as done."""
+    try:
         handle = os.open(directory, os.O_RDONLY)
         try:
             os.fsync(handle)
         finally:
             os.close(handle)
+    except OSError as exc:
+        if exc.errno not in _NO_DIRECTORY_SYNC:
+            raise
 
 
 def remove_damaged(path: str) -> None:
     """Delete the kept copies of ``path``, when the user clears that data."""
-    for kept in glob.glob(f"{glob.escape(path)}{_DAMAGED}*"):
+    for kept in damaged_copies(path):
         os.remove(kept)
+
+
+def damaged_copies(path: str) -> list[str]:
+    """The kept copies of ``path``. A directory that cannot be listed raises: "none" would be a guess."""
+    folder, name = os.path.split(path)
+    try:
+        names = os.listdir(folder or ".")
+    except FileNotFoundError:
+        return []
+    return [os.path.join(folder, found) for found in names if found.startswith(f"{name}{_DAMAGED}")]
 
 
 def save_json(path: str, data: Any) -> None:

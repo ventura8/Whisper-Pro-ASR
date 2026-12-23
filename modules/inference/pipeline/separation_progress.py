@@ -40,7 +40,8 @@ from modules.core import file_lease
 logger = logging.getLogger(__name__)
 
 #: Names the stems kept across a pause, so the stale-file purge can find those of a dead worker.
-KEPT_PREFIX = "uvr-part-"
+#: The temporary directory can be shared, so it carries the service's name.
+KEPT_PREFIX = "whisper-pro-asr-uvr-part-"
 
 #: New work a resumed attempt does before it can be paused again.
 MIN_NEW_WORK_SEC = 10.0
@@ -119,12 +120,13 @@ class Progress:
         return stems is not None and all(os.path.exists(stem) for stem in stems)
 
     def _keep_chunks(self) -> None:
-        for key, stems in list(self._chunks.items()):
+        kept = {}
+        for key, stems in self._chunks.items():
             try:
-                self._chunks[key] = [self._keep(stem) for stem in stems]
+                kept[key] = [self._keep(stem) for stem in stems]
             except OSError as exc:
                 logger.warning("[UVR] A finished chunk could not be kept and will be separated again: %s", exc)
-                del self._chunks[key]
+        self._chunks = kept
 
     def _keep(self, stem: str) -> str:
         if stem in self._kept:
@@ -194,7 +196,7 @@ def _identity(source: str) -> tuple:
     try:
         stat = os.stat(source)
     except OSError:
-        return (source,)
+        return (source, 0, 0)
     return (source, stat.st_mtime_ns, stat.st_size)
 
 

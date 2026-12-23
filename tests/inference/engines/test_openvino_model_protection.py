@@ -10,6 +10,7 @@ import os
 from unittest import mock
 
 from modules.core import model_integrity
+from modules.inference.engines import faster_whisper_engine
 from modules.inference.engines.faster_whisper_engine import FasterWhisperEngine, LoadOptions
 
 OV_FILES = {
@@ -56,11 +57,21 @@ def test_purge_local_dir_spares_openvino_model(tmp_path):
     assert os.path.exists(os.path.join(model_dir, "openvino_encoder_model.xml"))
 
 
-def test_purge_local_dir_still_removes_corrupt_ct2_dir(tmp_path):
+def test_the_operators_own_directory_is_never_purged(tmp_path):
+    """ASR_MODEL can name any folder, with anything else in it."""
+    folder = tmp_path / "my-models"
+    folder.mkdir()
+    (folder / "notes.txt").write_text("mine")
+    FasterWhisperEngine.__new__(FasterWhisperEngine)._purge_corrupted_local_dir(str(folder), RuntimeError("boom"))
+    assert (folder / "notes.txt").exists()
+
+
+def test_purge_local_dir_still_removes_corrupt_ct2_dir(tmp_path, monkeypatch):
     """The protection must not disarm the purge for a genuinely corrupt CT2 directory."""
     corrupt = tmp_path / "whisper"
     corrupt.mkdir()
     (corrupt / "config.json").write_text("{}")
+    monkeypatch.setattr(faster_whisper_engine.config, "CT2_CACHE_DIR", str(corrupt))
 
     engine = FasterWhisperEngine.__new__(FasterWhisperEngine)
     engine._purge_corrupted_local_dir(str(corrupt), RuntimeError("boom"))

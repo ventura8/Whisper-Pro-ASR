@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 from unittest import mock
 
@@ -254,13 +255,23 @@ def test_a_resumed_attempt_cannot_be_paused_before_it_added_something(monkeypatc
 def test_the_worker_continues_a_cancelled_separation(film, monkeypatch):
     """Through the worker's own stream: closed in the middle, then asked again."""
     monkeypatch.setattr(preprocessing_worker, "_HEARTBEAT_SEC", 0.001)
-    model = _Model(lambda: separation_progress.time.sleep(0.01))
+    reached, release = threading.Event(), threading.Event()
+
+    def hold_at_the_twelfth():
+        if model.ran == 12:
+            reached.set()
+            assert release.wait(10)
+
+    model = _Model(hold_at_the_twelfth)
     monkeypatch.setitem(preprocessing_worker._MANAGERS, "u", _Manager(_Separator(model)))
     stream = preprocessing_worker._separate("u", film)
-    while model.ran < 12:
+    while not reached.is_set():
         assert next(stream)["event"] == "tick"
+    cancelled = threading.Timer(0.2, release.set)  # close() asks for the stop, then waits for the step
+    cancelled.start()
     stream.close()
-    assert model.ran < STEPS
+    cancelled.join()
+    assert model.ran == 12
 
     events = list(preprocessing_worker._separate("u", film))
 
@@ -276,22 +287,19 @@ def test_an_in_process_separation_is_unchanged(film):
     assert model.run_model == run_model
 
 
-def test_match_mode_is_not_a_step():
+def test_match_mode_is_not_a_step(monkeypatch):
     """It runs no model, and its output for the same audio differs."""
     model = _Model(lambda: None)
-    separation_progress._CURRENT.progress = separation_progress.Progress()
-    try:
-        separation_progress.remember_steps(_Separator(model))
-        audio = _Tensor(np.ones(4, dtype=np.float32))
-        assert model.run_model(audio)[0] == 0.5
-        assert model.run_model(audio, is_match_mix=True)[0] == 1.0
-    finally:
-        separation_progress._CURRENT.progress = None
+    monkeypatch.setattr(separation_progress._CURRENT, "progress", separation_progress.Progress(), raising=False)
+    separation_progress.remember_steps(_Separator(model))
+    audio = _Tensor(np.ones(4, dtype=np.float32))
+    assert model.run_model(audio)[0] == 0.5
+    assert model.run_model(audio, is_match_mix=True)[0] == 1.0
 
 
 def test_a_missing_source_is_known_by_name():
     """The separation itself reports the missing file."""
-    assert separation_progress._identity("/no/such/file") == ("/no/such/file",)
+    assert separation_progress._identity("/no/such/file") == ("/no/such/file", 0, 0)
 
 
 def test_a_retry_after_a_failure_does_not_use_the_deleted_chunks(film):

@@ -124,11 +124,12 @@ def test_a_failing_client_close_still_turns_reporting_off(monkeypatch: pytest.Mo
     assert error_reporting.is_enabled() is False
 
 
-@pytest.mark.parametrize("content", ["not json", "[]", '{"enabled": "yes"}'])
-def test_unreadable_preference_keeps_the_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str) -> None:
+@pytest.mark.parametrize("content", ["not json", "[]"])
+def test_a_choice_that_cannot_be_read_may_be_an_opt_out(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str) -> None:
     monkeypatch.delenv("SENTRY_ENABLED")
+    assert error_reporting.wanted() is True, "never saved"
     (tmp_path / "sentry_preference.json").write_text(content)
-    assert error_reporting.wanted() is True
+    assert error_reporting.wanted() is False
 
 
 def test_a_failed_save_still_turns_reporting_off_and_keeps_the_old_choice(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

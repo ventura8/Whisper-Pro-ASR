@@ -41,6 +41,14 @@ def test_only_the_start_of_raw_pcm_becomes_a_wav(manager, tmp_path, monkeypatch)
     assert not os.path.exists(path)
 
 
+def test_an_upload_without_a_sample_is_the_callers_error(manager, tmp_path):
+    """Half a sample cannot be decoded; ValueError is what the routes answer with a 400."""
+    upload = tmp_path / "upload.pcm"
+    upload.write_bytes(b"a")
+    with pytest.raises(ValueError, match="no complete sample"):
+        language_detection.run_voting_detection(str(upload), manager)
+
+
 def test_a_failed_conversion_is_the_services_error(manager):
     """A full disk is not the caller's fault, so it is no ValueError, which the routes answer with a 400."""
     failure = process_exec.CommandExecutionError(["ffmpeg"], 1, "No space left on device")

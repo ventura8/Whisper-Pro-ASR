@@ -316,13 +316,15 @@ def _preference_path() -> str:
 
 
 def _read_preference() -> bool:
-    """The dashboard switch; True (reporting on) when it was never saved or cannot be read."""
+    """The dashboard switch; on when it was never saved. One that cannot be read may be an opt-out, so it is off."""
     path = _preference_path()
     try:
         with open(path, encoding="utf-8") as handle:
             return json.load(handle).get("enabled", True) is not False
-    except (OSError, ValueError, AttributeError):
+    except FileNotFoundError:
         return True
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _write_preference(enabled: bool) -> None:

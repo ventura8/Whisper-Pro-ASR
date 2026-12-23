@@ -1,6 +1,9 @@
 """Hard rule (AGENTS.md): the task history and the statistics are never lost."""
 
+import contextlib
+import errno
 import json
+import os
 import threading
 
 import pytest
@@ -139,10 +142,11 @@ def test_statistics_answer_when_the_damaged_file_cannot_be_moved(state, monkeypa
     assert _kept(state, "analytics_stats.json") == ["{"]
 
 
-def test_the_temporary_cleanup_does_not_follow_a_link(state, monkeypatch, tmp_path_factory):
+def test_the_temporary_cleanup_does_not_follow_a_link(state, monkeypatch, tmp_path):
     history = state / "task_history.json"
     history.write_text("[]", encoding="utf-8")
-    temporary = tmp_path_factory.mktemp("temporary")
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
     (temporary / "preprocessing").symlink_to(state, target_is_directory=True)
     monkeypatch.setattr(utils_helpers.config, "get_temp_dir", lambda: str(temporary))
     utils_helpers.purge_temporary_assets()
@@ -239,3 +243,95 @@ def test_an_upgrade_counts_the_first_finished_task_once(state):
     history_manager.log_completed_task({"task_id": "new", "status": "completed", "result": {}, "video_duration": 5})
     stored = json.loads((state / "analytics_stats.json").read_text(encoding="utf-8"))
     assert [day["count"] for day in stored.values() if isinstance(day, dict)] == [1]
+
+
+def _unreadable_statistics(monkeypatch, *durations):
+    """Finish tasks while the statistics file cannot be read."""
+    with monkeypatch.context() as patch:
+
+        def refuse(*_args):
+            raise PermissionError("no access")
+
+        patch.setattr(io_utils, "load_json_dict_file", lambda *_args, **_kwargs: refuse())
+        for number, duration in enumerate(durations):
+            history_manager.log_completed_task({"task_id": f"w{number}", "status": "completed", "result": {}, "video_duration": duration})
+
+
+def _counted(state):
+    stored = json.loads((state / "analytics_stats.json").read_text(encoding="utf-8"))
+    return [(day["count"], day["duration"]) for day in stored.values() if isinstance(day, dict)]
+
+
+def test_waiting_tasks_are_counted_as_soon_as_the_statistics_are_read(state, monkeypatch):
+    """Looking at the dashboard is enough, and it is saved, so a restart cannot lose them."""
+    (state / "analytics_stats.json").write_text('{"__schema_version__": 2}', encoding="utf-8")
+    _unreadable_statistics(monkeypatch, 7)
+    history_manager.get_analytics_data()
+    assert _counted(state) == [(1, 7.0)]
+
+
+def test_waiting_tasks_are_not_counted_again_after_a_rebuild(state, monkeypatch):
+    (state / "analytics_stats.json").write_text("{}", encoding="utf-8")
+    _unreadable_statistics(monkeypatch, 7)
+    history_manager.log_completed_task({"task_id": "b", "status": "completed", "result": {}, "video_duration": 5})
+    assert _counted(state) == [(2, 12.0)]
+
+
+def test_statistics_that_cannot_be_prepared_do_not_cost_the_task(state, monkeypatch):
+    def fail(_module):
+        raise TypeError("bad entry")
+
+    (state / "analytics_stats.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(history_manager, "_rebuild_and_persist_analytics", fail)
+    history_manager.log_completed_task({"task_id": "new", "status": "completed", "result": {}})
+    assert [task["task_id"] for task in json.loads((state / "task_history.json").read_text(encoding="utf-8"))] == ["new"]
+
+
+def test_an_old_task_without_a_duration_does_not_stop_the_rebuild(state):
+    (state / "analytics_stats.json").write_text("{}", encoding="utf-8")
+    old = {"task_id": "old", "status": "completed", "completed_at": "2026-12-01 10:00:00", "video_duration": None}
+    (state / "task_history.json").write_text(json.dumps([old]), encoding="utf-8")
+    history_manager.ensure_analytics_loaded()
+    assert _counted(state) == [(1, 0.0)]
+
+
+def test_kept_copies_that_cannot_be_listed_are_not_reported_as_deleted(state, monkeypatch):
+    def refuse(_directory):
+        raise PermissionError("not listable")
+
+    monkeypatch.setattr(io_utils.os, "listdir", refuse)
+    with pytest.raises(PermissionError):
+        io_utils.remove_damaged(str(state / "task_history.json"))
+
+
+def test_a_damaged_history_is_not_replaced_by_an_older_one(state, monkeypatch):
+    """The file from before the move to STATE_DIR was imported once, long ago."""
+    legacy = state / "legacy.json"
+    legacy.write_text('[{"task_id": "ancient"}]', encoding="utf-8")
+    monkeypatch.setattr(history_manager, "LEGACY_HISTORY_FILES", [str(legacy)])
+    (state / "task_history.json").write_text("[", encoding="utf-8")
+    assert history_manager.get_history() == []
+    assert history_manager.get_history() == []
+
+
+def test_both_renames_reach_the_disk_in_order(state, monkeypatch):
+    """The damaged copy first: a power cut between the two must not lose it."""
+    steps = []
+    replace, sync = os.replace, io_utils._sync_directory
+    monkeypatch.setattr(io_utils.os, "replace", lambda old, new: (steps.append(os.path.basename(new)[:21]), replace(old, new)))
+    monkeypatch.setattr(io_utils, "_sync_directory", lambda folder: (steps.append("sync"), sync(folder)))
+    path = state / "history.json"
+    path.write_text("[", encoding="utf-8")
+    assert io_utils.keep_damaged(str(path))
+    io_utils.save_json(str(path), [])
+    assert steps == ["history.json.damaged-", "sync", "history.json", "sync"]
+
+
+@pytest.mark.parametrize("code, raised", [(errno.EIO, True), (errno.ENOSPC, True), (errno.EINVAL, False), (errno.EACCES, False)])
+def test_only_a_system_without_directory_sync_is_excused(state, monkeypatch, code, raised):
+    def fail(_handle):
+        raise OSError(code, "sync")
+
+    monkeypatch.setattr(io_utils.os, "fsync", fail)
+    with pytest.raises(OSError) if raised else contextlib.nullcontext():
+        io_utils._sync_directory(str(state))
