@@ -277,6 +277,23 @@ def test_waiting_tasks_are_not_counted_again_after_a_rebuild(state, monkeypatch)
     assert _counted(state) == [(2, 12.0)]
 
 
+def test_waiting_tasks_are_counted_after_the_history_was_cleared(state, monkeypatch):
+    """Clearing the history does not clear the statistics."""
+    (state / "analytics_stats.json").write_text("{}", encoding="utf-8")
+    _unreadable_statistics(monkeypatch, 7)
+    history_manager.clear_history()
+    history_manager.get_analytics_data()
+    assert _counted(state) == [(1, 7.0)]
+
+
+def test_waiting_tasks_past_the_history_limit_are_counted(state, monkeypatch):
+    (state / "analytics_stats.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(history_manager, "MAX_HISTORY_DISK", 2)
+    _unreadable_statistics(monkeypatch, 1, 2, 3, 4)
+    history_manager.get_analytics_data()
+    assert _counted(state) == [(4, 10.0)]
+
+
 def test_statistics_that_cannot_be_prepared_do_not_cost_the_task(state, monkeypatch):
     def fail(_module):
         raise TypeError("bad entry")

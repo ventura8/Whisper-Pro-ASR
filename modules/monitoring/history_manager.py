@@ -163,13 +163,7 @@ def ensure_analytics_loaded() -> None:
         module.STATS_CACHE = None
         if _analytics_cache_needs_rebuild(module.ANALYTICS_CACHE):
             _rebuild_and_persist_analytics(module)
-            _drop_rebuilt()
         _count_waiting(module.ANALYTICS_CACHE)
-
-
-def _drop_rebuilt() -> None:
-    """The rebuild counted the completed tasks that wait: they entered the history first."""
-    UNCOUNTED[:] = [task for task in UNCOUNTED if task.get("status") != "completed"]
 
 
 def _count_waiting(cache: Dict[str, Any]) -> None:
@@ -295,17 +289,26 @@ def _is_audio_category_by_task_fields(task_data: Dict[str, Any]) -> bool:
 def rebuild_analytics_from_history() -> None:
     """
     Rebuilds the analytics stats cache from the history cache.
+
+    A task that waits in UNCOUNTED is left out, because it is counted from there. It may no longer
+    be in the history, which can have been cleared or reached its limit since the task finished.
     """
     module = sys.modules[__name__]
     ensure_loaded()
     with ANALYTICS_LOCK:
         new_cache = {ANALYTICS_SCHEMA_KEY: ANALYTICS_SCHEMA_VERSION}
+        waiting = {_task_identity(task) for task in UNCOUNTED}
         for task in module.HISTORY_CACHE:
-            _accumulate_task_into_daily_cache(new_cache, task)
+            if _task_identity(task) not in waiting:
+                _accumulate_task_into_daily_cache(new_cache, task)
 
         module.ANALYTICS_CACHE = new_cache
         module.STATS_CACHE = None
         module.STATS_CACHE_DATE = None
+
+
+def _task_identity(task: Dict[str, Any]) -> Tuple[Any, Any]:
+    return task.get("task_id"), task.get("completed_at")
 
 
 def _accumulate_task_into_daily_cache(new_cache: Dict[str, Any], task: Dict[str, Any]) -> None:
