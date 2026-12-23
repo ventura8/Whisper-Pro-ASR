@@ -19,6 +19,7 @@ import pytest
 
 from modules.inference.pipeline import preprocessing, preprocessing_worker, separation_progress
 from modules.inference.pipeline.preprocessing import helpers
+from tests.polling_helpers import poll_until
 
 CHUNK, STEP, CHUNKS = 40, 4, 3
 STEPS = CHUNKS * CHUNK // STEP
@@ -255,22 +256,20 @@ def test_a_resumed_attempt_cannot_be_paused_before_it_added_something(monkeypatc
 def test_the_worker_continues_a_cancelled_separation(film, monkeypatch):
     """Through the worker's own stream: closed in the middle, then asked again."""
     monkeypatch.setattr(preprocessing_worker, "_HEARTBEAT_SEC", 0.001)
-    reached, release = threading.Event(), threading.Event()
+    reached = threading.Event()
 
     def hold_at_the_twelfth():
         if model.ran == 12:
+            stopped = separation_progress._current()._stopped
             reached.set()
-            assert release.wait(10)
+            assert poll_until(stopped, timeout=10)
 
     model = _Model(hold_at_the_twelfth)
     monkeypatch.setitem(preprocessing_worker._MANAGERS, "u", _Manager(_Separator(model)))
     stream = preprocessing_worker._separate("u", film)
     while not reached.is_set():
         assert next(stream)["event"] == "tick"
-    cancelled = threading.Timer(0.2, release.set)  # close() asks for the stop, then waits for the step
-    cancelled.start()
-    stream.close()
-    cancelled.join()
+    stream.close()  # asks for the stop, which ends the step that is held, and waits for it
     assert model.ran == 12
 
     events = list(preprocessing_worker._separate("u", film))

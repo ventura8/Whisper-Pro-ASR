@@ -133,7 +133,11 @@ def put_in_place(temporary: str, path: str) -> None:
 
 
 def _sync_directory(directory: str) -> None:
-    """Make a rename survive a power cut. A failing disk raises, so the save is not taken as done."""
+    """Make a rename survive a power cut. A failing disk raises, so the save is not taken as done.
+
+    A directory that may be written but not opened is excused on every system: the file is in
+    place by then, and an error would report a good save as failed, on every save.
+    """
     try:
         handle = os.open(directory, os.O_RDONLY)
         try:
