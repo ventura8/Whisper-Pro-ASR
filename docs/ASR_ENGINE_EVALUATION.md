@@ -68,14 +68,16 @@ on every host class:
 The design is detailed in `docs/ARCHITECTURE.md` under "NVIDIA NeMo Engines". In brief:
 
 - **Runtime.** The NeMo models run through
-  [onnx-asr](https://github.com/istupakov/onnx-asr) 0.12.0 on the ONNX Runtime build each
+  [onnx-asr](https://github.com/istupakov/onnx-asr) 0.13.0 on the ONNX Runtime build each
   image already ships under `/app/libs/<vendor>`: 1.29 CUDA, 1.24 OpenVINO, 1.27 CPU.
   There is no NeMo/PyTorch stack and no new image target.
 - **Weights.** The istupakov ONNX exports, pinned by revision in
-  `modules/core/nemo_catalog.py`.
-  - `nemo-parakeet-tdt-0.6b-v3` @ `8f23f0c0`
-  - `nemo-parakeet-tdt-0.6b-v2` @ `0bbb45a3` (English only)
-  - `nemo-canary-1b-v2` @ `5ebc1520`
+  `modules/core/nemo_catalog.py` to the commit behind each repository's `onnx-asr-v0.13`
+  tag. The publisher rewrote the history in December 2026 and the untagged revisions pinned
+  before v1.6.5 no longer exist, so always pin a tagged commit.
+  - `nemo-parakeet-tdt-0.6b-v3` @ `96a516af`
+  - `nemo-parakeet-tdt-0.6b-v2` @ `adf8a747` (English only)
+  - `nemo-canary-1b-v2` @ `7a5091cc`
 - **Routing.** This happens per decode call (`nemo_routing`). A call with no language, a
   language outside the 25, or a translation Parakeet cannot do goes to the Whisper
   companion. Everything else goes to the NeMo model.

@@ -19,6 +19,10 @@ import numpy as np
 
 from modules.core import config, process_exec, utils
 from modules.inference import scheduler
+from modules.inference.pipeline import vad
+
+#: How much of a headerless upload the fallback converts: enough to get past a silent opening.
+FALLBACK_SEC = 600
 
 # Lazy load containers
 _LIBS = {"sf": None}
@@ -148,7 +152,50 @@ def _execute_batch_scan(audio_path, offsets, model_manager, scans, start_time=No
     finally:
         _cleanup_batch_assets(montage_path, isolated_path)
 
-    return model_manager.run_language_detection(audio_path)
+    return _with_language_code(_detect_on_whole_file(audio_path, model_manager), samples_unclear=perf.get("samples_unclear", False))
+
+
+def _with_language_code(result: dict, *, samples_unclear: bool) -> dict:
+    """The whole-file answer with the field Bazarr decides by.
+
+    Without ``language_code`` Bazarr takes any answer for a failed detection, so a confident one
+    was lost whenever sampling had failed. When the samples were heard and none was clear, the
+    answer stays "und", which Bazarr reads as no detection: the whole-file pass hears the first
+    30 seconds, and names a language with confidence for noise or an opening theme.
+    """
+    known = not samples_unclear and result.get("confidence", 0.0) >= config.LD_MIN_CONFIDENCE
+    return {**result, "language_code": result.get("detected_language") if known else "und"}
+
+
+def _detect_on_whole_file(audio_path, model_manager):
+    """The fallback when the montage reached no vote: one detection over the whole file.
+
+    A Bazarr upload with ``encode=false`` is headerless PCM. The montage reads it with the
+    request's input flags, but the detector opens the file itself and finds no stream in it,
+    so it is given a WAV.
+    """
+    input_flags = getattr(utils.THREAD_CONTEXT, "input_flags", None)
+    if not input_flags:
+        return model_manager.run_language_detection(audio_path)
+    if os.path.exists(audio_path) and os.path.getsize(audio_path) < 2:
+        raise ValueError("The uploaded PCM audio holds no complete sample.")
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False, dir=config.get_temp_dir()) as wav:
+        wav_path = wav.name
+    try:
+        command = _start_of_pcm_command(audio_path, input_flags, wav_path)
+        process_exec.run_capture(command, timeout=vad.FFMPEG_DECODE_TIMEOUT_SEC, check=True)
+        return model_manager.run_language_detection(wav_path)
+    finally:
+        utils.secure_remove(wav_path)
+
+
+def _start_of_pcm_command(source: str, input_flags: list[str], output: str) -> list[str]:
+    """The detector hears the first 30 seconds of speech, so a film's upload is not converted whole."""
+    return [
+        *("ffmpeg", "-y", "-threads", str(config.FFMPEG_THREADS), "-loglevel", "error"),
+        *("-t", str(FALLBACK_SEC), *input_flags, "-i", source),
+        *("-af", utils.STANDARD_NORMALIZATION_FILTERS, *utils.STANDARD_AUDIO_FLAGS, output),
+    ]
 
 
 def run_voting_detection_on_isolated(audio_path, model, model_manager, start_time=None):
@@ -221,6 +268,7 @@ def _step_run_inference(model_context, isolated_path, scans, perf):
 
     if not voting_details:
         logger.info("[Engine] No high-confidence voting details found, falling back to full file detection.")
+        perf["samples_unclear"] = bool(results)
         return None
 
     res = _format_detection_result(voting_details, scans)

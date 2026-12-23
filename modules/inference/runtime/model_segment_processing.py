@@ -76,9 +76,20 @@ def _consume(segments, info, task, *, diarize, before_each=None, stop_when=None,
         raw_segments.append(seg_dict)
         # Asked once the segment in hand is kept, so a pause never drops one the worker
         # already produced: the resume starts where this one ended.
-        if stop_when and stop_when():
+        if _may_stop_after(segment, stop_when):
             return raw_segments, True
     return raw_segments, False
+
+
+def _may_stop_after(segment, stop_when) -> bool:
+    """Whether a pause is wanted and ``segment`` is a place to take it.
+
+    Segments that came out of the same decode are taken first (engines.base.decoded_together):
+    they are ready, and leaving them would decode their audio again.
+    """
+    if stop_when is None or getattr(segment, "more_ready", None) is True:
+        return False
+    return stop_when()
 
 
 def _progress_bounds(diarize, progress_window) -> tuple[int, tuple]:

@@ -120,8 +120,20 @@ def decode_audio(audio_path: str, start_offset: float | None = None, duration: f
         raise ImportError("faster-whisper audio utilities not found.")
 
     if _should_decode_directly(start_offset, duration):
-        return fw_decode_audio(audio_path, sampling_rate=16000)
+        return _decode_whole_file(fw_decode_audio, audio_path)
     return _decode_audio_slice_with_ffmpeg(fw_decode_audio, audio_path, start_offset, duration)
+
+
+class NoAudioStreamError(ValueError):
+    """The file opened but holds no audio: the caller's input, so routes answer 400."""
+
+
+def _decode_whole_file(fw_decode_audio: DecodeAudioCallable, audio_path: str) -> AudioBuffer:
+    """PyAV looks the first audio stream up by index, so a file with none raises IndexError."""
+    try:
+        return fw_decode_audio(audio_path, sampling_rate=16000)
+    except IndexError as exc:
+        raise NoAudioStreamError("The file contains no audio stream.") from exc
 
 
 #: Upper bound on one ffmpeg decode. process_exec.run_capture defaults to timeout=None,
@@ -250,6 +262,8 @@ def get_speech_timestamps_from_path(audio_path, threshold=0.35, **kwargs):
                 ts["start"] += start_offset
                 ts["end"] += start_offset
         return results
+    except NoAudioStreamError:
+        raise  # not silence: "no speech" would be a wrong answer about a file with no audio
     except (ImportError, RuntimeError, OSError, ValueError) as e:
         logger.exception("[VAD] File decoding failed: %s", e)
         return []

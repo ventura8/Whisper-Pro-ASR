@@ -23,6 +23,11 @@ Use when touching `ASR_ENGINE=PARAKEET|CANARY`, `NEMO_*` settings, or any module
   each pinned to one Hugging Face revision and downloaded by `model_provisioning`, never by
   onnx-asr itself. `nemo_runtime._require_provisioned` re-checks the files at every load and
   fails closed: onnx-asr given a model *name* would otherwise download the repo head.
+  Pin only the commit behind the publisher's `onnx-asr-vX.Y` tag that matches our onnx-asr:
+  the December 2026 history rewrite deleted every untagged revision, and v1.5.0-v1.6.4 can
+  no longer download these models.
+- **`ASR_MODEL` is always Whisper weights**: `config_nemo.whisper_weights` logs a
+  warning and uses the default when it names a NeMo repository.
 - **Providers are explicit** (`nemo_runtime.providers_for`): onnx-asr's default is every
   provider the imported ONNX Runtime build offers, which on the OpenVINO build silently
   moves a CPU unit onto OpenVINO. `actual_device()` reports what the encoder really runs on.

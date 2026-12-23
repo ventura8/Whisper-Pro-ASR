@@ -31,8 +31,9 @@ logger = logging.getLogger(__name__)
 
 #: A remainder shorter than this is not decoded. Segment ends are rounded to 0.01 s and a
 #: file's duration is measured from its samples, so a decode that reached the end can stop
-#: a hair short of it; nothing a decoder could return fits in a tenth of a second.
-END_TOLERANCE_SEC = 0.1
+#: a hair short of it. No word fits in a fifth of a second after the last segment, and Whisper
+#: invents one there: 0.12 s left over (2026-12-24) came back as "it.".
+END_TOLERANCE_SEC = 0.2
 
 
 def applies(clips: list | None, model) -> bool:
@@ -132,6 +133,7 @@ def shift_segment(segment, offset: float) -> SimpleNamespace:
         end=segment.end + offset,
         text=segment.text,
         words=[shift_word(word, offset) for word in words] if words else words,
+        more_ready=getattr(segment, "more_ready", None),
     )
 
 

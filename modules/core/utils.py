@@ -33,7 +33,7 @@ from modules.core.subtitles import (
 )
 from modules.core.utils_helpers import build_stream_alignment_directives as get_stream_alignment_directives
 from modules.core.utils_helpers import (
-    cleanup_old_files,
+    cleanup_old_logs,
     get_pretty_model_name,
     purge_temporary_assets,
     run_ffmpeg_standardization,
@@ -47,7 +47,7 @@ _unused_api = (
     secure_remove,
     get_pretty_model_name,
     validate_audio,
-    cleanup_old_files,
+    cleanup_old_logs,
     purge_temporary_assets,
     get_nvidia_vram_usage_mb,
     get_stream_alignment_directives,

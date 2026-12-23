@@ -501,3 +501,10 @@ def test_update_settings_rejects_malformed_json_body(client: FlaskCompatibleClie
     assert response.status_code == 400
     data = json.loads(response.data)
     assert "Malformed JSON" in data["error"]
+
+
+def test_a_failed_history_purge_is_not_reported_as_done(client):
+    """The operator can then fix the storage and try again."""
+    with mock.patch("modules.monitoring.history_manager.clear_history", side_effect=PermissionError("read-only")):
+        response = client.post("/system/history/clear", headers=_admin_headers())
+    assert response.status_code == 500

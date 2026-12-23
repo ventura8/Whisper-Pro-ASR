@@ -103,11 +103,11 @@ async def _await_shared_result(shared_future: concurrent.futures.Future[Coalesce
         result, err = await asyncio.wrap_future(shared_future)
     except _ANY_EXCEPTION as e:
         msg, code = routes_utils.handle_error(e, "LD")
-        return JSONResponse(content={"error": msg}, status_code=code)
+        return failure_response(msg, code)
 
     if err:
         msg, code = err
-        return JSONResponse(content={"error": msg}, status_code=code)
+        return failure_response(msg, code)
     return result
 
 
@@ -136,6 +136,11 @@ async def _await_shared_result_with_dashboard_task(
 def _record_ld_failure(msg: str, code: int) -> None:
     """Persist LD failure metadata for dashboard history."""
     model_manager.record_task_failure(msg, code, context="LD")
+
+
+def failure_response(message: str, code: int) -> JSONResponse:
+    """A failed detection with the fields of a successful one: Bazarr reads those, not the status."""
+    return JSONResponse(content={"error": message, "detected_language": "und", "language_code": "und"}, status_code=code)
 
 
 def _json_response_failure(response: JSONResponse) -> tuple[str, int]:
@@ -230,7 +235,7 @@ async def _run_leader_detection(
         _safe_set_future_exception(shared_future, e)
         if isinstance(e, Exception):
             msg, code = routes_utils.handle_error(e, "LD")
-            return JSONResponse(content={"error": msg}, status_code=code)
+            return failure_response(msg, code)
         raise
     finally:
         _safe_set_future_exception(shared_future, RuntimeError("Leader exited early without setting a result."))

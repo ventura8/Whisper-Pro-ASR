@@ -163,7 +163,18 @@ class _Corrector:
         self.previous_end = float(fixed.end)
         out = [] if self.held is None else [_extended_end(self.held, float(fixed.start))]
         self.held = _held_for_next_start(segment, fixed)
+        if getattr(segment, "more_ready", None) is False:
+            # The next segment needs another decode, minutes away, and a pause is only taken
+            # between segments. This decode's words end inside its own audio, so they cannot
+            # reach the next one.
+            return [*out, *self._release(fixed)]
         return out if self.held is not None else [*out, fixed]
+
+    def _release(self, fixed: Any) -> List[Any]:
+        """The segment that has just arrived, not waiting for the one after it."""
+        released = self.finish() or [fixed]
+        self.held = None
+        return released
 
     def finish(self) -> List[Any]:
         """The held segment, if any, with nothing after it to cap its end."""

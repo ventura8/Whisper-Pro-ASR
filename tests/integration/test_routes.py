@@ -87,6 +87,7 @@ class TestDetectLanguageEndpoint:
             mock_mm.is_engine_initialized.return_value = False
             response = routes_client.post("/detect-language")
             assert response.status_code == 503
+            assert response.get_json() == {"error": "Model not loaded", "detected_language": "und", "language_code": "und"}
 
     def test_detect_language_no_input(self, routes_client):
         """Test detect-language with no input."""

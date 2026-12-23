@@ -5,8 +5,8 @@ Warnings and failures go to the project's Better Stack DSN (:data:`DEFAULT_DSN`)
 unless the operator opts out: ``SENTRY_ENABLED=false`` in the environment (which also locks
 the dashboard switch), or the dashboard Settings switch (persisted in ``STATE_DIR``).
 ``SENTRY_DSN`` points reporting at a different DSN. ``sentry-sdk`` is imported lazily, so
-the service runs unchanged when the package is absent. No request bodies, audio,
-transcripts, file names, IPs or API keys are ever sent (``data_collection`` options
+the service runs unchanged when the package is absent. A random installation id is sent
+(``installation_id``). No request bodies, audio, transcripts, file names, IPs or API keys are ever sent (``data_collection`` options
 and the ``before_send`` / ``before_breadcrumb`` scrubbers).
 
 Every analytics event the service can emit is declared in :data:`EVENTS`; the same
@@ -22,6 +22,8 @@ import re
 import tempfile
 import threading
 from typing import Any, Optional
+
+from modules.monitoring import installation_id, report_throttle
 
 logger = logging.getLogger(__name__)
 ANALYTICS_LOGGER = "modules.core.betterstack_logs.analytics"
@@ -71,6 +73,7 @@ _IP_RE = re.compile(
 )
 # Request headers kept on an event; everything else (client IPs in X-Forwarded-For /
 # X-Real-IP, auth, cookies, user agent) is dropped.
+_URL_HOST_RE = re.compile(r"^(\w+://)[^/]*")
 _SAFE_HEADERS = frozenset({"accept", "content-type", "content-length"})
 # Consume the scheme with the credential before a slash in a token can trigger path redaction.
 _AUTH_RE = re.compile(r"(?i)\b(authorization)[ \t]*[=:][ \t]*(?:bearer|basic|token)[ \t]+\S+")
@@ -82,7 +85,7 @@ DEFAULT_DSN = "https://f8SDXjs5EuYYMeSpe2B8NZyr@s2999938.eu-central-1a.bettersta
 _PREFERENCE_FILE = "sentry_preference.json"
 _FALSE_VALUES = frozenset({"0", "false", "no", "off"})
 
-_STATE: dict[str, Any] = {"sdk": None, "version": "", "state_dir": "", "tags": {}, "analytics_sink": None}
+_STATE: dict[str, Any] = {"sdk": None, "version": "", "state_dir": "", "tags": {}, "analytics_sink": None, "installation_id": ""}
 # Serialises the dashboard switch: saving the preference and starting/stopping the SDK
 # form one transaction, so concurrent settings calls cannot leave them out of sync.
 _SWITCH_LOCK = threading.Lock()
@@ -231,7 +234,8 @@ def _scrub_request(request: Any) -> None:
         request.pop(key, None)
     url = request.get("url")
     if isinstance(url, str):
-        request["url"] = url.split("?", 1)[0]
+        # The host is this server's own address, often a LAN one or a private domain.
+        request["url"] = _URL_HOST_RE.sub(r"\1[host]", url.split("?", 1)[0])
     headers = request.get("headers")
     if isinstance(headers, dict):
         request["headers"] = _safe_headers(headers)
@@ -251,6 +255,8 @@ def before_send(event: dict[str, Any], _hint: Any) -> Optional[dict[str, Any]]:
             event.pop(key, None)
     _scrub_request(event.get("request"))
     event.pop("user", None)
+    if _STATE["installation_id"]:
+        event["user"] = {"id": _STATE["installation_id"]}  # random, see installation_id
     _scrub(event.get("extra"))
     _redact_breadcrumbs(event)
     _redact_exceptions(event)
@@ -295,7 +301,7 @@ def _init_options(dsn: str, version: str, sentry_logging: Any) -> dict[str, Any]
         # INFO+ log lines become breadcrumbs; ERROR+ become events (not on by default in 3.x).
         # level=None keeps the Sentry Logs channel off (it has no redaction hook here).
         "integrations": [sentry_logging.LoggingIntegration(level=None, breadcrumb_level=logging.INFO, event_level=logging.ERROR)],
-        "before_send": before_send,
+        "before_send": report_throttle.Throttle(before_send).send,
         "before_breadcrumb": before_breadcrumb,
     }
 
@@ -310,13 +316,15 @@ def _preference_path() -> str:
 
 
 def _read_preference() -> bool:
-    """The dashboard switch; True (reporting on) when it was never saved or cannot be read."""
+    """The dashboard switch; on when it was never saved. One that cannot be read may be an opt-out, so it is off."""
     path = _preference_path()
     try:
         with open(path, encoding="utf-8") as handle:
             return json.load(handle).get("enabled", True) is not False
-    except (OSError, ValueError, AttributeError):
+    except FileNotFoundError:
         return True
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _write_preference(enabled: bool) -> None:
@@ -373,6 +381,7 @@ def _start(dsn: str) -> bool:
     sentry_logging.ignore_logger_for_events("uvicorn.access")  # breadcrumbs and events
     # A structured copy of an error must not trigger another SDK event via the root logger.
     sentry_logging.ignore_logger_for_events(ANALYTICS_LOGGER)
+    _STATE["installation_id"] = installation_id.load(_STATE["state_dir"])
     _STATE["sdk"] = sdk
     _apply_tags(sdk, _STATE["tags"])  # restore runtime tags after a dashboard re-enable
     logger.info("[Sentry] Crash reporting and analytics events enabled (opt out with SENTRY_ENABLED=false or the dashboard)")
@@ -470,6 +479,8 @@ def _log_context() -> dict[str, str]:
     context = {f"configured_{key}": tags[key] for key in ("engine", "device") if tags.get(key)}
     if version := _STATE["version"]:
         context["release"] = f"whisper-pro-asr@{version}"
+    if _STATE["installation_id"]:
+        context["installation_id"] = _STATE["installation_id"]
     return context
 
 

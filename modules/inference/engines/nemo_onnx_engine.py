@@ -27,7 +27,7 @@ import numpy as np
 
 from modules.core import config_nemo
 from modules.inference.engines import nemo_chunking, nemo_routing, nemo_runtime, nemo_segments
-from modules.inference.engines.base import BaseASREngine, InferenceInfo, SegmentWrapper
+from modules.inference.engines.base import BaseASREngine, InferenceInfo, SegmentWrapper, decoded_together
 
 logger = logging.getLogger(__name__)
 
@@ -113,8 +113,11 @@ class NemoOnnxEngine(BaseASREngine):
         recognize_kwargs = route.recognize_kwargs(self.spec)
         for batch in nemo_chunking.batches(spans, config_nemo.NEMO_BATCH_SIZE):
             results = self._recognize([nemo_chunking.samples(audio, span) for span in batch], recognize_kwargs)
-            for span, result in zip(batch, results):
-                yield from nemo_segments.to_segments(result, span, timed=self.spec.word_timestamps, keep_words=keep_words)
+            yield from decoded_together(
+                segment
+                for span, result in zip(batch, results)
+                for segment in nemo_segments.to_segments(result, span, timed=self.spec.word_timestamps, keep_words=keep_words)
+            )
 
     def _recognize(self, chunks: list, recognize_kwargs: dict) -> list:
         """One batch, degrading step by step rather than failing the request.

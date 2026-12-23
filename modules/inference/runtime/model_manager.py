@@ -10,7 +10,7 @@ import threading
 import time
 import typing
 
-from modules.core import config, engine_registry, logging_setup, utils
+from modules.core import config, engine_registry, file_lease, logging_setup, utils
 from modules.inference import scheduler
 from modules.inference.engines import engine_factory, intel_words
 from modules.inference.pipeline import diarization, language_detection, post_processing, preprocessing, vad
@@ -243,10 +243,9 @@ def run_transcription(
     task = str(task or "transcribe").lower()
     _LIFECYCLE_STATE["last_activity"] = time.time()
     perf = {"dur_iso": 0}
-    with model_lock_ctx() as (model, unit_id):
-        _update_audio_duration_metadata(audio_path)
-
-        processed_path = _isolate_vocals_if_needed(audio_path, unit_id, perf)
+    with model_lock_ctx() as (model, unit_id), file_lease.scope() as leases:
+        _update_audio_duration_metadata(leases.hold(audio_path))
+        processed_path = _isolate_vocals_if_needed(audio_path, unit_id, perf, leases.hold)
         # Whether the *caller* named a language, which is not the same as whether one has
         # arrived here. The route resolves an auto-detected language up front unless vocal
         # separation is going to run, so on the default configuration `language` is already
@@ -258,7 +257,7 @@ def run_transcription(
         # The montage's "multilingual suspected" flag is discarded on purpose: computed from a
         # handful of windows, it reads a code-switching film as monolingual (config_segmentation).
         try:
-            language, _suspected = _detect_language_after_isolation(language, processed_path, model)
+            language = _detect_language_after_isolation(language, processed_path, model)[0]
             # A translation is English whatever was spoken, so a named language there is the main
             # audio, not the output: every language in the file is translated from itself. Only a
             # transcription in a named language is decoded as one -- that is what was asked to read
@@ -330,7 +329,7 @@ def _detect_language_after_isolation(language, processed_path, model):
     return detected, bool((res or {}).get("multilingual_suspected"))
 
 
-def _isolate_vocals_if_needed(audio_path, unit_id, perf):
+def _isolate_vocals_if_needed(audio_path, unit_id, perf, hold=str):
     processed_path = audio_path
     if will_isolate_vocals():
         perf["start_iso"] = time.time()
@@ -338,7 +337,8 @@ def _isolate_vocals_if_needed(audio_path, unit_id, perf):
         # force: the request asked for it (clean_audio=true). Without it the preprocessor
         # checks ENABLE_VOCAL_SEPARATION again, and with that off (the default) it returned
         # the original audio, so a per-request clean_audio=true did nothing.
-        processed_path = run_vocal_isolation_direct(audio_path, unit_id, force=True)
+        # Leased before the next pause: a priority task purges this cache by age (file_lease).
+        processed_path = hold(run_vocal_isolation_direct(audio_path, unit_id, force=True))
         check_preemption()
         perf["dur_iso"] = time.time() - perf["start_iso"]
     return processed_path

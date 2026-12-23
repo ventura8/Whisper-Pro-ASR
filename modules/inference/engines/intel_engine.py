@@ -4,13 +4,15 @@ import gc
 import importlib
 import logging
 import os
+import time
 from argparse import Namespace
 from typing import Any, List, Optional, Tuple
 
 import numpy as np
 
-from modules.core import config, model_integrity, model_provisioning, utils
-from modules.inference.engines import intel_cpu_fallback, intel_timing, intel_window_pad, intel_words
+from modules.core import config, model_integrity, model_precision, model_provisioning, utils
+from modules.inference.engines import intel_cpu_fallback, intel_pace, intel_timing, intel_window_pad, intel_words
+from modules.inference.engines.base import decoded_together
 from modules.inference.pipeline import vad
 
 logger = logging.getLogger(__name__)
@@ -23,6 +25,12 @@ _VAD_FAILURE_SENTINEL = object()
 # One Whisper encoder window. Language ID reads the language token from a single window,
 # which is also what the faster-whisper and openai-whisper engines see.
 _LANGUAGE_ID_WINDOW_SAMPLES = 30 * 16000
+
+
+def _is_own_corrupted_dir(model_path: str) -> bool:
+    if not (model_precision.is_default_ov_dir(model_path) and os.path.isdir(model_path)):
+        return False
+    return not model_integrity.verify_openvino_model_dir(model_path)
 
 
 def find_split_points(audio_len_sec: float, speech_ts: List[dict], target_chunk_len: float = 300.0) -> List[float]:
@@ -103,6 +111,8 @@ class IntelWhisperEngine:
 
     #: engine_registry.ENGINE_INTEL_WHISPER (pinned by a test), for callers holding only the model.
     engine_type = "INTEL-WHISPER"
+    #: Seconds of decoding per second of audio in the last decode (see intel_pace); 0 before one.
+    _pace = 0.0
 
     def __init__(self, model_path: str, device: str = "NPU"):
         self.device = device
@@ -192,9 +202,10 @@ class IntelWhisperEngine:
 
         Purging deletes the directory, so a retry that skipped the re-provision could only
         fail with "path does not exist" -- a bounded retry guaranteed to spend an attempt and
-        bury the real initialization error under a less informative one.
+        bury the real initialization error under a less informative one. The operator's own
+        directory is left alone: it can hold other files, and the download is another model.
         """
-        if not os.path.isdir(model_path) or model_integrity.verify_openvino_model_dir(model_path):
+        if not _is_own_corrupted_dir(model_path):
             return False
         if not model_integrity.purge_corrupted_path(model_path, description=f"OpenVINO model ({model_path})"):
             return False
@@ -242,26 +253,33 @@ class IntelWhisperEngine:
         gen_config = self.prepare_gen_config(language, task, **kwargs)
         info = Namespace(language=language or "en", language_probability=1.0, duration=total_duration)
         split_points = find_split_points(total_duration, speech_ts_for_split, float(config.INTEL_ASR_CHUNK_DURATION))
-        total_chunks = len(split_points) - 1
-        generator = self._build_segment_generator(
-            audio_data,
-            split_points,
-            total_chunks,
-            gen_config=gen_config,
-            info=info,
-            language=language,
-            **kwargs,
-        )
-        return intel_timing.corrected(generator, unpadded, vad_filter=kwargs.get("vad_filter", False), padded=speech_ts_for_split), info
+        blocks = intel_pace.point_blocks(audio_data, split_points, speech_ts_for_split)
+        vad_filter = kwargs.get("vad_filter", False)
+        generator = self._decode_blocks(audio_data, blocks, gen_config, info, lock=not language, skip_silent=vad_filter)
+        return intel_timing.corrected(generator, unpadded, vad_filter=vad_filter, padded=speech_ts_for_split), info
 
     def _decode_clips(self, audio, clips, gen_config, info, language):
         """Bound each decode and keep the segment and word offsets on the source timeline."""
         spans = intel_timing.clip_spans(clips, info.duration, config.INTEL_ASR_CHUNK_DURATION)
-        for index, (start, end) in enumerate(spans):
+        blocks = intel_pace.span_blocks(audio, spans, clips)
+        return self._decode_blocks(audio, blocks, gen_config, info, lock=not language, skip_silent=False)
+
+    def _decode_blocks(self, audio, blocks, gen_config, info, *, lock, skip_silent):
+        """Decode ``(start, end, open_end)`` blocks; one after an open end starts where the last kept line ended."""
+        resume = None
+        for index, (start, end, open_end) in enumerate(blocks):
+            start = intel_pace.earlier(start, resume)
             first, stop = round(start * 16000), round(end * 16000)
-            samples = audio[first:stop]
-            chunk = (index + 1, len(spans), start, end)
-            yield from self._transcribe_chunk(samples, chunk, gen_config=gen_config, info=info, lock_language=index == 0 and not language)
+            samples, resume = audio[first:stop], None
+            # Skip completely silent/zeroed-out chunks if VAD is active
+            if skip_silent and not np.any(samples):
+                continue
+            chunk = (index + 1, len(blocks), start, end)
+            # Update and lock language dynamically if auto-detected on the first chunk
+            first_lock = lock and index == 0
+            resume = yield from self._transcribe_chunk(
+                samples, chunk, gen_config=gen_config, info=info, lock_language=first_lock, open_end=open_end
+            )
 
     def _empty_result_if_no_vad_speech(self, kwargs, speech_ts, language):
         if not _should_return_empty_vad_result(kwargs, speech_ts):
@@ -296,30 +314,25 @@ class IntelWhisperEngine:
         if token:
             gen_config.language = token
 
-    def _build_segment_generator(self, audio_data, split_points, total_chunks, *, gen_config, info, language, **kwargs):
-        vad_filter = kwargs.get("vad_filter", False)
+    def _transcribe_chunk(self, chunk_audio, chunk, *, gen_config, info, lock_language, open_end=False):
+        """Transcribe one chunk (number, total, start, end), in shorter parts on a slow device.
 
-        def segment_generator():
-            for i in range(total_chunks):
-                chunk_start = split_points[i]
-                chunk_end = split_points[i + 1]
-                start_idx = int(chunk_start * 16000)
-                end_idx = int(chunk_end * 16000)
-                chunk_audio = audio_data[start_idx:end_idx]
+        Returns where the next chunk must start when a line at an open end was held back.
+        """
+        number, total, start, end = chunk
+        resume = None
+        for first, stop in intel_pace.parts(chunk_audio, self._pace):
+            begin = intel_pace.earlier(start + first / 16000, resume)
+            last = stop == len(chunk_audio)
+            part = (number, total, begin, end if last else start + stop / 16000)
+            offset = round((begin - start) * 16000)
+            samples = chunk_audio[offset:stop]
+            options = {"gen_config": gen_config, "info": info, "lock_language": lock_language and not first}
+            resume = yield from self._transcribe_part(samples, part, **options, open_end=open_end or not last)
+        return resume
 
-                # Skip completely silent/zeroed-out chunks if VAD is active
-                if vad_filter and not np.any(chunk_audio):
-                    continue
-
-                # Update and lock language dynamically if auto-detected on the first chunk
-                lock = i == 0 and not language
-                chunk = (i + 1, total_chunks, chunk_start, chunk_end)
-                yield from self._transcribe_chunk(chunk_audio, chunk, gen_config=gen_config, info=info, lock_language=lock)
-
-        return segment_generator()
-
-    def _transcribe_chunk(self, chunk_audio, chunk, *, gen_config, info, lock_language):
-        """Transcribe one chunk (number, total, start, end), yielding segments on the full-audio timeline."""
+    def _transcribe_part(self, chunk_audio, chunk, *, gen_config, info, lock_language, open_end):
+        """Decode one part in one call, yielding segments on the full-audio timeline."""
         chunk_number, total_chunks, chunk_start, chunk_end = chunk
         logger.info(
             "[Intel] Transcribing chunk %d/%d (Audio range: %s - %s)...",
@@ -331,14 +344,19 @@ class IntelWhisperEngine:
 
         try:
             logger.info("[Intel] Detecting: Beam: %d, Timestamps: True", gen_config.num_beams)
+            began = time.monotonic()
             result = intel_window_pad.generate(self.pipeline, chunk_audio, gen_config)
+            self._pace = intel_pace.measured(time.monotonic() - began, len(chunk_audio))
             res_segments, res_info = self._parse_response(result, info.language)
 
             if lock_language:
                 self._lock_first_chunk_language(res_info.language, gen_config, info)
 
             words = intel_words.words_from_result(result, ends=(len(chunk_audio) / 16000.0,))
-            yield from intel_words.on_timeline(res_segments, words, chunk_start, chunk_end=chunk_end)
+            lines = list(intel_words.on_timeline(res_segments, words, chunk_start, chunk_end=chunk_end))
+            kept, resume = intel_pace.hold_back(lines, chunk_start, open_end)
+            yield from decoded_together(kept)
+            return resume
         except (RuntimeError, ValueError) as e:
             logger.exception("[Intel] Chunk transcription failed: %s", e)
             raise
@@ -550,7 +568,6 @@ class IntelWhisperEngine:
                 start = getattr(segment, "start_ts", getattr(segment, "start_time", 0.0))
                 end = getattr(segment, "end_ts", getattr(segment, "end_time", 0.0))
                 text = getattr(segment, "text", "")
-                # Create a mock segment object
                 segments.append(Namespace(text=text, start=float(start), end=float(end)))
 
         # Extract final text and language info

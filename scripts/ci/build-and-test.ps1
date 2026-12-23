@@ -281,7 +281,7 @@ $badgeArgs = @(
     "whisper-pro-asr-test",
     "/bin/bash",
     "-lc",
-    'test -s /reports/coverage.xml || { echo missing_coverage_xml; exit 1; }; genbadge coverage -i /reports/coverage.xml -o /app/assets/coverage.svg'
+    'test -s /reports/coverage.xml || { echo missing_coverage_xml; exit 1; }; cd /reports && python3 /app/scripts/quality/coverage_badge.py'
 )
 Invoke-Docker -Arguments $badgeArgs
 

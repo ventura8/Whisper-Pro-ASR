@@ -338,6 +338,8 @@ def _ct2_provisioner(config, engine: str):
     # repo id (or local path) may be forwarded as the thing to download.
     if repo_id == target_dir:
         return lambda: ensure_ct2_whisper(target_dir)
+    if os.path.isdir(repo_id):  # the operator's own weights: checked, never downloaded or replaced
+        return lambda: ct2_validator(repo_id)(repo_id)
     destination = custom_ct2_cache(target_dir, repo_id) or target_dir
     return lambda: ensure_ct2_whisper(destination, repo_id)
 

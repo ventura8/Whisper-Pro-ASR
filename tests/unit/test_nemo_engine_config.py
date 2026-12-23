@@ -231,3 +231,26 @@ def test_banner_lines_name_the_model_and_the_companion(reload_settings):
     assert rows["NeMo Model"].startswith("nemo-canary-1b-v2 (25 languages, ")
     assert "on CPU" in rows["Whisper Companion"]
     assert settings.banner_lines(engine_registry.ENGINE_FASTER_WHISPER, "x") == []
+
+
+@pytest.mark.parametrize(
+    "name", ["nvidia/parakeet-tdt-0.6b-v2", "NVIDIA/canary-1b-v2", "istupakov/parakeet-tdt-0.6b-v3-onnx", "nemo-canary-1b-v2"]
+)
+def test_a_nemo_repository_is_not_whisper_weights(name, caplog):
+    """ASR_MODEL names the companion: a NeMo model there would fail provisioning and every request."""
+    assert config_nemo.whisper_weights(name, "default/whisper") == "default/whisper"
+    assert "NEMO_MODEL" in caplog.text
+
+
+@pytest.mark.parametrize("name", ["Systran/faster-whisper-large-v3", "/models/nvidia/parakeet", ""])
+def test_whisper_weights_are_left_alone(name):
+    """Anything else, a local path included, is the operator's choice."""
+    assert config_nemo.whisper_weights(name, "default/whisper") == name
+
+
+@pytest.mark.parametrize("name", ["nemo-parakeet-companion", "./nemo-parakeet-companion"])
+def test_a_local_directory_is_whisper_weights_whatever_its_name(name, tmp_path, monkeypatch):
+    """The operator's own directory wins over the name check, however it is written."""
+    (tmp_path / "nemo-parakeet-companion").mkdir()
+    monkeypatch.chdir(tmp_path)
+    assert config_nemo.whisper_weights(name, "default/whisper") == name

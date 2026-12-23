@@ -146,7 +146,7 @@ class TestAmdHardwareDetectionHelpers:
                 "modules.core.config_helpers._iter_drm_vendor_files",
                 return_value=["/sys/class/drm/card0/device/vendor"],
             ):
-                with mock.patch("modules.core.config_helpers._read_vendor_id", return_value="0x1002"):
+                with mock.patch("modules.core.config_helpers.read_vendor_id", return_value="0x1002"):
                     assert is_amd_drm_present_fn()
 
         # 3. When DRM folder exists and returns non-AMD vendor ID
@@ -155,7 +155,7 @@ class TestAmdHardwareDetectionHelpers:
                 "modules.core.config_helpers._iter_drm_vendor_files",
                 return_value=["/sys/class/drm/card0/device/vendor"],
             ):
-                with mock.patch("modules.core.config_helpers._read_vendor_id", return_value="0x8086"):
+                with mock.patch("modules.core.config_helpers.read_vendor_id", return_value="0x8086"):
                     assert not is_amd_drm_present_fn()
 
     def test_has_amd_hardware_kfd(self):

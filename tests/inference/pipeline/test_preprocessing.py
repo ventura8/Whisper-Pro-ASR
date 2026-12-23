@@ -6,6 +6,7 @@ from unittest import mock
 
 import pytest
 
+from modules.core import file_lease
 from modules.inference.pipeline import openvino_resolver, preprocessing
 from modules.inference.pipeline.preprocessing import PreprocessingManager
 
@@ -50,20 +51,20 @@ class TestManagerBasics:
 class TestCache:
     """Tests for cache management."""
 
-    def test_purge_cache_success(self, prep_manager):
-        with mock.patch("modules.inference.pipeline.preprocessing.CACHE_DIR") as mock_cache:
-            mock_file_old = mock.MagicMock()
-            mock_file_old.is_file.return_value = True
-            mock_file_old.stat.return_value.st_mtime = time.time() - 4000
-
-            mock_file_new = mock.MagicMock()
-            mock_file_new.is_file.return_value = True
-            mock_file_new.stat.return_value.st_mtime = time.time()
-
-            mock_cache.iterdir.return_value = [mock_file_old, mock_file_new]
+    def test_purge_cache_success(self, prep_manager, tmp_path):
+        """Only stale files go, and never one a paused task will open again."""
+        leaked, held, fresh = (tmp_path / name for name in ("leaked.wav", "held.wav", "fresh.wav"))
+        for item in (leaked, held, fresh):
+            item.write_bytes(b"audio")
+        for item in (leaked, held):
+            os.utime(item, (time.time() - 4000,) * 2)
+        with mock.patch("modules.inference.pipeline.preprocessing.CACHE_DIR", tmp_path):
+            with file_lease.scope() as leases:
+                leases.hold(str(held))
+                prep_manager._purge_stale_cache()
+                assert sorted(item.name for item in tmp_path.iterdir()) == ["fresh.wav", "held.wav"]
             prep_manager._purge_stale_cache()
-            mock_file_old.unlink.assert_called_once()
-            mock_file_new.unlink.assert_not_called()
+        assert [item.name for item in tmp_path.iterdir()] == ["fresh.wav"]
 
     def test_purge_cache_exception(self, prep_manager):
         with mock.patch("modules.inference.pipeline.preprocessing.CACHE_DIR") as mock_cache:
@@ -75,7 +76,7 @@ class TestCache:
             mock_file = mock.MagicMock()
             mock_file.is_file.return_value = True
             mock_file.stat.return_value.st_mtime = time.time() - 4000
-            mock_file.unlink.side_effect = OSError("Locked")
+            mock_file.__fspath__.return_value = "/nonexistent/locked.wav"
             mock_cache.iterdir.return_value = [mock_file]
             prep_manager._purge_stale_cache()
 

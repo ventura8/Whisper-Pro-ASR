@@ -65,6 +65,28 @@ NEMO_COMPANION_DEVICE = _choice("NEMO_COMPANION_DEVICE", "AUTO", _COMPANION_DEVI
 _CPU_EP_UNIT_TYPES = frozenset({"CPU", "NPU", "AMD"})
 
 
+#: How a NeMo model is named: its publishers' repositories, or our catalog (NEMO_MODEL).
+_NEMO_NAMES = ("nvidia/parakeet", "nvidia/canary", "istupakov/parakeet", "istupakov/canary", "nemo-parakeet", "nemo-canary")
+
+
+def whisper_weights(requested: str, default: str) -> str:
+    """``ASR_MODEL``, or ``default`` when it names a NeMo model. A local directory is taken as it is.
+
+    ``ASR_MODEL=nvidia/parakeet-tdt-0.6b-v2`` reads naturally beside ``ASR_ENGINE=PARAKEET``,
+    but it names the companion's Whisper weights. Provisioning then failed on it, nothing after
+    it was downloaded, and every request ended in a 500.
+    """
+    if not requested.strip().lower().startswith(_NEMO_NAMES) or os.path.isdir(requested):
+        return requested
+    logger.warning(
+        "[Config] ASR_MODEL=%s is a NeMo model, but ASR_MODEL names the Whisper weights; using %s. "
+        "Choose the NeMo model with ASR_ENGINE and NEMO_MODEL.",
+        requested,
+        default,
+    )
+    return default
+
+
 #: (engine, NEMO_MODEL) pairs already refused, so the error is logged once, not per call.
 _REFUSED: set = set()
 

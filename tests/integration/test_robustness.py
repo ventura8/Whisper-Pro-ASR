@@ -205,10 +205,10 @@ def test_media_filesystem_and_purging_resilience():
             utils.secure_remove("dummy.path")
 
     with mock.patch("os.path.exists", return_value=True):
-        with mock.patch("os.walk", return_value=[("/tmp", [], ["old.tmp"])]):
+        with mock.patch("os.listdir", return_value=["whisper_pro.log.2026-01-01"]):
             with mock.patch("os.path.getmtime", return_value=0):
                 with mock.patch("os.remove", side_effect=Exception("Prune Fail")):
-                    utils.cleanup_old_files("/tmp", days=1)
+                    utils.cleanup_old_logs("/tmp", days=1)
 
     temp_dir = tempfile.mkdtemp()
     try:

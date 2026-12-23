@@ -8,8 +8,7 @@ import time
 from typing import Optional
 
 import anyio
-from fastapi import APIRouter, File, Query, Request, Response, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, File, Query, Request, UploadFile
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from modules.api.routes import detect_coalescing
@@ -42,7 +41,7 @@ async def detect_language(
     """
     utils.THREAD_CONTEXT.reset()
     if not model_manager.is_engine_initialized():
-        return Response("Model not loaded", status_code=503)
+        return detect_coalescing.failure_response("Model not loaded", 503)
 
     try:
         # 1. Parse request parameters dynamically
@@ -74,7 +73,7 @@ async def detect_language(
         return await _run_detection_without_dedupe(resolved_local_path, uploaded_file, filename, start_time, worker_context=worker_context)
     except _ANY_EXCEPTION as e:
         msg, code = routes_utils.handle_error(e, "LD")
-        return JSONResponse(content={"error": msg}, status_code=code)
+        return detect_coalescing.failure_response(msg, code)
 
 
 def _build_detect_worker_context(
@@ -166,11 +165,11 @@ async def _run_detection_internal(
         )
         if err:
             msg, code = err
-            return JSONResponse(content={"error": msg}, status_code=code), (None, err)
+            return detect_coalescing.failure_response(msg, code), (None, err)
         return result, (result, None)
     except _ANY_EXCEPTION as e:
         msg, code = routes_utils.handle_error(e, "LD")
-        return JSONResponse(content={"error": msg}, status_code=code), (None, (msg, code))
+        return detect_coalescing.failure_response(msg, code), (None, (msg, code))
     finally:
         await routes_utils.cleanup_files_shielded()
         model_manager.decrement_active_session()

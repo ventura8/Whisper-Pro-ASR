@@ -192,7 +192,7 @@ def _count_amd_drm_devices() -> int:
         return 0
     count = 0
     for vendor_file in _iter_drm_vendor_files(drm_root):
-        if _read_vendor_id(vendor_file) == "0x1002":
+        if read_vendor_id(vendor_file) == "0x1002":
             count += 1
     return count
 
@@ -372,7 +372,7 @@ def _iter_drm_vendor_files(drm_root: str) -> list[str]:
     return [os.path.join(drm_root, entry, "device", "vendor") for entry in entries if entry.startswith("renderD")]
 
 
-def _read_vendor_id(vendor_file: str) -> str | None:
+def read_vendor_id(vendor_file: str) -> str | None:
     """Read a DRM vendor id file and return normalized content when accessible."""
     try:
         with open(vendor_file, "r", encoding="utf-8") as handle:
@@ -390,7 +390,7 @@ def _is_intel_drm_present() -> bool:
     if not vendor_files:
         return False
     for vendor_file in vendor_files:
-        if _read_vendor_id(vendor_file) == "0x8086":
+        if read_vendor_id(vendor_file) == "0x8086":
             return True
     return False
 

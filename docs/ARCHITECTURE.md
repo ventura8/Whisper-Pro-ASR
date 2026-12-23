@@ -234,7 +234,7 @@ Intel-Whisper accepts ordered, disjoint pairs of `clip_timestamps` in seconds. E
 
 Intel splits explicit clips at sample boundaries using the configured positive chunk duration. Whole-file splitting still prefers silence and advances to the target if the chosen gap would repeat an earlier boundary. OpenVINO segments with an open end retain that marker during word attachment and close at the source chunk end before delivery.
 
-A paused decode resumes from the end of its last kept segment (`resumable_decode`). Requests that began with clips continue with the remaining clips. For whole-file calls, FASTER-WHISPER, PARAKEET and CANARY resume with clips. INTEL-WHISPER, OPENAI-WHISPER and WHISPERX resume from a physical audio slice (`resume_tail`), preserving the original VAD setting and language. The initial clip decision uses `ASR_ENGINE`, while the whole-file resume decision uses the engine serving the unit under `HYBRID_ENGINES`. See docs/CONCURRENCY.md.
+A paused decode resumes from the end of its last kept segment (`resumable_decode`). INTEL-WHISPER, PARAKEET, CANARY, OPENAI-WHISPER and WHISPERX produce many segments per decode; a pause keeps all of them (`more_ready`, `engines.base.decoded_together`) and is taken before the next decode. Requests that began with clips continue with the remaining clips. For whole-file calls, FASTER-WHISPER, PARAKEET and CANARY resume with clips. INTEL-WHISPER, OPENAI-WHISPER and WHISPERX resume from a physical audio slice (`resume_tail`), preserving the original VAD setting and language. The initial clip decision uses `ASR_ENGINE`, while the whole-file resume decision uses the engine serving the unit under `HYBRID_ENGINES`. See docs/CONCURRENCY.md.
 
 - **Standard Task Yielding**: Standard tasks yield resource acquisition and loop-sleep instead of blocking on the model lock semaphore whenever priority tasks are present in the registry, preventing priority starvation.
 - **Priority Preemption Bypass**: Running priority tasks ignore preemption requests, preventing them from pausing themselves if multiple priority tasks are queued.
@@ -292,6 +292,7 @@ The system features a thread-aware logging and telemetry engine designed for ind
 
 - **Intel ASR Chunking & Streaming**: Refactored OpenVINO engine transcription (`IntelWhisperEngine`) to split long media files dynamically into structured chunks (configured via `INTEL_ASR_CHUNK_DURATION`, default 300 seconds), guided by speech VAD timestamps (`find_split_points()`), and auto-detecting/locking the language on the first chunk to ensure stability on very long movies. Standalone language detection on the Intel engine reads only the first 30-second window: OpenVINO GenAI's `generate()` with `max_new_tokens=1` never returns on longer audio, so the engine cuts its input to one encoder window, matching the faster-whisper and openai-whisper engines.
 - **UVR Chunk Progress Tracking**: Patches the UVR vocal separation process dynamically on the scheduler to compute and emit real-time chunk progress status according to `UVR_CHUNK_DURATION` (default 600 seconds) to prevent visual hangs. Duration probing utilizes native container probe precedence in `modules.core.pcm_helpers` so video containers (`.mkv`, `.mp4`) and high-sample-rate stereo WAV files are accurately measured without inflation from raw-PCM input flags.
+- **UVR Progress Across Pauses**: `modules/inference/pipeline/separation_progress.py` keeps what an interrupted separation has finished. In the isolated worker, a pause stops an MDX model before its next step (a few seconds of audio) instead of at the next chunk. The steps of the unfinished chunk stay in memory (about 280 MB for the default chunk, at most 512 MB) and the stems of finished chunks are kept in the temporary directory under a file lease. Both are found by content, so the result has the same samples as an uninterrupted separation. A resumed separation can be paused again only after 10 seconds of new work.
 - **Graceful Temp-Storage Fallback**: Establishes a 2GB minimum free space threshold and 1.5x file-size headroom multiplier to fallback gracefully to persistent storage (`PERSISTENT_TEMP_DIR`) when tmpfs runs low on space. If the persistent directory is also unwritable, runtime uses `{temp}/whisper-runtime/temp`. Startup also sweeps that owned fallback directory. A listing error while claiming a temp directory leaves it unmarked and does not abort startup.
 
 ### 6. Model Download Integrity & Self-Healing
@@ -464,6 +465,9 @@ graph TD
 │       │   └── analytics/
 │       │       └── main.js
 │       ├── telemetry.py     # Real-time telemetry collection
+│       ├── installation_id.py    # Random id sent with error reports
+│       ├── io_utils.py           # Loads and saves history files without ever losing one
+│       ├── report_throttle.py    # Limits repeats of one error report
 │       ├── telemetry_manager.py  # Persistent telemetry history
 │       ├── history_manager.py    # Task history (dual-tier storage)
 │       ├── metrics_discovery.py  # Hardware metrics detection

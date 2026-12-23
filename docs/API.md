@@ -64,6 +64,7 @@ Detect audio language with **High Priority**. All ingested audio is automaticall
 | Field | Type | Description |
 | :--- | :--- | :--- |
 | `detected_language` | string | ISO 639-1 code (e.g. `en`) |
+| `language_code` | string | The same code, or `und` when no language is clear. Bazarr decides by this field |
 | `language_name` | string | Full English name (e.g. `english`) |
 | `confidence` | float | 0.0 to 1.0 confidence score |
 | `voting_details` | dict | Weights for all detected candidates |
@@ -208,7 +209,7 @@ OpenAI-compatible transcription endpoint. Behaves identically to `/asr` with `ta
 
 ## Error responses
 
-The transcription and language-detection routes (`/asr`, `/v1/audio/*`, `/detect-language` and its `/detectlang` alias) and, for the exceptions they handle, the log download and the settings update (`GET /logs/download`, `POST /system/settings`) turn an exception into JSON, `{"error": "<message>"}`, with the HTTP status below. Other refusals keep their own bodies, such as authentication, request validation, size limits, a route's own 404 for an unknown id, or the log download's `Log file not found` when no log file exists yet (no exception and nothing internal in it).
+The transcription and language-detection routes (`/asr`, `/v1/audio/*`, `/detect-language` and its `/detectlang` alias) and, for the exceptions they handle, the log download and the settings update (`GET /logs/download`, `POST /system/settings`) turn an exception into JSON, `{"error": "<message>"}`, with the HTTP status below. A failed language detection adds `"detected_language": "und"` and `"language_code": "und"`, because Bazarr reads those fields without checking the status. Other refusals keep their own bodies, such as authentication, request validation, size limits, a route's own 404 for an unknown id, or the log download's `Log file not found` when no log file exists yet (no exception and nothing internal in it).
 
 | status | when | message |
 | --- | --- | --- |
@@ -302,7 +303,7 @@ View or update service settings at runtime.
 | `ASR_MODEL` | string | Update the active model (triggers reload) |
 | `ASR_DEVICE` | string | Update inference target |
 | `telemetry_retention_hours` | int | Telemetry history retention |
-| `log_retention_days` | int | Log file retention period |
+| `log_retention_days` | int | Retention of this service's rotated logs, in days; other files in the log directory are never removed |
 | `crash_reporting_enabled` | bool | Turn Better Stack crash reporting on or off now; saved across restarts. `400` if not a boolean, `409` when enabling while `SENTRY_ENABLED=false`, `500` when the choice cannot be saved (turning it off still takes effect) or reporting cannot start |
 
 ```bash
@@ -324,7 +325,7 @@ curl -H "X-API-Key: <KEY>" http://localhost:9000/history
 
 ### `POST /system/history/clear`
 
-Purges all task records from the history manager.
+Purges all task records from the history manager. Answers `500` when a file could not be deleted, so the purge can be repeated.
 
 ```bash
 curl -X POST -H "X-API-Key: <ADMIN_KEY>" http://localhost:9000/system/history/clear

@@ -12,6 +12,7 @@ import time
 from typing import Any
 
 from modules.core import config
+from modules.monitoring import io_utils
 from modules.monitoring.io_utils import load_json_list_file
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,15 @@ TELEMETRY_FILE: str = os.path.join(config.STATE_DIR, "telemetry_history.json")
 
 def get_telemetry_history() -> list[dict[str, Any]]:
     """Retrieves the list of recorded telemetry snapshots."""
+    try:
+        with _FILE_LOCK:
+            return _stored_snapshots()
+    except OSError:
+        return []  # reported by the reader
+
+
+def _stored_snapshots() -> list[dict[str, Any]]:
+    """The saved snapshots; ``OSError`` when they exist but cannot be read."""
     loaded = _load_telemetry_entries()
     if loaded is None:
         return []
@@ -28,9 +38,9 @@ def get_telemetry_history() -> list[dict[str, Any]]:
 
 
 def _load_telemetry_entries() -> list[Any] | None:
-    if not os.path.exists(TELEMETRY_FILE):
+    if io_utils.is_missing(TELEMETRY_FILE):
         return None
-    return load_json_list_file(TELEMETRY_FILE)
+    return load_json_list_file(TELEMETRY_FILE, owned=True)
 
 
 def _is_valid_telemetry_entry(entry: Any) -> bool:
@@ -47,7 +57,7 @@ def record_snapshot(stats: dict[str, Any]) -> None:
     os.makedirs(config.STATE_DIR, exist_ok=True)
     with _FILE_LOCK:
         try:
-            history = get_telemetry_history()
+            history = _stored_snapshots()
             history.append(_build_snapshot(stats))
             history = _prune_history(history)
             _atomic_write_history(history)
@@ -86,7 +96,7 @@ def _atomic_write_history(history: list[dict[str, Any]]) -> None:
             json.dump(history, tmp_file)
             tmp_file.flush()
             os.fsync(tmp_file.fileno())
-        os.replace(temp_path, TELEMETRY_FILE)
+        io_utils.put_in_place(temp_path, TELEMETRY_FILE)
         t_path = None
     finally:
         _cleanup_temp_file(t_path)
@@ -114,6 +124,7 @@ def clear_telemetry_history() -> None:
         try:
             if os.path.exists(TELEMETRY_FILE):
                 os.remove(TELEMETRY_FILE)
+            io_utils.remove_damaged(TELEMETRY_FILE)
         except OSError as e:
             logger.exception("Failed to clear telemetry history: %s", e)
             raise

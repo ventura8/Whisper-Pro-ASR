@@ -72,7 +72,7 @@ If tests fail:
 - Fix broken assertions or environment-specific mocks.
 - If coverage is below 90%, add missing test cases in the `tests/` directory to ensure all paths are verified before refactoring.
 - Local parity pipeline contract: wrappers are fail-fast across the Docker test image build and execution path. If the image build or any in-container quality gate fails, the wrapper exits immediately with a non-zero status.
-- Coverage badge generation is performed by the `genbadge` library from `coverage.xml` and must fail hard if the output badge is missing or empty.
+- Coverage badge generation is performed by `scripts/quality/coverage_badge.py` (standard library only) from `coverage.xml` and must fail hard if the output badge is missing or empty.
 - Wrapper scripts (`scripts/ci/build-and-test.sh` and `scripts/ci/build-and-test.ps1`) regenerate the badge from the latest `coverage.xml` only after the Docker test image run succeeds, before printing completion.
 
 ### 4. Resolve Linting Issues

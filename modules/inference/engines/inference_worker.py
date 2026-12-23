@@ -113,12 +113,16 @@ def _loaded_handles() -> list[str]:
 
 def _segment_to_dict(segment: Any) -> dict[str, Any]:
     """Flatten an engine segment. Engines yield dataclasses or Namespaces; both duck-type."""
-    return {
+    flat = {
         "start": float(getattr(segment, "start", 0.0) or 0.0),
         "end": float(getattr(segment, "end", 0.0) or 0.0),
         "text": getattr(segment, "text", "") or "",
         "words": _words_to_list(getattr(segment, "words", None)),
     }
+    more_ready = getattr(segment, "more_ready", None)
+    if isinstance(more_ready, bool):
+        flat["more_ready"] = more_ready
+    return flat
 
 
 def _num(obj: Any, name: str) -> float:

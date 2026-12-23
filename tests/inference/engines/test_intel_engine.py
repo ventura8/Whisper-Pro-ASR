@@ -529,6 +529,7 @@ class TestIntelInitializationBranches:
             return pipeline
 
         _only_for_model_path(monkeypatch, "/models/ov", listdir_result=[])
+        monkeypatch.setattr(intel_engine.config, "OV_MODEL_PATH", "/models/ov")
         monkeypatch.setattr(intel_engine.model_integrity, "verify_openvino_model_dir", lambda _p: False)
         purge = mock.MagicMock(return_value=True)
         provision = mock.MagicMock(return_value=True)
@@ -542,6 +543,12 @@ class TestIntelInitializationBranches:
         purge.assert_called_once()
         provision.assert_called_once()
 
+    def test_the_operators_own_directory_is_never_purged(self, tmp_path):
+        """ASR_MODEL can name any folder, and the download would put another model in it."""
+        (tmp_path / "notes.txt").write_text("mine")
+        assert intel_engine.IntelWhisperEngine._restore_corrupted_model(str(tmp_path)) is False
+        assert (tmp_path / "notes.txt").exists()
+
     def test_a_failed_reprovision_preserves_the_original_failure(self, monkeypatch):
         """A bounded retry means one attempt, and no attempt at all when it cannot help."""
 
@@ -549,6 +556,7 @@ class TestIntelInitializationBranches:
             raise RuntimeError("corrupted OpenVINO model")
 
         _only_for_model_path(monkeypatch, "/models/ov", listdir_result=[])
+        monkeypatch.setattr(intel_engine.config, "OV_MODEL_PATH", "/models/ov")
         monkeypatch.setattr(intel_engine.model_integrity, "verify_openvino_model_dir", lambda _p: False)
         monkeypatch.setattr(intel_engine.model_integrity, "purge_corrupted_path", lambda *a, **k: True)
         monkeypatch.setattr(intel_engine.model_provisioning, "ensure_openvino_whisper", lambda *a, **k: False)

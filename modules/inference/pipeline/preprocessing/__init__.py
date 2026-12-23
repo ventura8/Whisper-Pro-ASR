@@ -17,9 +17,9 @@ except ImportError:
     ort = None
 import sys
 
-from modules.core import config, utils
+from modules.core import config, file_lease, utils
 from modules.inference import scheduler
-from modules.inference.pipeline import onnx_session_watch, openvino_provider_dispatch, openvino_resolver
+from modules.inference.pipeline import onnx_session_watch, openvino_provider_dispatch, openvino_resolver, separation_progress
 from modules.monitoring import handled
 
 from . import execution as preprocessing_execution
@@ -499,7 +499,7 @@ class PreprocessingManager:
         _run_optional_yield_impl(yield_cb)
         sep = self._init_separator()
         stems, effective_sep = self._run_isolation_pipeline(sep, audio_path, yield_cb=yield_cb)
-        _run_optional_yield_impl(yield_cb)
+        # No pause here: the caller leases the vocals first, then checks for preemption.
         return self._resolve_isolation_output_path(stems, effective_sep, audio_path)
 
     def preprocess_audio(self, audio_path, force=False, yield_cb=None, stage=_DEFAULT_STAGE):
@@ -586,9 +586,9 @@ class PreprocessingManager:
         """Remove old preprocessing artifacts from the tmpfs cache."""
         with suppress(Exception):
             # Only purge if cache directory is on a RAM-disk or designated temp area
-            for item in CACHE_DIR.iterdir():
+            for item in (*CACHE_DIR.iterdir(), *Path(tempfile.gettempdir()).glob(f"{separation_progress.KEPT_PREFIX}*")):
                 if item.is_file() and (time.time() - item.stat().st_mtime) > 3600:
-                    item.unlink()
+                    file_lease.remove_if_unused(item)
 
     def offload(self):
         """Purge model from VRAM/RAM when idle."""

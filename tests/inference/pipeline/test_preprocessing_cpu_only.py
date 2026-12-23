@@ -17,6 +17,7 @@ def isolated_discovery(monkeypatch):
     monkeypatch.setattr(provider, "_CPU_ONLY_WARNED", set())
     monkeypatch.setattr(openvino_resolver, "_OPENVINO_DISABLED_FAMILIES", set())
     monkeypatch.setattr(provider.config, "DEVICE", "CPU")
+    monkeypatch.setattr(provider.glob, "glob", lambda _pattern: [])
     yield
     openvino_resolver.clear_requested_openvino_options()
 
@@ -33,8 +34,35 @@ def test_cpu_only_warnings_bounded_and_nonfatal():
             assert _resolve(target, ["CPU"]) == (_CPU, [{}])
             assert not openvino_resolver.is_openvino_family_disabled(target)
     assert capture.call_args_list == [
-        mock.call("engine.device_unavailable", level="warning", family=family, reason="uvr_cpu_only") for family in ("GPU", "NPU")
+        mock.call("engine.device_unavailable", level="warning", family=family, reason="uvr_cpu_only", cause="device_not_mapped")
+        for family in ("GPU", "NPU")
     ]
+
+
+@pytest.mark.parametrize(
+    ("nodes", "accessible", "cause"),
+    [([], True, "device_not_mapped"), (["/dev/dri/renderD128"], False, "device_not_permitted"), (["/dev/dxg"], True, "driver_rejected")],
+)
+def test_cpu_only_warning_names_the_cause(monkeypatch, caplog, nodes, accessible, cause):
+    """The operator is told which of the three things to fix."""
+    monkeypatch.setattr(provider.glob, "glob", lambda pattern: [node for node in nodes if node.startswith(pattern.rstrip("*"))])
+    monkeypatch.setattr(provider.os, "access", lambda _node, _mode: accessible)
+    monkeypatch.setattr(provider.config_helpers, "read_vendor_id", lambda _path: None)
+    with mock.patch.object(provider.error_reporting, "capture_event") as capture:
+        _resolve("GPU", ["CPU"])
+    assert capture.call_args.kwargs["cause"] == cause
+    assert getattr(provider, "_CPU_ONLY_HINTS")[cause] in caplog.text
+
+
+def test_another_vendors_render_node_does_not_count(monkeypatch):
+    """An accessible AMD node says nothing about the Intel one that is not."""
+    vendors = {"renderD128": "0x8086", "renderD129": "0x1002"}
+    monkeypatch.setattr(provider.glob, "glob", lambda pattern: [f"/dev/dri/{node}" for node in vendors] if "dri" in pattern else [])
+    monkeypatch.setattr(provider.config_helpers, "read_vendor_id", lambda path: vendors[path.split("/")[4]])
+    monkeypatch.setattr(provider.os, "access", lambda node, _mode: node.endswith("129"))
+    with mock.patch.object(provider.error_reporting, "capture_event") as capture:
+        _resolve("GPU", ["CPU"])
+    assert capture.call_args.kwargs["cause"] == "device_not_permitted"
 
 
 def test_inconclusive_and_alternate_paths():

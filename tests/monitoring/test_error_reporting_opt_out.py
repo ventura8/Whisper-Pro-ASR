@@ -124,11 +124,12 @@ def test_a_failing_client_close_still_turns_reporting_off(monkeypatch: pytest.Mo
     assert error_reporting.is_enabled() is False
 
 
-@pytest.mark.parametrize("content", ["not json", "[]", '{"enabled": "yes"}'])
-def test_unreadable_preference_keeps_the_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str) -> None:
+@pytest.mark.parametrize("content", ["not json", "[]"])
+def test_a_choice_that_cannot_be_read_may_be_an_opt_out(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str) -> None:
     monkeypatch.delenv("SENTRY_ENABLED")
+    assert error_reporting.wanted() is True, "never saved"
     (tmp_path / "sentry_preference.json").write_text(content)
-    assert error_reporting.wanted() is True
+    assert error_reporting.wanted() is False
 
 
 def test_a_failed_save_still_turns_reporting_off_and_keeps_the_old_choice(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -142,7 +143,7 @@ def test_a_failed_save_still_turns_reporting_off_and_keeps_the_old_choice(monkey
         error_reporting.set_enabled(False)
     assert error_reporting.is_enabled() is False
     assert saved.read_text() == '{"enabled": false}'  # the old opt-out survived, untouched
-    assert [p.name for p in tmp_path.iterdir()] == ["sentry_preference.json"]  # no temp file left
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["installation_id", "sentry_preference.json"]  # no temp file left
     sdk.init_kwargs = None
     assert error_reporting.init("1.6.1", str(tmp_path)) is False  # restart: still opted out
     assert sdk.init_kwargs is None

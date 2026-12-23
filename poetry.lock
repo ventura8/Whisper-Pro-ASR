@@ -1323,31 +1323,6 @@ tqdm = "*"
 transformers = "*"
 
 [[package]]
-name = "genbadge"
-version = "1.1.3"
-description = "Generate badges for tools that do not provide one."
-optional = false
-python-versions = "*"
-groups = ["dev"]
-files = [
-    {file = "genbadge-1.1.3-py2.py3-none-any.whl", hash = "sha256:6e4316c171c6f0f84becae4eb116258340bdc054458632abc622d36b8040655e"},
-    {file = "genbadge-1.1.3.tar.gz", hash = "sha256:2292ea9cc20af4463dfde952c6b15544fdab9d6e50945f63a42cc400c521fa74"},
-]
-
-[package.dependencies]
-click = ">7.0"
-defusedxml = {version = "*", optional = true, markers = "extra == \"coverage\""}
-pillow = "*"
-requests = "*"
-setuptools = "*"
-
-[package.extras]
-all = ["defusedxml", "flake8-html"]
-coverage = ["defusedxml"]
-flake8 = ["flake8-html"]
-tests = ["defusedxml"]
-
-[[package]]
 name = "h11"
 version = "0.16.0"
 description = "A pure-Python, bring-your-own-I/O implementation of HTTP/1.1"
@@ -3072,7 +3047,7 @@ version = "13.0.0"
 description = "Python Imaging Library (fork)"
 optional = false
 python-versions = ">=3.11"
-groups = ["dev", "ml"]
+groups = ["ml"]
 files = [
     {file = "pillow-13.0.0-cp311-cp311-macosx_10_10_x86_64.whl", hash = "sha256:6f38f3f885a09cafc93fd667b1173a92f379e43785d635e7983c893f0da319fb"},
     {file = "pillow-13.0.0-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:37290fbef0c73e2d51d594eb78fded7dc7170d1c3ad0a890269e6fd8c8c4e061"},
@@ -4731,7 +4706,7 @@ version = "84.2.1"
 description = "Most extensible Python build backend with support for C/C++ extension modules"
 optional = false
 python-versions = ">=3.10"
-groups = ["dev", "ml"]
+groups = ["ml"]
 files = [
     {file = "setuptools-84.2.1-py3-none-any.whl", hash = "sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2"},
     {file = "setuptools-84.2.1.tar.gz", hash = "sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc"},
@@ -5929,4 +5904,4 @@ dev = ["doc8", "flake8", "flake8-import-order", "rstcheck[sphinx]", "ruff", "sph
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<3.14"
-content-hash = "1723511307a3e1594f393ff3f5b5b6edb3473b5e5157528b1001333921d02d78"
+content-hash = "a7e8098ef2d32641cb5eafbf5a9c733fee28f4b6fa0f58ca5ca8e74ac31d6073"

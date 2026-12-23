@@ -14,7 +14,7 @@ from pathlib import Path
 
 from modules.core import config, model_integrity, utils
 from modules.inference import scheduler
-from modules.inference.pipeline import onnx_session_watch, openvino_resolver
+from modules.inference.pipeline import onnx_session_watch, openvino_resolver, separation_progress
 from modules.monitoring import handled
 
 logger = logging.getLogger(__name__)
@@ -87,6 +87,7 @@ def _attempt_separation_in_output_dir(current_sep, sep_factory, audio_path, out_
     current_sep = _maybe_recreate_separator(current_sep, sep_factory, out_dir, idx)
     _initialize_chunk_tracking_context(current_sep, audio_path, yield_cb=yield_cb)
     _ensure_separator_permanent_patch(current_sep)
+    separation_progress.remember_steps(current_sep)
     return current_sep
 
 
@@ -160,7 +161,11 @@ def _build_permanent_patched_separate_file():
             return _run_outer_chunk_delegate(self, audio_file_path, custom_output_names)
         _update_chunk_progress_start(self)
         _run_thread_yield_cb()
-        res = getattr(self, "_orig_separate_file")(audio_file_path, custom_output_names)
+        res = separation_progress.separate_chunk(
+            audio_file_path,
+            lambda: getattr(self, "_orig_separate_file")(audio_file_path, custom_output_names),
+            is_chunk=getattr(utils.THREAD_CONTEXT, "uvr_in_chunk_processing", False),
+        )
         if not res:
             raise RuntimeError(f"UVR separation failed on {audio_file_path}: separator produced no output stems")
         _update_chunk_progress_end(self)

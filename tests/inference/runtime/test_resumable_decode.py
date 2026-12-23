@@ -242,7 +242,7 @@ class TestSeparationReleasesTheWorker:
 
     def test_a_pending_pause_abandons_the_separation_waits_and_starts_it_again(self, monkeypatch):
         """The stream is cancelled (the worker's channel freed) before the blocking wait, and the
-        separation is run again afterwards -- from the start, on a free worker."""
+        separation is requested again afterwards, on a free worker."""
         prep = _IsolatedPrep()
         pending = iter([False, True])
         monkeypatch.setattr(resumable_decode, "preemption_pending", lambda: next(pending, False))

@@ -5,6 +5,13 @@ pin is the supply-chain guard: weights are fetched by this project's provisionin
 onnx-asr (which would follow the repository head), so what runs is exactly what was
 validated. ``NEMO_MODEL`` may only name an entry here (see config_nemo).
 
+Each pin is the commit behind the repository's ``onnx-asr-v0.13`` tag. The publisher rewrote
+the history of all three repositories in December 2026, which deleted the untagged commits
+pinned before and failed every new download with a 404. The tagged commits hold the same
+weight files as the last revision before that rewrite; the branch head has since been
+re-exported and re-quantized, and is not validated here. A tag keeps its commit reachable,
+so pin tagged commits, and move the pin with the onnx-asr version.
+
 No environment reads and no heavy imports: config_nemo, provisioning and the engine all
 read this table.
 """
@@ -81,7 +88,7 @@ class NemoModelSpec:
 _PARAKEET_V3 = NemoModelSpec(
     name="nemo-parakeet-tdt-0.6b-v3",
     repo_id="istupakov/parakeet-tdt-0.6b-v3-onnx",
-    revision="8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
+    revision="96a516af41686ac16739edcdf3f3292d8cab5789",
     architecture=ARCH_TDT,
     languages=EU25,
     translates_to_english=False,
@@ -92,7 +99,7 @@ _PARAKEET_V3 = NemoModelSpec(
 _PARAKEET_V2 = NemoModelSpec(
     name="nemo-parakeet-tdt-0.6b-v2",
     repo_id="istupakov/parakeet-tdt-0.6b-v2-onnx",
-    revision="0bbb45a3365852604aef28b538a8f066f4ccaa85",
+    revision="adf8a747f5575a5305f17542fba5c695b2adea18",
     architecture=ARCH_TDT,
     languages=frozenset({"en"}),
     translates_to_english=False,
@@ -103,7 +110,7 @@ _PARAKEET_V2 = NemoModelSpec(
 _CANARY_V2 = NemoModelSpec(
     name="nemo-canary-1b-v2",
     repo_id="istupakov/canary-1b-v2-onnx",
-    revision="5ebc1520cef7b6b318b3526ad17adbfe00bc1bfc",
+    revision="7a5091cce4a32c051058999c6316c2376f81bd08",
     architecture=ARCH_AED,
     languages=EU25,
     translates_to_english=True,

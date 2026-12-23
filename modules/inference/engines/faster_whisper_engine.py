@@ -36,6 +36,14 @@ def _looks_like_filesystem_path(model_id: str) -> bool:
     return os.path.isabs(model_id) or os.path.isdir(model_id) or model_id.startswith((".", "~"))
 
 
+def _is_own_cache(path: str) -> bool:
+    """Whether this service downloaded the directory. The operator's own model is never deleted.
+
+    Only the exact path counts: a folder beside the cache can share the start of its name.
+    """
+    return os.path.abspath(path) == os.path.abspath(config.CT2_CACHE_DIR)
+
+
 def _existing_ct2_dir(model_id: str) -> str:
     """Return an existing weights directory, refusing OpenVINO IR that CTranslate2 cannot read."""
     if model_integrity.verify_openvino_model_dir(model_id):
@@ -190,7 +198,7 @@ class FasterWhisperEngine(BaseASREngine):
         return False
 
     def _purge_corrupted_local_dir(self, model_id: str, first_err: Exception):
-        if self._is_foreign_model_dir(model_id):
+        if self._is_foreign_model_dir(model_id) or not _is_own_cache(model_id):
             return
         if not model_integrity.verify_ct2_model_dir(model_id):
             logger.warning(
