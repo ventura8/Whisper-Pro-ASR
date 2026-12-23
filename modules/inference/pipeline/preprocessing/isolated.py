@@ -89,6 +89,12 @@ class _SeparatorProbe:
         return list(self.onnx_execution_provider)
 
 
+def _yield_if_allowed(event: dict, yield_cb) -> None:
+    """Offer the pause, unless a resumed separation has not added anything yet (separation_progress)."""
+    if yield_cb and event.get("may_pause", True):
+        yield_cb()
+
+
 class IsolatedPreprocessor:
     """Runs UVR in a worker process, presenting the in-process manager interface."""
 
@@ -228,8 +234,7 @@ class IsolatedPreprocessor:
                 if event.get("event") == "result":
                     result_path = event.get("path") or audio_path
                     break
-                if yield_cb:
-                    yield_cb()
+                _yield_if_allowed(event, yield_cb)
         finally:
             stream.close()
         # Safe now: the stream is closed, so the channel lock is free.

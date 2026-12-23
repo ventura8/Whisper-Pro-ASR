@@ -189,8 +189,16 @@ Whisper Pro implements a **Zero-Wait Detection** system that allows high-priorit
 >   preprocessing channel held, while the priority task's own montage UVR waited for that
 >   channel. The yield inside that stream now only asks; when a pause is pending it raises,
 >   which the manager's contract turns into a cancelled worker-side separation and a freed
->   channel, the ordinary wait runs, and the separation is started again
+>   channel, the ordinary wait runs, and the separation is requested again
 >   (`resumable_decode.separate`). An in-process manager keeps its blocking yield.
+> - A separation that is requested again continues where it stopped (`separation_progress`).
+>   It used to begin again, and could only stop at the end of a 10-minute chunk. A chunk that
+>   took longer than the 30-second drain killed the worker, so detections that arrived faster
+>   than one chunk took stopped the transcription for good. Now the worker stops before the next
+>   model step, and finished steps and chunks are reused. Progress is bounded: a resumed
+>   separation can be paused again only after 10 seconds of new work or a finished chunk. On an
+>   Arc iGPU with a detection every 15 seconds, a 12-minute clip was separated in about
+>   2 minutes with 5 pauses, and detections took 3 to 6 seconds instead of 35 to 51.
 > - Nothing already consumed is decoded twice, and the priority task's own detection runs
 >   on a free channel. `tests/inference/runtime/test_resumable_decode.py` pins the invariant;
 >   `test_resumable_decode_tail.py` and `test_resume_tail.py` pin the slice resume.

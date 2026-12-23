@@ -19,7 +19,7 @@ import sys
 
 from modules.core import config, file_lease, utils
 from modules.inference import scheduler
-from modules.inference.pipeline import onnx_session_watch, openvino_provider_dispatch, openvino_resolver
+from modules.inference.pipeline import onnx_session_watch, openvino_provider_dispatch, openvino_resolver, separation_progress
 from modules.monitoring import handled
 
 from . import execution as preprocessing_execution
@@ -586,7 +586,7 @@ class PreprocessingManager:
         """Remove old preprocessing artifacts from the tmpfs cache."""
         with suppress(Exception):
             # Only purge if cache directory is on a RAM-disk or designated temp area
-            for item in CACHE_DIR.iterdir():
+            for item in (*CACHE_DIR.iterdir(), *Path(tempfile.gettempdir()).glob(f"{separation_progress.KEPT_PREFIX}*")):
                 if item.is_file() and (time.time() - item.stat().st_mtime) > 3600:
                     file_lease.remove_if_unused(item)
 
