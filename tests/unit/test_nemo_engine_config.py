@@ -246,3 +246,11 @@ def test_a_nemo_repository_is_not_whisper_weights(name, caplog):
 def test_whisper_weights_are_left_alone(name):
     """Anything else, a local path included, is the operator's choice."""
     assert config_nemo.whisper_weights(name, "default/whisper") == name
+
+
+@pytest.mark.parametrize("name", ["nemo-parakeet-companion", "./nemo-parakeet-companion"])
+def test_a_local_directory_is_whisper_weights_whatever_its_name(name, tmp_path, monkeypatch):
+    """The operator's own directory wins over the name check, however it is written."""
+    (tmp_path / "nemo-parakeet-companion").mkdir()
+    monkeypatch.chdir(tmp_path)
+    assert config_nemo.whisper_weights(name, "default/whisper") == name

@@ -313,4 +313,4 @@ def test_a_failed_detection_still_answers_json_bazarr_can_parse(bazarr_client: F
     body = response.get_json()
     assert response.status_code == 400
     assert body["error"]
-    assert not body.get("language_code")
+    assert body["detected_language"] == body["language_code"] == "und"

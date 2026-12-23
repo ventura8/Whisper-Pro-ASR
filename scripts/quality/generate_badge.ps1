@@ -31,7 +31,7 @@ Write-Output "Generating Coverage Badge"
 Write-Output "========================================"
 
 # Generate the SVG badge from coverage.xml with scripts/quality/coverage_badge.py.
-python3 scripts/quality/coverage_badge.py coverage.xml assets/coverage.svg
+python scripts/quality/coverage_badge.py coverage.xml assets/coverage.svg
 
 if ($LASTEXITCODE -eq 0 -and (Test-Path "assets/coverage.svg") -and ((Get-Item "assets/coverage.svg").Length -gt 0)) {
     Write-Output "Coverage badge generated: assets/coverage.svg"

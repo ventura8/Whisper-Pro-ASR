@@ -70,13 +70,13 @@ _NEMO_NAMES = ("nvidia/parakeet", "nvidia/canary", "istupakov/parakeet", "istupa
 
 
 def whisper_weights(requested: str, default: str) -> str:
-    """``ASR_MODEL``, or ``default`` when it names a NeMo model.
+    """``ASR_MODEL``, or ``default`` when it names a NeMo model. A local directory is taken as it is.
 
     ``ASR_MODEL=nvidia/parakeet-tdt-0.6b-v2`` reads naturally beside ``ASR_ENGINE=PARAKEET``,
     but it names the companion's Whisper weights. Provisioning then failed on it, nothing after
     it was downloaded, and every request ended in a 500.
     """
-    if not requested.strip().lower().startswith(_NEMO_NAMES):
+    if not requested.strip().lower().startswith(_NEMO_NAMES) or os.path.isdir(requested):
         return requested
     logger.warning(
         "[Config] ASR_MODEL=%s is a NeMo model, but ASR_MODEL names the Whisper weights; using %s. "

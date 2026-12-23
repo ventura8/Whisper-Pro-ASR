@@ -83,3 +83,9 @@ def test_an_empty_upload_is_answered_not_dropped(bazarr_client, endpoint):
     response = _send(bazarr_client, endpoint, b"", encode="false", output="srt")
     assert response.status_code == 400
     assert response.json()["error"]
+
+
+def test_a_failed_detection_has_the_fields_bazarr_reads(bazarr_client):
+    """It does not check the status first."""
+    body = _send(bazarr_client, "/detect-language", b"", encode="false").json()
+    assert (body["language_code"], body["detected_language"]) == ("und", "und")

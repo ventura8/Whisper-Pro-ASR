@@ -73,3 +73,26 @@ def test_exceptions_keep_the_service_grouping(throttle):
 def test_a_dropped_report_stays_dropped():
     """The wrapped hook may refuse one."""
     assert report_throttle.Throttle(lambda _event, _hint: None).send({"message": "x"}, None) is None
+
+
+def test_temporary_paths_do_not_make_a_repeat_look_new(clock):
+    """The wrapped hook removes them, so it runs before the comparison."""
+    assert clock[0] == 0.0
+
+    def redact(event, _hint):
+        return {"message": event["message"].split(" /tmp")[0]}
+
+    send = report_throttle.Throttle(redact).send
+    sent = [send({"message": f"ffmpeg failed /tmp/{name}"}, None) for name in "abcdefghij"]
+    assert sum(event is not None for event in sent) == report_throttle.LIMIT
+
+
+def test_the_same_text_from_another_function_is_reported(throttle):
+    def failure(function):
+        frames = {"frames": [{"function": function}]}
+        return {"exception": {"values": [{"type": "IndexError", "value": "out of range", "stacktrace": frames}]}}
+
+    for _ in range(report_throttle.LIMIT + 1):
+        throttle(failure("decode"), None)
+    assert throttle(failure("decode"), None) is None
+    assert throttle(failure("align"), None) is not None

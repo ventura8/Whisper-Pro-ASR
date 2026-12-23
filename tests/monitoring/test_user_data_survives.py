@@ -93,3 +93,64 @@ def test_clearing_the_history_also_clears_the_kept_copies(state):
     history_manager.flush_history()
     history_manager.clear_history()
     assert not list(state.glob("task_history.json*"))
+
+
+def test_clearing_the_telemetry_also_clears_the_kept_copies(state):
+    (state / "telemetry_history.json").write_text("[1", encoding="utf-8")
+    telemetry_manager.record_snapshot(STATS)
+    telemetry_manager.clear_telemetry_history()
+    assert not list(state.glob("telemetry_history.json*"))
+
+
+def test_a_good_file_saved_meanwhile_is_not_moved_aside(state, monkeypatch):
+    """Another thread repairs the file between this one's read and its decision."""
+    path = state / "task_history.json"
+    path.write_text("[", encoding="utf-8")
+    keep = io_utils.keep_damaged
+
+    def saved_first(target, version=None):
+        if version is not None and path.read_text(encoding="utf-8") == "[":
+            keep(target)
+            io_utils.save_json(target, [{"task_id": "new"}])
+        return keep(target, version)
+
+    monkeypatch.setattr(io_utils, "keep_damaged", saved_first)
+    assert io_utils.load_json_list_file(str(path), owned=True) == [{"task_id": "new"}]
+    assert _kept(state, "task_history.json") == ["["]
+
+
+def test_statistics_answer_when_the_damaged_file_cannot_be_moved(state, monkeypatch):
+    """A read-only directory: the dashboard still works, and no save replaces the damaged file."""
+    path = state / "analytics_stats.json"
+    path.write_text("{", encoding="utf-8")
+    monkeypatch.setattr(io_utils, "_NOT_KEPT_YET", set())
+    with monkeypatch.context() as patch:
+
+        def refuse(*_args):
+            raise PermissionError("read-only")
+
+        patch.setattr(io_utils.os, "replace", refuse)
+        history_manager.ensure_analytics_loaded()
+        assert history_manager.ANALYTICS_CACHE is not None
+    assert path.read_text(encoding="utf-8") == "{"
+    history_manager.update_analytics({"status": "completed", "video_duration": 5})
+    assert _kept(state, "analytics_stats.json") == ["{"]
+
+
+def test_the_temporary_cleanup_does_not_follow_a_link(state, monkeypatch, tmp_path_factory):
+    history = state / "task_history.json"
+    history.write_text("[]", encoding="utf-8")
+    temporary = tmp_path_factory.mktemp("temporary")
+    (temporary / "preprocessing").symlink_to(state, target_is_directory=True)
+    monkeypatch.setattr(utils_helpers.config, "get_temp_dir", lambda: str(temporary))
+    utils_helpers.purge_temporary_assets()
+    assert history.exists()
+
+
+def test_a_log_directory_that_cannot_be_listed_does_not_stop_the_service(state, monkeypatch, caplog):
+    def refuse(_directory):
+        raise PermissionError("not listable")
+
+    monkeypatch.setattr(utils_helpers.os, "listdir", refuse)
+    utils_helpers.cleanup_old_logs(str(state))
+    assert "not cleaned up" in caplog.text

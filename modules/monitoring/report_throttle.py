@@ -51,12 +51,16 @@ class Throttle:
 
     def send(self, event: dict[str, Any], hint: Any) -> Optional[dict[str, Any]]:
         """The wrapped hook's answer, or None to drop a repeat."""
+        cleaned = self._before_send(event, hint)  # first: temporary paths differ between repeats until it removes them
+        return None if cleaned is None else self._admitted(cleaned)
+
+    def _admitted(self, event: dict[str, Any]) -> Optional[dict[str, Any]]:
         allowed, held_back = self.admit(_identity(event))
         if not allowed:
             return None
         if held_back:
             event["tags"] = {**(event.get("tags") or {}), "repeats_held_back": str(held_back)}
-        return _grouped_by_cause(self._before_send(event, hint))
+        return _grouped_by_cause(event)
 
     def admit(self, key: tuple) -> tuple[bool, int]:
         """Whether to report this one, and how many the previous window held back."""
@@ -81,19 +85,19 @@ class Throttle:
 def _identity(event: dict[str, Any]) -> tuple:
     """What makes two reports the same failure."""
     tags = event.get("tags") or {}
-    parts = [event.get("level"), event.get("transaction"), _text(event), *_exceptions(event)]
+    parts = [event.get("level"), event.get("transaction"), _text(event), *_exceptions(event), *_stacks(event)]
     parts.extend(tags.get(name) for name in (*_CAUSE_TAGS, "unit"))
     return tuple(_VARIABLE.sub("#", str(part)) for part in parts)
 
 
-def _grouped_by_cause(event: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+def _grouped_by_cause(event: dict[str, Any]) -> dict[str, Any]:
     """Give a report without an exception a grouping key of its own.
 
     Better Stack groups those by their text and ignores only long numbers. One resume bug became
     five issues, as each ffmpeg command had another timestamp, while 155 failed tasks with four
     different causes were one issue named "task.failed". Exceptions group by type and stack.
     """
-    if event is not None and not _exceptions(event):
+    if not _exceptions(event):
         event["fingerprint"] = [_VARIABLE.sub("#", str(part)) for part in (_text(event), *_causes(event))]
     return event
 
@@ -111,3 +115,13 @@ def _text(event: dict[str, Any]) -> Any:
 def _exceptions(event: dict[str, Any]) -> list[str]:
     values = (event.get("exception") or {}).get("values") or []
     return [f"{item.get('type')}: {item.get('value')}" for item in values]
+
+
+def _stacks(event: dict[str, Any]) -> list[str]:
+    """The functions each exception came through: one text can have several origins."""
+    values = (event.get("exception") or {}).get("values") or []
+    return [" ".join(str(frame.get("function")) for frame in _frames(item)) for item in values]
+
+
+def _frames(exception: dict[str, Any]) -> list[dict[str, Any]]:
+    return (exception.get("stacktrace") or {}).get("frames") or []

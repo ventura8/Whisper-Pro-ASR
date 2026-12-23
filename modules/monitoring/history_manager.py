@@ -153,7 +153,7 @@ def _read_analytics_cache_file() -> Tuple[Optional[Dict[str, Any]], Optional[str
         return None, None
     loaded = _read_analytics_json_file(ANALYTICS_FILE)
     if loaded is None:
-        io_utils.keep_damaged(ANALYTICS_FILE)  # the rebuild below would replace it
+        io_utils.keep_damaged_or_later(ANALYTICS_FILE)  # the rebuild below would replace it
     return loaded, None
 
 

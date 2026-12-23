@@ -5,7 +5,7 @@ import logging
 import os
 import threading
 
-from modules.core import config
+from modules.core import config, config_helpers
 from modules.inference.pipeline import openvino_provider_dispatch, openvino_resolver
 from modules.monitoring import error_reporting
 
@@ -27,7 +27,13 @@ _CPU_ONLY_HINTS = {
 
 
 def _device_nodes(family: str) -> list[str]:
-    return [node for pattern in _DEVICE_NODES.get(family, ()) for node in glob.glob(pattern)]
+    return [node for pattern in _DEVICE_NODES.get(family, ()) for node in glob.glob(pattern) if _may_be_intel(node)]
+
+
+def _may_be_intel(node: str) -> bool:
+    """False for another vendor's render node; a node without a readable vendor id stays."""
+    vendor = config_helpers.read_vendor_id(f"/sys/class/drm/{os.path.basename(node)}/device/vendor")
+    return vendor in (None, "0x8086")
 
 
 def _cpu_only_cause(family: str) -> str:

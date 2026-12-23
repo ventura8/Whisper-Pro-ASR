@@ -9,6 +9,7 @@ import glob
 import json
 import logging
 import os
+import threading
 import time
 from typing import Any, Optional
 
@@ -16,6 +17,11 @@ from modules.monitoring import handled
 
 logger = logging.getLogger(__name__)
 _DAMAGED = ".damaged-"
+
+#: Held while a file is moved aside or replaced, so neither acts on what the other just changed.
+_FILES_LOCK = threading.RLock()
+#: Damaged files that could not be moved aside yet. No save may replace them before that.
+_NOT_KEPT_YET: set[str] = set()
 
 
 def load_json_list_file(path: str, *, owned: bool = False) -> Optional[list[Any]]:
@@ -37,32 +43,62 @@ def load_json_list_file(path: str, *, owned: bool = False) -> Optional[list[Any]
 
 
 def _parsed_list(path: str, owned: bool) -> Optional[list[Any]]:
-    loaded = _parsed(path)
+    loaded, version = _parsed(path)
     if isinstance(loaded, list):
         return loaded
-    if owned:
-        keep_damaged(path)
+    if owned and not keep_damaged(path, version):
+        return _parsed_list(path, owned)  # another thread replaced it with a good one meanwhile
     return None
 
 
-def _parsed(path: str) -> Any:
-    """The file's JSON, or None when it is not JSON."""
+def _version(stat: os.stat_result) -> tuple[int, int, int]:
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
+def _parsed(path: str) -> tuple[Any, tuple[int, int, int]]:
+    """The file's JSON, or None when it is not JSON, and which version of the file it was."""
     with open(path, "r", encoding="utf-8") as f:
+        version = _version(os.fstat(f.fileno()))
         try:
-            return json.load(f)
+            return json.load(f), version
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             handled.record("storage.read", exc)
-            return None
+            return None, version
 
 
-def keep_damaged(path: str) -> None:
-    """Move a file aside so that no later save can replace it."""
+def keep_damaged(path: str, version: Optional[tuple[int, int, int]] = None) -> bool:
+    """Move a file aside so that no later save can replace it.
+
+    False when there was nothing to move: it is gone, or no longer the ``version`` that was read.
+    """
     kept = f"{path}{_DAMAGED}{time.time_ns()}"
-    try:
-        os.replace(path, kept)
-    except FileNotFoundError:
-        return
+    with _FILES_LOCK:
+        try:
+            if version not in (None, _version(os.stat(path))):
+                return False
+            os.replace(path, kept)
+        except FileNotFoundError:
+            return False
     logger.error("[Storage] %s could not be used. It is kept as %s", path, os.path.basename(kept))
+    return True
+
+
+def keep_damaged_or_later(path: str) -> None:
+    """:func:`keep_damaged` for a reader that must answer: if it fails, the next save tries again."""
+    try:
+        keep_damaged(path)
+    except OSError as exc:
+        handled.record("storage.keep_damaged", exc)
+        _NOT_KEPT_YET.add(path)
+
+
+def put_in_place(temporary: str, path: str) -> None:
+    """Replace ``path`` with a finished file, once a damaged one has been moved aside."""
+    with _FILES_LOCK:
+        if path in _NOT_KEPT_YET:
+            keep_damaged(path)
+            _NOT_KEPT_YET.discard(path)
+        os.replace(temporary, path)
 
 
 def remove_damaged(path: str) -> None:
@@ -72,10 +108,10 @@ def remove_damaged(path: str) -> None:
 
 
 def save_json(path: str, data: Any) -> None:
-    """Replace ``path`` with ``data``, whole or not at all, even across a power cut."""
+    """Replace ``path`` with ``data``, whole or not at all: a power cut leaves the old file or the new one."""
     tmp_file = f"{path}.tmp"
     with open(tmp_file, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp_file, path)
+    put_in_place(tmp_file, path)

@@ -12,6 +12,7 @@ import time
 from typing import Any
 
 from modules.core import config
+from modules.monitoring import io_utils
 from modules.monitoring.io_utils import load_json_list_file
 
 logger = logging.getLogger(__name__)
@@ -94,7 +95,7 @@ def _atomic_write_history(history: list[dict[str, Any]]) -> None:
             json.dump(history, tmp_file)
             tmp_file.flush()
             os.fsync(tmp_file.fileno())
-        os.replace(temp_path, TELEMETRY_FILE)
+        io_utils.put_in_place(temp_path, TELEMETRY_FILE)
         t_path = None
     finally:
         _cleanup_temp_file(t_path)
@@ -122,6 +123,7 @@ def clear_telemetry_history() -> None:
         try:
             if os.path.exists(TELEMETRY_FILE):
                 os.remove(TELEMETRY_FILE)
+            io_utils.remove_damaged(TELEMETRY_FILE)
         except OSError as e:
             logger.exception("Failed to clear telemetry history: %s", e)
             raise

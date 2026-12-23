@@ -209,7 +209,7 @@ OpenAI-compatible transcription endpoint. Behaves identically to `/asr` with `ta
 
 ## Error responses
 
-The transcription and language-detection routes (`/asr`, `/v1/audio/*`, `/detect-language` and its `/detectlang` alias) and, for the exceptions they handle, the log download and the settings update (`GET /logs/download`, `POST /system/settings`) turn an exception into JSON, `{"error": "<message>"}`, with the HTTP status below. Other refusals keep their own bodies, such as authentication, request validation, size limits, a route's own 404 for an unknown id, or the log download's `Log file not found` when no log file exists yet (no exception and nothing internal in it).
+The transcription and language-detection routes (`/asr`, `/v1/audio/*`, `/detect-language` and its `/detectlang` alias) and, for the exceptions they handle, the log download and the settings update (`GET /logs/download`, `POST /system/settings`) turn an exception into JSON, `{"error": "<message>"}`, with the HTTP status below. A failed language detection adds `"detected_language": "und"` and `"language_code": "und"`, because Bazarr reads those fields without checking the status. Other refusals keep their own bodies, such as authentication, request validation, size limits, a route's own 404 for an unknown id, or the log download's `Log file not found` when no log file exists yet (no exception and nothing internal in it).
 
 | status | when | message |
 | --- | --- | --- |

@@ -450,9 +450,18 @@ def cleanup_old_logs(directory, days=7):
     if not os.path.isdir(directory):
         return
     cutoff = time.time() - (days * 86400)
-    for name in os.listdir(directory):
+    for name in _listed(directory):
         if _ROTATED_LOG_NAME.fullmatch(name):
             _prune_file_if_old(directory, name, cutoff)
+
+
+def _listed(directory: str) -> list[str]:
+    """The directory's names; none when it can be written to but not listed."""
+    try:
+        return os.listdir(directory)
+    except OSError as exc:
+        logger.warning("[System] Old logs were not cleaned up: %s", exc)
+        return []
 
 
 def _prune_file_if_old(root: str, name: str, cutoff: float):
@@ -488,8 +497,13 @@ def _remove_temporary_asset_entry(temp_dir: str, name: str):
     path = os.path.join(temp_dir, name)
     if os.path.isfile(path) and _should_remove_temp_file(name):
         file_lease.remove_if_unused(path)
-    elif os.path.isdir(path) and _should_remove_temp_dir(name):
+    elif _is_own_directory(path) and _should_remove_temp_dir(name):
         _purge_tree(path)
+
+
+def _is_own_directory(path: str) -> bool:
+    """A real directory. A link can lead anywhere, the user's history included."""
+    return os.path.isdir(path) and not os.path.islink(path)
 
 
 def _purge_tree(directory: str):

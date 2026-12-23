@@ -47,10 +47,22 @@ def test_cpu_only_warning_names_the_cause(monkeypatch, caplog, nodes, accessible
     """The operator is told which of the three things to fix."""
     monkeypatch.setattr(provider.glob, "glob", lambda pattern: [node for node in nodes if node.startswith(pattern.rstrip("*"))])
     monkeypatch.setattr(provider.os, "access", lambda _node, _mode: accessible)
+    monkeypatch.setattr(provider.config_helpers, "read_vendor_id", lambda _path: None)
     with mock.patch.object(provider.error_reporting, "capture_event") as capture:
         _resolve("GPU", ["CPU"])
     assert capture.call_args.kwargs["cause"] == cause
     assert getattr(provider, "_CPU_ONLY_HINTS")[cause] in caplog.text
+
+
+def test_another_vendors_render_node_does_not_count(monkeypatch):
+    """An accessible AMD node says nothing about the Intel one that is not."""
+    vendors = {"renderD128": "0x8086", "renderD129": "0x1002"}
+    monkeypatch.setattr(provider.glob, "glob", lambda pattern: [f"/dev/dri/{node}" for node in vendors] if "dri" in pattern else [])
+    monkeypatch.setattr(provider.config_helpers, "read_vendor_id", lambda path: vendors[path.split("/")[4]])
+    monkeypatch.setattr(provider.os, "access", lambda node, _mode: node.endswith("129"))
+    with mock.patch.object(provider.error_reporting, "capture_event") as capture:
+        _resolve("GPU", ["CPU"])
+    assert capture.call_args.kwargs["cause"] == "device_not_permitted"
 
 
 def test_inconclusive_and_alternate_paths():
