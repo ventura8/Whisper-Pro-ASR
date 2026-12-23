@@ -66,7 +66,8 @@ def separate(preprocessor, audio_path: str, *, force: bool, stage: str, preempti
     worker-side separation and frees the channel. The pipeline's blocking check inside that
     stream is what deadlocked the NUC's second run (the priority task's own montage UVR needed
     the channel). So the yield only asks; when a pause is pending it abandons the stream, the
-    ordinary wait runs with the channel free, and the separation is started again. An
+    ordinary wait runs with the channel free, and the separation is requested again: the worker
+    kept what it had finished (``separation_progress``) and continues from there. An
     in-process manager has no channel and keeps the blocking yield it always had.
     """
     if getattr(preprocessor, "yield_may_block", True):
@@ -77,7 +78,7 @@ def separate(preprocessor, audio_path: str, *, force: bool, stage: str, preempti
         except _PausePending:
             logger.info("[UVR] Paused during %s; the preprocessing worker is released for the priority task", stage)
             preemption_check()
-            logger.info("[UVR] Resuming %s from the start", stage)
+            logger.info("[UVR] Resuming %s with the finished part kept", stage)
 
 
 def decode(model, processed_path: str, call: dict, clips: list | None, *, consume: dict, progress_window=None) -> tuple:

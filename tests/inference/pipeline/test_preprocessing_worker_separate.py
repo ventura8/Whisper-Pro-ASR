@@ -104,7 +104,7 @@ def test_ticks_are_emitted_while_the_separation_thread_is_alive(install_manager)
         # `assert manager.started.wait(...) or True` was a no-op (`or True` makes it
         # unconditionally true) that also paid a five-second wait for nothing.
         first = next(stream)
-        assert first == {"event": "tick"}
+        assert first["event"] == "tick"
         assert manager.started.is_set(), "a tick was emitted before the separation thread started"
     finally:
         release.set()

@@ -24,10 +24,10 @@ in-process path cannot:
 * **Crash containment.** A native fault in a vendor execution provider kills a worker
   rather than the API.
 
-Separation is cooperatively preemptible at chunk boundaries. That has to survive the
-process boundary, so the work runs on a thread here while the request generator emits
-heartbeats; the parent cancels between heartbeats and the thread's yield callback raises
-at its next chunk. A plain request/response call would have silently dropped preemption.
+Separation is cooperatively preemptible before each model step, and what it finished is kept
+for the next attempt (:mod:`separation_progress`). That has to survive the process boundary, so
+the work runs on a thread here while the request generator emits heartbeats; the parent cancels
+between heartbeats and the thread stops at its next step. A plain request/response call would have silently dropped preemption.
 """
 
 import contextlib
@@ -40,6 +40,7 @@ from multiprocessing.connection import Connection
 from typing import Any, Optional
 
 from modules.inference.engines import worker_runtime
+from modules.inference.pipeline import separation_progress
 
 logger = logging.getLogger(__name__)
 
@@ -54,8 +55,8 @@ _MANAGERS: dict[str, Any] = {}
 _HEARTBEAT_SEC = 0.2
 
 
-class _Cancelled(Exception):
-    """Raised inside the separation thread when the parent cancels."""
+#: Separations a pause interrupted, waiting for their next attempt.
+_INTERRUPTED = separation_progress.Store()
 
 
 def _load(unit: dict, env: Optional[dict] = None) -> str:
@@ -90,6 +91,8 @@ def _unload(handle: str) -> bool:
     if manager is None:
         return False
     manager.unload_model()
+    if not _MANAGERS:
+        _INTERRUPTED.clear()
     return True
 
 
@@ -133,10 +136,7 @@ def _separate(handle: str, audio_path: str, force: bool = False, stage: str = "V
     manager = _get(handle)
     abort = threading.Event()
     outcome: dict[str, Any] = {}
-
-    def _yield_cb():
-        if abort.is_set():
-            raise _Cancelled()
+    shared: dict[str, Any] = {}
 
     def _run():
         # The files separation writes here (the 44.1 kHz stereo copy UVR reads) are tracked in
@@ -145,8 +145,10 @@ def _separate(handle: str, audio_path: str, force: bool = False, stage: str = "V
         tracked, utils = [], importlib.import_module("modules.core.utils")
         token = utils.REQUEST_TRACKED_FILES_VAR.set(tracked)
         try:
-            outcome["path"] = manager.preprocess_audio(audio_path, force=force, yield_cb=_yield_cb, stage=stage)
-        except _Cancelled:
+            with _INTERRUPTED.attempt(audio_path, abort.is_set, limit=len(_MANAGERS) + 1) as progress:
+                shared["progress"] = progress
+                outcome["path"] = manager.preprocess_audio(audio_path, force=force, yield_cb=progress.check, stage=stage)
+        except separation_progress.Cancelled:
             outcome["cancelled"] = True
         # Deliberately broad: this runs on the separation thread, and ANY escape would be
         # swallowed by the runtime and reported to the parent as a silent hang instead of an
@@ -163,7 +165,7 @@ def _separate(handle: str, audio_path: str, force: bool = False, stage: str = "V
         while thread.is_alive():
             thread.join(timeout=_HEARTBEAT_SEC)
             if thread.is_alive():
-                yield {"event": "tick"}
+                yield {"event": "tick", "may_pause": getattr(shared.get("progress"), "may_pause", False)}
         if "error" in outcome:
             raise RuntimeError(outcome["error"])
         outcome["handed_over"] = True  # from here the parent owns the result and removes it
