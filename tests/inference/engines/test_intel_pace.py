@@ -145,7 +145,7 @@ def test_the_engine_decodes_up_to_the_quiet_moment(slow_engine, monkeypatch):
     _transcribe, decoded = slow_engine
     monkeypatch.setattr(intel_pace, "LONGEST_DECODE_SEC", 0.0)
     engine = intel_engine.IntelWhisperEngine.__new__(intel_engine.IntelWhisperEngine)
-    engine.pipeline = None
+    engine.pipeline = object()
     monkeypatch.setattr(engine, "_get_speech_ts_safe", lambda *_args, **_kwargs: (None, [{"start": 0.0, "end": 600.0}]))
     monkeypatch.setattr(engine, "prepare_gen_config", lambda *_args, **_kwargs: SimpleNamespace(num_beams=1))
     segments, _info = engine.transcribe(_quiet_at(_loud(600), 304.0), language="en")
