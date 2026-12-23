@@ -64,3 +64,14 @@ def test_without_flock_nothing_is_removed(tmp_path, monkeypatch):
         assert leases.hold(str(path)) == str(path)
     assert not file_lease.remove_if_unused(path)
     assert path.exists()
+
+
+def test_a_lease_waits_for_a_purge_that_is_running(tmp_path, monkeypatch):
+    """A purge that lets the file go leaves it protected, not unleased."""
+    path = tmp_path / "vocals.wav"
+    path.write_bytes(b"audio")
+    purge = getattr(file_lease, "_locked")(path, getattr(file_lease, "_FCNTL").LOCK_EX)
+    monkeypatch.setattr(file_lease.time, "sleep", lambda _seconds: purge.close())
+    with file_lease.scope() as leases:
+        leases.hold(str(path))
+        assert not file_lease.remove_if_unused(path)

@@ -24,7 +24,7 @@ def _failure(number: int, kind: str = "RuntimeError") -> dict:
     return {
         "level": "error",
         "logentry": {"formatted": f"[ASR] Error {number:08x} (HTTP 500): not provisioned"},
-        "exception": {"values": [{"type": kind, "value": f"not provisioned after {number}.5s"}]},
+        "exception": {"values": [{"type": kind, "value": f"not provisioned after 1.{number}s"}]},
     }
 
 

@@ -19,8 +19,8 @@ LIMIT = 5
 WINDOW_SEC = 3600.0
 #: Distinct failures remembered; the oldest is forgotten first.
 _MAX_KEYS = 256
-#: Error ids, offsets, byte counts and process ids differ between repeats of one failure.
-_VARIABLE = re.compile(r"\b[0-9a-f]*\d[0-9a-f.]*\b", re.IGNORECASE)
+#: Error ids, offsets, byte counts and process ids differ between repeats of one failure. Units go too.
+_VARIABLE = re.compile(r"\b[0-9a-f]*\d[\w.]*", re.IGNORECASE)
 
 #: Tags that tell one failure from another; the rest describe the machine it happened on.
 _CAUSE_TAGS = ("event", "fallback_stage", "context", "error", "reason", "cause", "family")

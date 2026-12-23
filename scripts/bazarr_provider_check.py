@@ -64,9 +64,15 @@ def _subtitle(provider: Any, path: str, audio_languages: list[str]) -> Any:
 
 def _has_speech(subtitle: Any, task: str) -> bool:
     """Bazarr's own validity check, the task it chose, and the words."""
+    if subtitle is None:
+        return False
     text = (subtitle.content or b"").decode("utf-8").lower()
     logger.info("task=%s valid=%s text=%r", subtitle.task, subtitle.is_valid(), text[:160])
     return subtitle.task == task and subtitle.is_valid() and EXPECTED in text
+
+
+def _is_english(language: Any) -> bool:
+    return language is not None and language.alpha3 == "eng"
 
 
 def run(endpoint: str) -> dict[str, bool]:
@@ -78,8 +84,8 @@ def run(endpoint: str) -> dict[str, bool]:
         plain = _provider(endpoint, pass_video_name=False)
         named = _provider(endpoint, pass_video_name=True)
         return {
-            "detects the language": plain.detect_language(speech).alpha3 == "eng",
-            "detects with the file name sent": named.detect_language(speech).alpha3 == "eng",
+            "detects the language": _is_english(plain.detect_language(speech)),
+            "detects with the file name sent": _is_english(named.detect_language(speech)),
             "silence is no language, not an error": plain.detect_language(silent) is None,
             "a file without audio is no language": plain.detect_language(mute) is None,
             "transcribes after detection": _has_speech(_subtitle(plain, speech, []), "transcribe"),

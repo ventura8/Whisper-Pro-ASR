@@ -1,10 +1,12 @@
 """The whole-file detection fallback for headerless PCM (Bazarr with encode=false)."""
 
+import os
+import wave
 from unittest import mock
 
 import pytest
 
-from modules.core import utils
+from modules.core import process_exec, utils
 from modules.inference.pipeline import language_detection
 
 _PCM = ["-f", "s16le", "-ar", "16000", "-ac", "1"]
@@ -20,22 +22,29 @@ def _manager(monkeypatch):
         yield manager
 
 
-def test_raw_pcm_is_detected_from_a_wav(manager):
+def test_only_the_start_of_raw_pcm_becomes_a_wav(manager, tmp_path, monkeypatch):
     """The detector opens the file by itself, and a headerless one has no stream to find."""
-    with (
-        mock.patch.object(utils, "convert_to_wav", return_value="converted.wav") as convert,
-        mock.patch.object(utils, "secure_remove") as remove,
-    ):
-        result = language_detection.run_voting_detection("upload.pcm", manager)
-    assert result["detected_language"] == "en"
-    convert.assert_called_once_with("upload.pcm", input_flags=_PCM)
-    manager.run_language_detection.assert_called_once_with("converted.wav")
-    remove.assert_any_call("converted.wav")
+    upload = tmp_path / "upload.pcm"
+    upload.write_bytes(b"\x00\x01" * 16000 * 3)
+    monkeypatch.setattr(language_detection, "FALLBACK_SEC", 2)
+    heard = []
+
+    def detect(path):
+        with wave.open(path) as wav:
+            heard.append((path, wav.getframerate(), wav.getnframes()))
+        return {"detected_language": "en"}
+
+    manager.run_language_detection.side_effect = detect
+    assert language_detection.run_voting_detection(str(upload), manager)["detected_language"] == "en"
+    path, rate, frames = heard[0]
+    assert (rate, frames) == (16000, 32000)
+    assert not os.path.exists(path)
 
 
-def test_undecodable_pcm_is_the_callers_error(manager):
-    """ValueError is what the routes answer with a 400."""
-    with mock.patch.object(utils, "convert_to_wav", return_value=None), pytest.raises(ValueError, match="could not be decoded"):
+def test_a_failed_conversion_is_the_services_error(manager):
+    """A full disk is not the caller's fault, so it is no ValueError, which the routes answer with a 400."""
+    failure = process_exec.CommandExecutionError(["ffmpeg"], 1, "No space left on device")
+    with mock.patch.object(process_exec, "run_capture", side_effect=failure), pytest.raises(process_exec.CommandExecutionError):
         language_detection.run_voting_detection("upload.pcm", manager)
     manager.run_language_detection.assert_not_called()
 

@@ -5,7 +5,6 @@ This module handles the storage and retrieval of task history, providing
 persistent storage on disk and a RAM cache for fast access.
 """
 
-import json
 import logging
 import os
 import sys
@@ -48,6 +47,8 @@ HISTORY_CACHE: List[Dict[str, Any]] = []
 ANALYTICS_CACHE: Optional[Dict[str, Dict[str, Any]]] = None
 UNSAVED_COUNT = 0
 LAST_SYNC = time.time()
+#: Finished tasks whose statistics file could not be read yet; they are added once it can.
+UNCOUNTED: List[Dict[str, Any]] = []
 STATS_CACHE: Optional[Dict[str, Any]] = None
 STATS_CACHE_DATE: Optional[str] = None
 ANALYTICS_LOCK = threading.RLock()
@@ -125,7 +126,11 @@ def ensure_analytics_loaded() -> None:
     with ANALYTICS_LOCK:
         if module.ANALYTICS_CACHE is not None:
             return
-        module.ANALYTICS_CACHE = _load_analytics_cache_from_disk()
+        try:
+            module.ANALYTICS_CACHE = _load_analytics_cache_from_disk()
+        except OSError:
+            return  # reported; the next use reads it again, and UNCOUNTED waits until then
+        module.STATS_CACHE = None
         if _analytics_cache_needs_rebuild(module.ANALYTICS_CACHE):
             _rebuild_and_persist_analytics(module)
 
@@ -149,25 +154,9 @@ def _read_analytics_cache_file() -> Tuple[Optional[Dict[str, Any]], Optional[str
     if not os.path.exists(ANALYTICS_FILE):
         legacy_path = _find_legacy_file(LEGACY_ANALYTICS_FILES, ANALYTICS_FILE)
         if legacy_path:
-            return _read_analytics_json_file(legacy_path), legacy_path
+            return io_utils.load_json_dict_file(legacy_path), legacy_path
         return None, None
-    loaded = _read_analytics_json_file(ANALYTICS_FILE)
-    if loaded is None:
-        io_utils.keep_damaged_or_later(ANALYTICS_FILE)  # the rebuild below would replace it
-    return loaded, None
-
-
-def _read_analytics_json_file(path: str) -> Optional[Dict[str, Any]]:
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            loaded = json.load(f)
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
-        handled.record("storage.analytics_read", e)
-        logger.warning("[Analytics] Failed to load analytics file %s: %s", path, e)
-        return None
-    if not isinstance(loaded, dict):
-        return None
-    return loaded
+    return io_utils.load_json_dict_file(ANALYTICS_FILE, owned=True), None
 
 
 def _sanitize_analytics_cache(loaded: Dict[str, Any]) -> Dict[str, Any]:
@@ -320,18 +309,12 @@ def update_analytics(task_data: Dict[str, Any]) -> None:
     try:
         ensure_analytics_loaded()
         module = sys.modules[__name__]
-        dur = float(task_data.get("video_duration", 0.0))
-        date_str = _analytics_date_for_task(task_data)
-
         with ANALYTICS_LOCK:
-            day_data = _ensure_daily_bucket(module.ANALYTICS_CACHE, date_str)
-            _ensure_daily_categories(day_data)
-            category = categorize_task(task_data)
-            day_data["count"] += 1
-            day_data["duration"] += dur
-            day_data[category]["count"] += 1
-            day_data[category]["duration"] += dur
-
+            UNCOUNTED.append(task_data)
+            if module.ANALYTICS_CACHE is None:
+                return
+            while UNCOUNTED:
+                _count_task(module.ANALYTICS_CACHE, UNCOUNTED.pop(0))
             _persist_analytics_cache(module.ANALYTICS_CACHE)
 
         # Invalidate stats cache
@@ -339,6 +322,15 @@ def update_analytics(task_data: Dict[str, Any]) -> None:
         module.STATS_CACHE_DATE = None
     except (OSError, ValueError, TypeError) as e:
         logger.exception("[Analytics] Failed to update analytics: %s", e)
+
+
+def _count_task(cache: Dict[str, Any], task_data: Dict[str, Any]) -> None:
+    dur = float(task_data.get("video_duration", 0.0))
+    day_data = _ensure_daily_bucket(cache, _analytics_date_for_task(task_data))
+    _ensure_daily_categories(day_data)
+    for bucket in (day_data, day_data[categorize_task(task_data)]):
+        bucket["count"] += 1
+        bucket["duration"] += dur
 
 
 def _analytics_date_for_task(task_data: Dict[str, Any]) -> str:
@@ -584,9 +576,9 @@ def clear_history() -> None:
     module.STATS_CACHE_DATE = None
     module.UNSAVED_COUNT = 0
     try:
-        io_utils.remove_damaged(HISTORY_FILE)
         if os.path.exists(HISTORY_FILE):
             os.remove(HISTORY_FILE)
             logger.info("[History] History file purged on disk.")
+        io_utils.remove_damaged(HISTORY_FILE)
     except OSError as e:
         logger.exception("[History] Failed to purge history file: %s", e)

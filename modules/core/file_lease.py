@@ -18,6 +18,7 @@ import contextlib
 import importlib
 import logging
 import os
+import time
 from typing import IO, Any, Iterator
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,10 @@ def _load_fcntl() -> Any:
 
 _FCNTL = _load_fcntl()
 
+#: A purge holds its lock only while it removes the file, so a refused lease is tried again.
+_ATTEMPTS = 25
+_RETRY_SEC = 0.02
+
 
 class Leases:
     """The files one task holds, released together."""
@@ -40,11 +45,16 @@ class Leases:
         self._handles: list[IO[bytes]] = []
 
     def hold(self, path: str) -> str:
-        """Lease ``path`` and return it. A file that cannot be leased is only left unprotected."""
+        """Lease ``path`` and return it.
+
+        A purge that is removing the file right now is waited for, so afterwards the file is
+        either protected or already gone, and its reader finds that out at once. A filesystem
+        without locks leaves the file unprotected.
+        """
         if _FCNTL is None:
             return path
         try:
-            self._handles.append(_locked(path, _FCNTL.LOCK_SH))
+            self._handles.append(_shared(path))
         except OSError as exc:
             logger.debug("[System] Could not lease %s: %s", path, exc)
         return path
@@ -63,6 +73,14 @@ def scope() -> Iterator[Leases]:
         yield leases
     finally:
         leases.release()
+
+
+def _shared(path: str) -> IO[bytes]:
+    for _ in range(_ATTEMPTS - 1):
+        with contextlib.suppress(BlockingIOError):
+            return _locked(path, _FCNTL.LOCK_SH)
+        time.sleep(_RETRY_SEC)
+    return _locked(path, _FCNTL.LOCK_SH)
 
 
 def _locked(path: str | os.PathLike, mode: int) -> IO[bytes]:

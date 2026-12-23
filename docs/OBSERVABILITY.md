@@ -72,7 +72,7 @@ with 128 recent combinations retained. A warning can accompany a successful requ
 
 ### Damaged history files
 
-`task_history.json`, `analytics_stats.json` and `telemetry_history.json` are never replaced because they could not be read. A damaged one is kept beside the new one as `<name>.damaged-<time>`, and `storage.read` or `storage.analytics_read` is reported. The task history holds the newest 1,000 tasks. The statistics have no limit.
+`task_history.json`, `analytics_stats.json` and `telemetry_history.json` are never replaced because they could not be read. Tasks that finish while the statistics cannot be read are counted once they can. A damaged one is kept beside the new one as `<name>.damaged-<time>`, and `storage.read` or `storage.analytics_read` is reported. The task history holds the newest 1,000 tasks. The statistics have no limit.
 
 ### Grouping
 

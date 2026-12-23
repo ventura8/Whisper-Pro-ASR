@@ -154,3 +154,32 @@ def test_a_log_directory_that_cannot_be_listed_does_not_stop_the_service(state, 
     monkeypatch.setattr(utils_helpers.os, "listdir", refuse)
     utils_helpers.cleanup_old_logs(str(state))
     assert "not cleaned up" in caplog.text
+
+
+def test_unreadable_statistics_are_kept_and_the_task_is_counted_later(state, monkeypatch):
+    """A share that is briefly away: the totals come back, with what finished meanwhile."""
+    history_manager.update_analytics({"status": "completed", "video_duration": 5})
+    monkeypatch.setattr(history_manager, "ANALYTICS_CACHE", None)
+    with monkeypatch.context() as patch:
+
+        def refuse(*_args):
+            raise PermissionError("no access")
+
+        patch.setattr(io_utils, "_parsed", refuse)
+        history_manager.update_analytics({"status": "completed", "video_duration": 7})
+        assert history_manager.get_analytics_data()["daily"] == {}
+    assert not _kept(state, "analytics_stats.json")
+    history_manager.update_analytics({"status": "completed", "video_duration": 11})
+    stored = json.loads((state / "analytics_stats.json").read_text(encoding="utf-8"))
+    assert [(day["count"], day["duration"]) for day in stored.values() if isinstance(day, dict)] == [(3, 23.0)]
+
+
+def test_a_kept_copy_that_cannot_be_deleted_does_not_bring_the_history_back(state, monkeypatch):
+    (state / "task_history.json").write_text('[{"task_id": "old"}]', encoding="utf-8")
+
+    def refuse(_path):
+        raise PermissionError("no access")
+
+    monkeypatch.setattr(io_utils, "remove_damaged", refuse)
+    history_manager.clear_history()
+    assert not (state / "task_history.json").exists()

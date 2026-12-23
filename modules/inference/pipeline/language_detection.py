@@ -19,6 +19,10 @@ import numpy as np
 
 from modules.core import config, process_exec, utils
 from modules.inference import scheduler
+from modules.inference.pipeline import vad
+
+#: How much of a headerless upload the fallback converts: enough to get past a silent opening.
+FALLBACK_SEC = 600
 
 # Lazy load containers
 _LIBS = {"sf": None}
@@ -173,13 +177,22 @@ def _detect_on_whole_file(audio_path, model_manager):
     input_flags = getattr(utils.THREAD_CONTEXT, "input_flags", None)
     if not input_flags:
         return model_manager.run_language_detection(audio_path)
-    wav_path = utils.convert_to_wav(audio_path, input_flags=input_flags)
-    if not wav_path:
-        raise ValueError("The uploaded PCM audio could not be decoded.")
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False, dir=config.get_temp_dir()) as wav:
+        wav_path = wav.name
     try:
+        command = _start_of_pcm_command(audio_path, input_flags, wav_path)
+        process_exec.run_capture(command, timeout=vad.FFMPEG_DECODE_TIMEOUT_SEC, check=True)
         return model_manager.run_language_detection(wav_path)
     finally:
         utils.secure_remove(wav_path)
+
+
+def _start_of_pcm_command(source: str, input_flags: list[str], output: str) -> list[str]:
+    """The detector hears the first 30 seconds of speech, so a film's upload is not converted whole."""
+    return [
+        *("ffmpeg", "-y", "-threads", str(config.FFMPEG_THREADS), "-loglevel", "error"),
+        *("-t", str(FALLBACK_SEC), *input_flags, "-i", source, *utils.STANDARD_AUDIO_FLAGS, output),
+    ]
 
 
 def run_voting_detection_on_isolated(audio_path, model, model_manager, start_time=None):

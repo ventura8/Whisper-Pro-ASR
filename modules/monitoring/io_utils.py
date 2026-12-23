@@ -11,6 +11,7 @@ import logging
 import os
 import threading
 import time
+from contextlib import suppress
 from typing import Any, Optional
 
 from modules.monitoring import handled
@@ -40,6 +41,22 @@ def load_json_list_file(path: str, *, owned: bool = False) -> Optional[list[Any]
         if owned:
             raise
         return None
+
+
+def load_json_dict_file(path: str, *, owned: bool = False) -> Optional[dict[str, Any]]:
+    """The same as :func:`load_json_list_file` for the statistics, a JSON object."""
+    try:
+        loaded, version = _parsed(path)
+    except OSError as exc:
+        handled.record("storage.analytics_read", exc)
+        if owned:
+            raise
+        return None
+    if isinstance(loaded, dict):
+        return loaded
+    if owned:
+        keep_damaged_or_later(path, version)
+    return None
 
 
 def _parsed_list(path: str, owned: bool) -> Optional[list[Any]]:
@@ -83,10 +100,10 @@ def keep_damaged(path: str, version: Optional[tuple[int, int, int]] = None) -> b
     return True
 
 
-def keep_damaged_or_later(path: str) -> None:
+def keep_damaged_or_later(path: str, version: Optional[tuple[int, int, int]] = None) -> None:
     """:func:`keep_damaged` for a reader that must answer: if it fails, the next save tries again."""
     try:
-        keep_damaged(path)
+        keep_damaged(path, version)
     except OSError as exc:
         handled.record("storage.keep_damaged", exc)
         _NOT_KEPT_YET.add(path)
@@ -99,6 +116,17 @@ def put_in_place(temporary: str, path: str) -> None:
             keep_damaged(path)
             _NOT_KEPT_YET.discard(path)
         os.replace(temporary, path)
+        _sync_directory(os.path.dirname(path) or ".")
+
+
+def _sync_directory(directory: str) -> None:
+    """Make a rename survive a power cut. Not every system can open or sync a directory."""
+    with suppress(OSError):
+        handle = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(handle)
+        finally:
+            os.close(handle)
 
 
 def remove_damaged(path: str) -> None:

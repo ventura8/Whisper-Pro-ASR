@@ -23,7 +23,8 @@ TELEMETRY_FILE: str = os.path.join(config.STATE_DIR, "telemetry_history.json")
 def get_telemetry_history() -> list[dict[str, Any]]:
     """Retrieves the list of recorded telemetry snapshots."""
     try:
-        return _stored_snapshots()
+        with _FILE_LOCK:
+            return _stored_snapshots()
     except OSError:
         return []  # reported by the reader
 
