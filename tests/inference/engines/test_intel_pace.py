@@ -77,7 +77,8 @@ def test_the_engine_shortens_its_decodes_after_a_slow_one(slow_engine):
     first = list(transcribe((1, 2, 0.0, 300.0)))
     second = list(transcribe((2, 2, 300.0, 600.0)))
 
-    assert decoded[0] == 300.0 and len(decoded) > 2
+    assert decoded[0] == 300.0
+    assert len(decoded) > 2
     assert sum(decoded[1:]) == pytest.approx(300.0)
     assert [line.start for line in first] == [0.0, 2.0]
     starts = [300.0 + sum(decoded[1:n]) for n in range(1, len(decoded))]
@@ -90,7 +91,8 @@ def test_a_pause_keeps_the_whole_part_and_starts_no_other(slow_engine):
     kept, paused = model_segment_processing.consume_until_pause(
         transcribe((2, 2, 300.0, 600.0)), INFO, "transcribe", diarize=False, pause_pending=lambda: True
     )
-    assert paused and len(decoded) == 2
+    assert paused
+    assert len(decoded) == 2
     assert [line["start"] for line in kept] == [300.0, 302.0]
 
 
