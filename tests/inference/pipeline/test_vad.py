@@ -217,3 +217,12 @@ def test_get_speech_timestamps_missing_dependencies():
     with mock.patch("modules.inference.pipeline.vad.lazy_import_vad", return_value=(None, None, None)):
         res = vad.get_speech_timestamps(np.zeros(16000))
         assert res == []
+
+
+def test_a_file_without_an_audio_stream_is_the_callers_error(mock_vad_components):
+    """PyAV raises IndexError for it, which reached Better Stack as a 500."""
+    mock_vad_components[2].side_effect = IndexError("tuple index out of range")
+    with pytest.raises(vad.NoAudioStreamError, match="no audio stream"):
+        vad.decode_audio("cover.jpg")
+    with pytest.raises(vad.NoAudioStreamError):
+        vad.get_speech_timestamps_from_path("cover.jpg")

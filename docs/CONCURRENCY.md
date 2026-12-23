@@ -164,7 +164,9 @@ Whisper Pro implements a **Zero-Wait Detection** system that allows high-priorit
 >   closes the stream (the channel cancels the worker-side decode and keeps the model),
 >   waits in the ordinary flow, and then issues a new call for what is left -- the clips
 >   past the last consumed segment, or the VAD's speech after that point for a whole-file
->   call. Gap-fill slices are consumed whole; their check runs between gaps.
+>   call. Segments the last decode already produced are taken before the pause
+>   (`more_ready`), so every decode moves the job forward by all of its audio.
+>   Gap-fill slices are consumed whole; their check runs between gaps.
 > - FASTER-WHISPER, INTEL-WHISPER, PARAKEET and CANARY accept explicit clips
 >   (`engine_registry.CLIP_TIMESTAMP_ENGINES`). A call that began with clips resumes
 >   with the remaining clips. The initial clip decision reads `ASR_ENGINE`.

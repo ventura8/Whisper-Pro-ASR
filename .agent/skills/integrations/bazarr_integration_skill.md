@@ -26,6 +26,8 @@ Keep Bazarr integration reliable for large media files and mapped-volume workflo
 4. Submit `encode=false` with an uploaded 16kHz mono s16le PCM audio stream and confirm FFmpeg receives raw-PCM input flags.
 5. Submit the same request with a readable mapped media path and confirm the mapped path wins and FFmpeg auto-detects its container format.
 
+6. Before every release, run Bazarr's own provider code against the release candidate with `scripts/bazarr_provider_check.py` (usage in the file). All checks must pass. Use a throwaway container of the Bazarr image, never the user's running Bazarr.
+
 ## Done Criteria
 
 - Both mapped-path and upload paths work.

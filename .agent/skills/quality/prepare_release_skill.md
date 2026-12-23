@@ -49,6 +49,8 @@ Ensure tests and lint gates are passing before release finalization:
 
 - Required gates remain unchanged: backend tests, coverage >= 90%, flake8/pylint quality, frontend quality + npm audit, markdown lint (when markdown changed).
 
+- Run Bazarr's own provider code against the release candidate (`scripts/bazarr_provider_check.py`). Every check must pass.
+
 ### 3. Update Project Documentation
 
 Ensure all documentation files are synchronized with the actual shipped behavior:
@@ -98,6 +100,9 @@ scanners separately. A local fix requires verification before counting an issue 
    misrouting. Verify routine events reach Logs only when configured. Correlate duplicate
    reports by event ID, release and timestamp, and account for every open group. Never ignore,
    mute or close genuine errors to clear the gate. Verify fixes before resolving reports.
+   Confirm that every revision in `modules/core/nemo_catalog.py` still resolves
+   (`https://huggingface.co/api/models/<repo>/revision/<sha>` returns 200): publishers can
+   rewrite history, and a deleted revision breaks every new installation of a released image.
 4. Review completion analytics by endpoint, release, actual hardware and duration. Compare
    queue, isolation, montage, inference and total wall time where present. Record outliers and
    sample sizes. Avoid treating missing stage data as zero or comparing unlike workloads.

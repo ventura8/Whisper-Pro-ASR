@@ -70,6 +70,20 @@ with 128 recent combinations retained. A warning can accompany a successful requ
 - **Application logs**: `modules/core/betterstack_logs.py` attaches a `LogtailHandler` beside the existing console, file and dashboard handlers. INFO+ lines are redacted with the same path, file-name, IP and secret rules as crash reporting. `task_ctx` filenames become `[task]`, every extra LogRecord field Logtail serializes (including names that start with `_`) and exception text are scrubbed on a handler-local copy so local logs keep the original text, secret-named extras become `[scrubbed]` after hyphen and underscore names are treated as the same key (`api-key`, `x-api-key`, `api_key`), and `[Security Audit]` lines plus `uvicorn.access` records stay local.
 - **Dashboard errors**: uncaught JS errors and unhandled promise rejections. `dashboard/core/error_reporter.js` sends them to `POST /system/client-error`, which reads at most 4 KB of body (bounded while streaming, not after buffering), rejects malformed or over-deep JSON, and forwards at most 30 reports per minute process-wide. The browser never sees the DSN, and reports are limited to 10 per page load.
 
+### Damaged history files
+
+`task_history.json`, `analytics_stats.json` and `telemetry_history.json` are never replaced because they could not be read. A damaged one is kept beside the new one as `<name>.damaged-<time>`, and `storage.read` or `storage.analytics_read` is reported. The task history holds the newest 1,000 tasks. The statistics have no limit.
+
+### Grouping
+
+A report without an exception carries a fingerprint: its text and the tags `event`, `fallback_stage`, `context`, `error`, `reason`, `cause` and `family`, with numbers and ids replaced by `#`. So `task.failed` is one issue per cause, and one cause is one issue whatever file or timestamp it hit. Exceptions keep Better Stack's grouping by type and call stack.
+
+### Repeated failures
+
+The same failure is sent at most five times an hour per process (`report_throttle`). The first
+report of the next hour has a `repeats_held_back` tag with the number that were not sent, so
+occurrence counts from v1.6.5 on are lower bounds. The local log keeps every occurrence.
+
 ### Logs shutdown
 
 The optional Logs handler uses a daemon worker with the SDK's queue and retries.
@@ -88,9 +102,9 @@ The single source is `error_reporting.EVENTS`. `capture_event()` rejects any nam
 | `app.started` | info | `version`, `engine`, `device` | `whisper_pro_asr.lifespan` |
 | `task.completed` | info | `task_type`, `endpoint` (`asr` / `openai_transcriptions` / `openai_translations` / `detect_language` / `other`), `priority`, `unit_type`, `unit_name`, `language`, `language_probability`, `segments` (count), `audio_sec`, `total_sec` (0 when the task has no valid start time), `queue_sec`, `inference_sec`, `real_time_factor` (inference seconds per audio second), optional `end_to_end_real_time_factor` (elapsed seconds per audio second when both are positive), `isolation_sec` and `montage_sec` when recorded | `task_analytics.report_finished`, called once per task when the scheduler archives it (ASR and language detection, coalesced or not) |
 | `task.preempted` | info | `unit_type` | `task_analytics.report_preempted`, when a running task pauses for a priority language-detection task |
-| `task.failed` | error | `status_code`, `context` | `scheduler.task_helpers.record_task_failure` |
+| `task.failed` | error | `status_code`, `context`, `reason` (redacted, 200 characters) | `scheduler.task_helpers.record_task_failure` |
 | `engine.init_failed` | error | `engine`, `unit`, `error` (exception class) | `runtime.init_failures.record_init_failure` |
-| `engine.device_unavailable` | warning | `family` | `openvino_resolver.mark_openvino_family_unavailable` |
+| `engine.device_unavailable` | warning | `family`; for CPU-only discovery also `reason=uvr_cpu_only` and `cause` (`device_not_mapped` / `device_not_permitted` / `driver_rejected`) | `openvino_resolver.mark_openvino_family_unavailable`, `preprocessing.provider` |
 | `dashboard.js_error` | error | `kind` (`error` / `unhandledrejection`), `page` (`dashboard` / `analytics`, mapped from the path); any other value is sent as `other`, and the message is never sent | `POST /system/client-error` |
 
 To add an event, add it to `EVENTS`, add a row to this table, and add a test.
@@ -101,6 +115,9 @@ To add an event, add it to `EVENTS`, add a row to this table, and add a test.
 
 - `data_collection` turns off user info, HTTP bodies and stack-frame local variables (sentry-sdk 3.x replaced `send_default_pii` with this). The `before_send` hook removes request bodies, cookies, query strings and user/IP data. Request headers are cut down to `Accept`, `Content-Type` and `Content-Length`, so client IPs in `X-Forwarded-For` / `X-Real-IP`, auth headers and the user agent never leave the process. It also replaces any extra key containing `token`, `api_key`, `authorization`, `cookie` or `dsn` with `[scrubbed]`, after treating hyphens and underscores as the same name so `api-key` matches `api_key`.
 - `before_send` and `before_breadcrumb` also redact absolute paths (`[path]`, including ones with spaces up to the file extension), bare media/subtitle file names (`[file]`, including names with spaces), IP addresses (`[ip]`, IPv4 and full or compressed IPv6, redacted before paths so a route cannot swallow a client address) and `key=value` secrets from breadcrumb messages, exception values, log messages and extra fields. Hugging Face repo ids such as `Systran/faster-whisper-large-v3` are left readable. `extra.task_ctx` is replaced with `[task]` because it carries the request file name. Every tag value goes through the same `redact()`, and `[Security Audit]` lines (client IP, user agent) never become breadcrumbs. Source paths and upload file names are logged at DEBUG only, which never reaches Better Stack. Request-start logs keep only allowlisted query keys and a simple `type/subtype` Content-Type, including for a request later rejected by API-key checks.
+- The request URL keeps its path only: the host is replaced with `[host]`, because it is this server's own address.
+- Every report carries a random installation id (a UUID v4), so failures can be counted per installation and a fix can be checked against the installations it was for. It is derived from nothing on the machine. It is saved as `installation_id` in the state directory when reporting first starts, never created or sent while reporting is off, and replaced by a new one if you delete the file. In Better Stack it is the anonymous user id, so "affected users" means affected installations. Releases before v1.6.5 send none.
+- The service sends no IP address, but every HTTPS request has a source address, and Better Stack records the one a report arrives from. Turn reporting off if that is not acceptable.
 - Audio, transcripts, file names and task payloads are never attached.
 - Rejection warnings omit local paths. The scrubber also removes paths starting with `./` or `../` and their Windows equivalents.
 - Analytics delivery to Logs still runs when the Errors SDK raises an exception.

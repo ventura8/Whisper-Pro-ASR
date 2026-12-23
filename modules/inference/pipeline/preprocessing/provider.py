@@ -1,5 +1,6 @@
 """Provider and OpenVINO resolution helpers for preprocessing."""
 
+import glob
 import logging
 import os
 import threading
@@ -15,6 +16,30 @@ _CPU_ONLY_WARNED: set[str] = set()
 _WARNING_LOCK = threading.Lock()
 
 
+#: Device nodes each family needs inside the container; /dev/dxg is the GPU under WSL2.
+_DEVICE_NODES = {"GPU": ("/dev/dri/renderD*", "/dev/dxg"), "NPU": ("/dev/accel/accel*",)}
+#: Why OpenVINO lists only the CPU -> what the operator can do about it.
+_CPU_ONLY_HINTS = {
+    "device_not_mapped": "No device node is visible: map the device into the container (docs/SETUP.md).",
+    "device_not_permitted": "The device node is not accessible: add the host's render group (HOST_INTEL_RENDER_GID).",
+    "driver_rejected": "The device node is accessible but the Intel driver rejected it: check the host driver and the device generation.",
+}
+
+
+def _device_nodes(family: str) -> list[str]:
+    return [node for pattern in _DEVICE_NODES.get(family, ()) for node in glob.glob(pattern)]
+
+
+def _cpu_only_cause(family: str) -> str:
+    """The first thing that keeps ``family`` from OpenVINO, read from its device nodes."""
+    nodes = _device_nodes(family)
+    if not nodes:
+        return "device_not_mapped"
+    if not any(os.access(node, os.R_OK | os.W_OK) for node in nodes):
+        return "device_not_permitted"
+    return "driver_rejected"
+
+
 def _warn_cpu_only(device_id: str) -> None:
     """Report each requested family once per process without opening its circuit breaker."""
     family = openvino_resolver.openvino_device_family(device_id) or "GPU"
@@ -22,9 +47,10 @@ def _warn_cpu_only(device_id: str) -> None:
         if family in _CPU_ONLY_WARNED:
             return
         _CPU_ONLY_WARNED.add(family)
-    logger.warning("[UVR] %s requested but OpenVINO sees only CPU. Check device mappings and permissions.", family)
+    cause = _cpu_only_cause(family)
+    logger.warning("[UVR] %s requested but OpenVINO sees only CPU. %s", family, _CPU_ONLY_HINTS[cause])
     try:
-        error_reporting.capture_event("engine.device_unavailable", level="warning", family=family, reason="uvr_cpu_only")
+        error_reporting.capture_event("engine.device_unavailable", level="warning", family=family, reason="uvr_cpu_only", cause=cause)
     except (RuntimeError, ValueError, OSError):
         logger.debug("[UVR] Unable to report CPU fallback", exc_info=True)
 

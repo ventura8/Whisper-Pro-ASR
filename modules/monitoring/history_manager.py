@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from modules.core import config
-from modules.monitoring import handled
+from modules.monitoring import handled, io_utils
 from modules.monitoring.history_helpers import (
     accumulate_stats,
     backfill_single_task_filename,
@@ -91,10 +91,10 @@ def _load_history_cache_from_disk() -> tuple[List[Dict[str, Any]], bool]:
 def _load_primary_history_entries() -> Optional[List[Dict[str, Any]]]:
     if not os.path.exists(HISTORY_FILE):
         return None
-    loaded = _read_history_file_entries()
-    if loaded is None:
-        return []
-    return [entry for entry in loaded if isinstance(entry, dict)]
+    try:
+        return _load_disk_history()
+    except OSError:
+        return []  # reported; flush_history reads it again before it saves
 
 
 def _load_legacy_history_entries() -> Optional[Tuple[str, List[Dict[str, Any]]]]:
@@ -152,6 +152,8 @@ def _read_analytics_cache_file() -> Tuple[Optional[Dict[str, Any]], Optional[str
             return _read_analytics_json_file(legacy_path), legacy_path
         return None, None
     loaded = _read_analytics_json_file(ANALYTICS_FILE)
+    if loaded is None:
+        io_utils.keep_damaged(ANALYTICS_FILE)  # the rebuild below would replace it
     return loaded, None
 
 
@@ -206,10 +208,7 @@ def _rebuild_and_persist_analytics(module: Any) -> None:
 def _persist_analytics_cache(cache: Dict[str, Any]) -> None:
     try:
         os.makedirs(os.path.dirname(ANALYTICS_FILE), exist_ok=True)
-        tmp_file = f"{ANALYTICS_FILE}.tmp"
-        with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump(cache, f, indent=2)
-        os.replace(tmp_file, ANALYTICS_FILE)
+        io_utils.save_json(ANALYTICS_FILE, cache)
     except OSError as e:
         logger.exception("[Analytics] Failed to save rebuilt analytics: %s", e)
 
@@ -491,7 +490,7 @@ def _load_disk_history() -> List[Dict[str, Any]]:
 def _read_history_file_entries() -> Optional[List[Any]]:
     if not os.path.exists(HISTORY_FILE):
         return None
-    return load_json_list_file(HISTORY_FILE)
+    return load_json_list_file(HISTORY_FILE, owned=True)
 
 
 def _merge_history_cache(ram_history: List[Dict[str, Any]], disk_history: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -513,10 +512,7 @@ def _append_history_task_if_new(task: Dict[str, Any], seen_ids: set, merged: Lis
 
 
 def _persist_history_data(data_to_save: List[Dict[str, Any]]) -> None:
-    tmp_file = f"{HISTORY_FILE}.tmp"
-    with open(tmp_file, "w", encoding="utf-8") as f:
-        json.dump(data_to_save, f, indent=2)
-    os.replace(tmp_file, HISTORY_FILE)
+    io_utils.save_json(HISTORY_FILE, data_to_save)
 
 
 def get_history() -> List[Dict[str, Any]]:
@@ -587,9 +583,10 @@ def clear_history() -> None:
     module.STATS_CACHE = None
     module.STATS_CACHE_DATE = None
     module.UNSAVED_COUNT = 0
-    if os.path.exists(HISTORY_FILE):
-        try:
+    try:
+        io_utils.remove_damaged(HISTORY_FILE)
+        if os.path.exists(HISTORY_FILE):
             os.remove(HISTORY_FILE)
             logger.info("[History] History file purged on disk.")
-        except OSError as e:
-            logger.exception("[History] Failed to purge history file: %s", e)
+    except OSError as e:
+        logger.exception("[History] Failed to purge history file: %s", e)

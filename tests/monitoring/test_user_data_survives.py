@@ -1,0 +1,95 @@
+"""Hard rule (AGENTS.md): the task history and the statistics are never lost."""
+
+import json
+
+import pytest
+
+from modules.core import utils_helpers
+from modules.monitoring import history_manager, io_utils, telemetry_manager
+
+STATS = {"system": {"cpu_percent": 1, "app_cpu_percent": 1, "memory_percent": 1, "app_memory_gb": 1}, "telemetry": {}}
+
+
+@pytest.fixture(name="state")
+def _state(monkeypatch, tmp_path):
+    """A state directory of its own, with empty caches as after a restart."""
+    monkeypatch.setattr(history_manager, "HISTORY_FILE", str(tmp_path / "task_history.json"))
+    monkeypatch.setattr(history_manager, "ANALYTICS_FILE", str(tmp_path / "analytics_stats.json"))
+    monkeypatch.setattr(history_manager, "LEGACY_HISTORY_FILES", [])
+    monkeypatch.setattr(history_manager, "LEGACY_ANALYTICS_FILES", [])
+    monkeypatch.setattr(history_manager, "HISTORY_CACHE", [])
+    monkeypatch.setattr(history_manager, "ANALYTICS_CACHE", None)
+    monkeypatch.setattr(telemetry_manager, "TELEMETRY_FILE", str(tmp_path / "telemetry_history.json"))
+    monkeypatch.setattr(telemetry_manager.config, "STATE_DIR", str(tmp_path))
+    return tmp_path
+
+
+def _kept(state, name):
+    return [path.read_text(encoding="utf-8") for path in state.glob(f"{name}.damaged-*")]
+
+
+def _unreadable(monkeypatch):
+    def refuse(*_args, **_kwargs):
+        raise PermissionError("no access")
+
+    monkeypatch.setattr(io_utils.json, "load", refuse)
+
+
+@pytest.mark.parametrize("content", ['[{"task_id": "old"', '{"task_id": "old"}'])
+def test_a_damaged_history_is_kept_when_the_next_task_is_saved(state, content):
+    """Cut short, or valid JSON of the wrong shape."""
+    (state / "task_history.json").write_text(content, encoding="utf-8")
+    history_manager.ensure_loaded()
+    history_manager.HISTORY_CACHE.append({"task_id": "new"})
+    history_manager.flush_history()
+    assert _kept(state, "task_history.json") == [content]
+    assert json.loads((state / "task_history.json").read_text(encoding="utf-8")) == [{"task_id": "new"}]
+
+
+def test_damaged_statistics_are_kept(state):
+    (state / "analytics_stats.json").write_text('{"2026-12-01": {"coun', encoding="utf-8")
+    history_manager.ensure_analytics_loaded()
+    history_manager.update_analytics({"status": "completed", "video_duration": 5})
+    assert _kept(state, "analytics_stats.json") == ['{"2026-12-01": {"coun']
+
+
+def test_damaged_telemetry_is_kept(state):
+    (state / "telemetry_history.json").write_text("[1", encoding="utf-8")
+    telemetry_manager.record_snapshot(STATS)
+    assert _kept(state, "telemetry_history.json") == ["[1"]
+
+
+def test_an_unreadable_file_is_never_saved_over(state, monkeypatch):
+    """It may be fine and readable again in a moment."""
+    for name in ("task_history.json", "telemetry_history.json"):
+        (state / name).write_text('[{"task_id": "old"}]', encoding="utf-8")
+    with monkeypatch.context() as patch:
+        _unreadable(patch)
+        history_manager.ensure_loaded()
+        history_manager.HISTORY_CACHE.append({"task_id": "new"})
+        history_manager.flush_history()
+        assert not telemetry_manager.get_telemetry_history()
+        with pytest.raises(PermissionError):
+            telemetry_manager.record_snapshot(STATS)
+    assert (state / "telemetry_history.json").read_text(encoding="utf-8") == '[{"task_id": "old"}]'
+    history_manager.flush_history()
+    saved = json.loads((state / "task_history.json").read_text(encoding="utf-8"))
+    assert [task["task_id"] for task in saved] == ["new", "old"]
+
+
+def test_the_log_cleanup_leaves_them_alone(state, monkeypatch):
+    """GitHub #86."""
+    names = {"task_history.json", "analytics_stats.json", "telemetry_history.json", "task_history.json.damaged-1"}
+    for name in names:
+        (state / name).write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(utils_helpers.time, "time", lambda: 4e9)
+    utils_helpers.cleanup_old_logs(str(state), days=1)
+    assert {path.name for path in state.iterdir()} == names
+
+
+def test_clearing_the_history_also_clears_the_kept_copies(state):
+    """The user asked for it to be gone."""
+    (state / "task_history.json").write_text("[", encoding="utf-8")
+    history_manager.flush_history()
+    history_manager.clear_history()
+    assert not list(state.glob("task_history.json*"))

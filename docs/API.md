@@ -64,6 +64,7 @@ Detect audio language with **High Priority**. All ingested audio is automaticall
 | Field | Type | Description |
 | :--- | :--- | :--- |
 | `detected_language` | string | ISO 639-1 code (e.g. `en`) |
+| `language_code` | string | The same code, or `und` when no language is clear. Bazarr decides by this field |
 | `language_name` | string | Full English name (e.g. `english`) |
 | `confidence` | float | 0.0 to 1.0 confidence score |
 | `voting_details` | dict | Weights for all detected candidates |
@@ -302,7 +303,7 @@ View or update service settings at runtime.
 | `ASR_MODEL` | string | Update the active model (triggers reload) |
 | `ASR_DEVICE` | string | Update inference target |
 | `telemetry_retention_hours` | int | Telemetry history retention |
-| `log_retention_days` | int | Log file retention period |
+| `log_retention_days` | int | Retention of this service's rotated logs, in days; other files in the log directory are never removed |
 | `crash_reporting_enabled` | bool | Turn Better Stack crash reporting on or off now; saved across restarts. `400` if not a boolean, `409` when enabling while `SENTRY_ENABLED=false`, `500` when the choice cannot be saved (turning it off still takes effect) or reporting cannot start |
 
 ```bash

@@ -222,7 +222,7 @@ def test_init_separator_accelerated(prep_manager):
 
 
 def test_preprocess_audio_with_yield_cb(prep_manager):
-    """Cover lines 349 and 402 where yield_cb is called."""
+    """It pauses before the separation, not after: the caller has not leased the vocals yet."""
     with mock.patch("modules.inference.pipeline.preprocessing.config") as mock_cfg:
         mock_cfg.ENABLE_VOCAL_SEPARATION = True
         mock_sep = mock.MagicMock()
@@ -243,7 +243,7 @@ def test_preprocess_audio_with_yield_cb(prep_manager):
             ) as mock_prepare:
                 res = prep_manager.preprocess_audio("test.wav", yield_cb=yield_cb)
                 assert "vocal.wav" in res
-                assert yield_called[0] == 2
+                assert yield_called[0] == 1
                 assert mock_prepare.call_args.kwargs.get("yield_cb") is yield_cb
 
 

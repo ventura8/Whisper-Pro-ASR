@@ -234,7 +234,7 @@ Intel-Whisper accepts ordered, disjoint pairs of `clip_timestamps` in seconds. E
 
 Intel splits explicit clips at sample boundaries using the configured positive chunk duration. Whole-file splitting still prefers silence and advances to the target if the chosen gap would repeat an earlier boundary. OpenVINO segments with an open end retain that marker during word attachment and close at the source chunk end before delivery.
 
-A paused decode resumes from the end of its last kept segment (`resumable_decode`). Requests that began with clips continue with the remaining clips. For whole-file calls, FASTER-WHISPER, PARAKEET and CANARY resume with clips. INTEL-WHISPER, OPENAI-WHISPER and WHISPERX resume from a physical audio slice (`resume_tail`), preserving the original VAD setting and language. The initial clip decision uses `ASR_ENGINE`, while the whole-file resume decision uses the engine serving the unit under `HYBRID_ENGINES`. See docs/CONCURRENCY.md.
+A paused decode resumes from the end of its last kept segment (`resumable_decode`). INTEL-WHISPER, PARAKEET, CANARY, OPENAI-WHISPER and WHISPERX produce many segments per decode; a pause keeps all of them (`more_ready`, `engines.base.decoded_together`) and is taken before the next decode. Requests that began with clips continue with the remaining clips. For whole-file calls, FASTER-WHISPER, PARAKEET and CANARY resume with clips. INTEL-WHISPER, OPENAI-WHISPER and WHISPERX resume from a physical audio slice (`resume_tail`), preserving the original VAD setting and language. The initial clip decision uses `ASR_ENGINE`, while the whole-file resume decision uses the engine serving the unit under `HYBRID_ENGINES`. See docs/CONCURRENCY.md.
 
 - **Standard Task Yielding**: Standard tasks yield resource acquisition and loop-sleep instead of blocking on the model lock semaphore whenever priority tasks are present in the registry, preventing priority starvation.
 - **Priority Preemption Bypass**: Running priority tasks ignore preemption requests, preventing them from pausing themselves if multiple priority tasks are queued.
@@ -464,6 +464,9 @@ graph TD
 │       │   └── analytics/
 │       │       └── main.js
 │       ├── telemetry.py     # Real-time telemetry collection
+│       ├── installation_id.py    # Random id sent with error reports
+│       ├── io_utils.py           # Loads and saves history files without ever losing one
+│       ├── report_throttle.py    # Limits repeats of one error report
 │       ├── telemetry_manager.py  # Persistent telemetry history
 │       ├── history_manager.py    # Task history (dual-tier storage)
 │       ├── metrics_discovery.py  # Hardware metrics detection

@@ -240,7 +240,13 @@ class TestTheRealIntelEngine:
         monkeypatch.setattr("modules.inference.pipeline.vad.decode_audio", decode_audio)
         monkeypatch.setattr("modules.inference.pipeline.vad.get_speech_timestamps", mock.Mock(side_effect=self._speech))
         monkeypatch.setattr(resumable_decode.config, "ASR_ENGINE", engine_registry.ENGINE_INTEL_WHISPER)
+        # One decode per line: a pause is taken between decodes, never inside one.
+        monkeypatch.setattr(module, "find_split_points", self._one_decode_per_line)
         return engine
+
+    @staticmethod
+    def _one_decode_per_line(total, speech, _target):
+        return [0.0, *((a["end"] + b["start"]) / 2 for a, b in zip(speech, speech[1:])), total]
 
     @staticmethod
     def _runs(audio):
@@ -289,6 +295,15 @@ class TestTheRealIntelEngine:
         assert slices
         assert mask.call_count == 1, "masked on the first pass only"
         assert detector.call_count == 2
+
+    def test_a_pause_keeps_every_line_the_decode_already_produced(self, engine, monkeypatch, slices):
+        """The A310 crawl (2026-12-22): one line kept per decode, the rest decoded again each time."""
+        module = sys.modules["modules.inference.engines.intel_engine"]
+        monkeypatch.setattr(module, "find_split_points", lambda total, *_: [0.0, total])
+        call = {"language": "en", "vad_filter": True}
+        results, _ = resumable_decode.decode(engine, "/f.wav", call, None, consume=_consume([True] * 9))
+        assert [seg["text"] for seg in results] == ["one", "two", "three"]
+        assert [s["start"] for s in slices] == [9.25], "one pause, after the last line"
 
     def test_a_paused_decode_returns_each_line_once_in_order(self, engine, slices):
         call = {"language": "en", "vad_filter": True}

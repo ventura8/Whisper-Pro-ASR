@@ -13,6 +13,7 @@ from unittest import mock
 import pytest
 
 from modules.api.support import request_utils as routes_utils
+from modules.inference.pipeline import vad
 from tests.conftest import FlaskCompatibleClient
 
 _DEFAULT_TRANSCRIPTION_RESULT = {
@@ -299,3 +300,17 @@ def test_asr_local_path_stream_alignment_forwards_language_as_given(bazarr_clien
         resp = bazarr_client.post(f"/asr?local_path={bazarr_wav}&language={language}&output=json")
     assert resp.status_code == 200
     mock_alignment.assert_called_once_with(bazarr_wav, language)
+
+
+def test_a_failed_detection_still_answers_json_bazarr_can_parse(bazarr_client: FlaskCompatibleClient):
+    """Bazarr parses the body whatever the status, and reads a missing language_code as "no detection"."""
+    failure = vad.NoAudioStreamError("The file contains no audio stream.")
+    with mock.patch("modules.inference.pipeline.language_detection.run_voting_detection", side_effect=failure):
+        response = bazarr_client.post(
+            "/detect-language?encode=false&video_file=film.mkv",
+            data={"audio_file": (io.BytesIO(b"\x00\x00" * 16000), "audio_file")},
+        )
+    body = response.get_json()
+    assert response.status_code == 400
+    assert body["error"]
+    assert not body.get("language_code")

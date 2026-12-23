@@ -1,6 +1,7 @@
 """Comprehensive coverage for utility functions."""
 
 import importlib
+import os
 import sys
 import time
 from unittest import mock
@@ -120,25 +121,26 @@ def test_get_pretty_model_name():
     assert utils.get_pretty_model_name("unknown-model") == "Unknown Model"
 
 
-def test_cleanup_old_files(tmp_path):
-    """Test cleaning up old files based on retention."""
-    test_dir = tmp_path / "cleanup_test"
-    test_dir.mkdir()
-    old_file = test_dir / "old.wav"
-    old_file.write_text("old")
+def test_cleanup_old_logs(tmp_path):
+    """Only this service's old rotated logs go: LOG_DIR also holds the history and statistics (#86)."""
+    old, recent = tmp_path / "whisper_pro.log.2026-01-01", tmp_path / "whisper_pro.log.2026-01-09"
+    kept = [tmp_path / name for name in ("whisper_pro.log", "task_history.json", "telemetry.db", "whisper_pro.log.bak")]
+    nested = tmp_path / "other"
+    nested.mkdir()
+    kept.append(nested / "whisper_pro.log.2026-01-01")
+    for item in (old, recent, *kept):
+        item.write_text("data")
+    for item in (old, *kept):
+        os.utime(item, (time.time() - 10 * 86400,) * 2)
 
-    now = time.time()
-    with mock.patch("modules.core.utils.os.path.getmtime", return_value=now - (10 * 86400)):
-        # Test success
-        utils.cleanup_old_files(str(test_dir), days=5)
-        assert not old_file.exists()
+    with mock.patch("modules.core.utils.os.remove", side_effect=OSError("Cleanup Fail")):
+        utils.cleanup_old_logs(str(tmp_path), days=5)
+    assert old.exists()  # a failed removal is only logged
 
-        # Test exception path
-        fail_file = test_dir / "fail.wav"
-        fail_file.write_text("fail")
-        with mock.patch("modules.core.utils.os.remove", side_effect=OSError("Cleanup Fail")):
-            utils.cleanup_old_files(str(test_dir), days=5)
-            assert fail_file.exists()  # Should still exist if remove fails
+    utils.cleanup_old_logs(str(tmp_path), days=5)
+    assert not old.exists()
+    assert recent.exists()
+    assert all(item.exists() for item in kept)
 
 
 def test_validate_audio():
@@ -541,11 +543,11 @@ def test_parse_ffmpeg_progress_edge_cases():
     assert yield_calls == 1
 
 
-def test_cleanup_old_files_missing_directory():
-    """Verify cleanup_old_files returns early when directory is missing."""
+def test_cleanup_old_logs_missing_directory():
+    """Verify cleanup_old_logs returns early when directory is missing."""
     with mock.patch("os.path.exists", return_value=False):
         # Should return without exception
-        utils.cleanup_old_files("/nonexistent_dir_123")
+        utils.cleanup_old_logs("/nonexistent_dir_123")
 
 
 def test_purge_temporary_assets_no_env_and_files(tmp_path):
@@ -566,7 +568,7 @@ def test_purge_temporary_assets_no_env_and_files(tmp_path):
             mock.patch("os.path.exists", return_value=True),
             mock.patch("os.listdir", return_value=["tmp_123.wav", "keep.txt"]),
             mock.patch("os.path.isfile", return_value=True),
-            mock.patch("os.remove") as mock_remove,
+            mock.patch("modules.core.file_lease.remove_if_unused") as mock_remove,
         ):
             utils.purge_temporary_assets()
             # Verify only target_file was removed

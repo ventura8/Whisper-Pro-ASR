@@ -6,10 +6,11 @@ import importlib
 import json
 import logging
 import os
-import shutil
+import re
 import time
+from contextlib import suppress
 
-from modules.core import config, process_exec
+from modules.core import config, file_lease, process_exec
 
 logger = logging.getLogger(__name__)
 
@@ -435,17 +436,23 @@ def validate_audio(file_path):
     return True
 
 
-def cleanup_old_files(directory, days=7):
-    """Deletes files older than specified days in a directory."""
-    if not os.path.exists(directory):
+#: What the daily rotation leaves behind (logging_setup.get_file_handler): never the live
+#: ``whisper_pro.log``, which the handler holds open.
+_ROTATED_LOG_NAME = re.compile(r"whisper_pro\.log\.\d{4}-\d{2}-\d{2}")
+
+
+def cleanup_old_logs(directory, days=7):
+    """Delete this service's rotated logs older than ``days``, and nothing else.
+
+    LOG_DIR is STATE_DIR by default and may be shared with other programs, so the task
+    history, the statistics and anyone else's files sit beside the logs.
+    """
+    if not os.path.isdir(directory):
         return
-
-    now = time.time()
-    cutoff = now - (days * 86400)
-
-    for root, _, files in os.walk(directory):
-        for name in files:
-            _prune_file_if_old(root, name, cutoff)
+    cutoff = time.time() - (days * 86400)
+    for name in os.listdir(directory):
+        if _ROTATED_LOG_NAME.fullmatch(name):
+            _prune_file_if_old(directory, name, cutoff)
 
 
 def _prune_file_if_old(root: str, name: str, cutoff: float):
@@ -480,9 +487,18 @@ def _resolve_temp_asset_dir() -> str:
 def _remove_temporary_asset_entry(temp_dir: str, name: str):
     path = os.path.join(temp_dir, name)
     if os.path.isfile(path) and _should_remove_temp_file(name):
-        os.remove(path)
+        file_lease.remove_if_unused(path)
     elif os.path.isdir(path) and _should_remove_temp_dir(name):
-        shutil.rmtree(path)
+        _purge_tree(path)
+
+
+def _purge_tree(directory: str):
+    """Empty ``directory`` except for files a running or paused task still holds."""
+    for root, _, files in os.walk(directory, topdown=False):
+        for name in files:
+            file_lease.remove_if_unused(os.path.join(root, name))
+        with suppress(OSError):  # not empty: a held file is still inside
+            os.rmdir(root)
 
 
 def _should_remove_temp_file(name: str) -> bool:

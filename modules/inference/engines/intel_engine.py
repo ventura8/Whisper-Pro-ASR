@@ -11,6 +11,7 @@ import numpy as np
 
 from modules.core import config, model_integrity, model_provisioning, utils
 from modules.inference.engines import intel_cpu_fallback, intel_timing, intel_window_pad, intel_words
+from modules.inference.engines.base import decoded_together
 from modules.inference.pipeline import vad
 
 logger = logging.getLogger(__name__)
@@ -338,7 +339,7 @@ class IntelWhisperEngine:
                 self._lock_first_chunk_language(res_info.language, gen_config, info)
 
             words = intel_words.words_from_result(result, ends=(len(chunk_audio) / 16000.0,))
-            yield from intel_words.on_timeline(res_segments, words, chunk_start, chunk_end=chunk_end)
+            yield from decoded_together(intel_words.on_timeline(res_segments, words, chunk_start, chunk_end=chunk_end))
         except (RuntimeError, ValueError) as e:
             logger.exception("[Intel] Chunk transcription failed: %s", e)
             raise

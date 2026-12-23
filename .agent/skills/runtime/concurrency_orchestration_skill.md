@@ -39,6 +39,7 @@ correctly handles aliased imports and ignores string literals/comments.
 - Priority tasks can execute in parallel across multiple available/borrowed hardware units.
 - ASR preprocessing must expose cooperative checkpoints during HQ-prep FFmpeg progress so long preparation windows do not block detect-language preemption.
 - On completion, the targeted unit's `unit_sync[unit_id]["resume_event"]` is fired to resume the paused pipeline exactly where it yielded.
+- Never stop at a segment whose `more_ready` is True (`engines.base.decoded_together`): the rest of that decode is in hand, and dropping it lets steady priority traffic starve a job to one segment per decode. A new engine that decodes in batches must wrap each batch in `decoded_together`.
 - Resume from the last kept segment end (`resumable_decode`). Explicit clips resume with the remaining clips, including on INTEL-WHISPER. Only pass clips to engines in `engine_registry.CLIP_TIMESTAMP_ENGINES`. The initial clip decision reads `ASR_ENGINE`. Whole-file resume checks the model's `engine_type` for hybrid hosts. Keep INTEL-WHISPER whole-file resumes on a physical slice alongside OPENAI-WHISPER and WHISPERX (`resume_tail`). Preserve the original VAD setting and resolved language, and shift segment and word times back to the source timeline.
 - Execution gates must remain unit-scoped; shared scheduler events are compatibility mirrors only.
 

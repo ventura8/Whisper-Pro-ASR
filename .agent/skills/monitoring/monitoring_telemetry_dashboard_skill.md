@@ -6,7 +6,8 @@ Use this skill for any changes that impact task visibility, ordering, progress, 
 
 For CPU-only OpenVINO discovery on explicit Intel UVR requests, verify one
 `engine.device_unavailable` warning per requested family per process with
-`reason=uvr_cpu_only`. This indicates a discovery fallback. Only a genuine
+`reason=uvr_cpu_only` and a `cause`: `device_not_mapped` (no device node),
+`device_not_permitted` (render group) or `driver_rejected` (host driver). This indicates a discovery fallback. Only a genuine
 provider failure can trip the runtime circuit breaker. Check device mappings,
 render group access and drivers when investigating the warning.
 

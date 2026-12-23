@@ -5,7 +5,7 @@ import tempfile
 import threading
 from unittest import mock
 
-from modules.core import utils_helpers
+from modules.core import file_lease, utils_helpers
 
 
 def test_mark_standard_ffmpeg_start_and_end_updates_count_and_notifies():
@@ -81,15 +81,21 @@ def test_secure_remove_ignores_remove_errors():
         utils_helpers.secure_remove("file.tmp")
 
 
-def test_remove_temporary_asset_entry_removes_directory_branch():
-    """Temporary asset helper should remove target directory entries."""
-    with (
-        mock.patch("os.path.isfile", return_value=False),
-        mock.patch("os.path.isdir", return_value=True),
-        mock.patch("shutil.rmtree") as mock_rmtree,
-    ):
-        getattr(utils_helpers, "_remove_temporary_asset_entry")("/tmp", "preprocessing")
-        mock_rmtree.assert_called_once_with(os.path.normpath("/tmp/preprocessing"))
+def test_remove_temporary_asset_entry_removes_directory_branch(tmp_path):
+    """The directory goes, except for what a running or paused task still reads."""
+    nested = tmp_path / "preprocessing" / "chunks"
+    nested.mkdir(parents=True)
+    held = tmp_path / "preprocessing" / "held.wav"
+    for item in (held, nested / "leaked.wav"):
+        item.write_bytes(b"audio")
+    remove = getattr(utils_helpers, "_remove_temporary_asset_entry")
+    with file_lease.scope() as leases:
+        leases.hold(str(held))
+        remove(str(tmp_path), "preprocessing")
+        assert held.exists()
+        assert not nested.exists()
+    remove(str(tmp_path), "preprocessing")
+    assert not (tmp_path / "preprocessing").exists()
 
 
 def test_validate_audio_true_for_existing_nonempty_file():

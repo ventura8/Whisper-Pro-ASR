@@ -201,7 +201,7 @@ def trigger_cleanup(request: Request):
 
     security.audit_log_admin_action(request, "trigger_cleanup")
     utils.purge_temporary_assets()
-    utils.cleanup_old_files(config.LOG_DIR, days=config.LOG_RETENTION_DAYS)
+    utils.cleanup_old_logs(config.LOG_DIR, days=config.LOG_RETENTION_DAYS)
     return {"status": "success", "message": "Cleanup triggered"}
 
 

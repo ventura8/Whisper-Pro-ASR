@@ -142,7 +142,7 @@ def test_a_failed_save_still_turns_reporting_off_and_keeps_the_old_choice(monkey
         error_reporting.set_enabled(False)
     assert error_reporting.is_enabled() is False
     assert saved.read_text() == '{"enabled": false}'  # the old opt-out survived, untouched
-    assert [p.name for p in tmp_path.iterdir()] == ["sentry_preference.json"]  # no temp file left
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["installation_id", "sentry_preference.json"]  # no temp file left
     sdk.init_kwargs = None
     assert error_reporting.init("1.6.1", str(tmp_path)) is False  # restart: still opted out
     assert sdk.init_kwargs is None

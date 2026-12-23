@@ -384,4 +384,5 @@ def _segment_from_dict(payload: dict[str, Any]) -> SegmentWrapper:
         end=payload.get("end", 0.0),
         text=payload.get("text", ""),
         words=payload.get("words"),
+        more_ready=payload.get("more_ready"),
     )

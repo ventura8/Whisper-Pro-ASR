@@ -21,6 +21,14 @@ TELEMETRY_FILE: str = os.path.join(config.STATE_DIR, "telemetry_history.json")
 
 def get_telemetry_history() -> list[dict[str, Any]]:
     """Retrieves the list of recorded telemetry snapshots."""
+    try:
+        return _stored_snapshots()
+    except OSError:
+        return []  # reported by the reader
+
+
+def _stored_snapshots() -> list[dict[str, Any]]:
+    """The saved snapshots; ``OSError`` when they exist but cannot be read."""
     loaded = _load_telemetry_entries()
     if loaded is None:
         return []
@@ -30,7 +38,7 @@ def get_telemetry_history() -> list[dict[str, Any]]:
 def _load_telemetry_entries() -> list[Any] | None:
     if not os.path.exists(TELEMETRY_FILE):
         return None
-    return load_json_list_file(TELEMETRY_FILE)
+    return load_json_list_file(TELEMETRY_FILE, owned=True)
 
 
 def _is_valid_telemetry_entry(entry: Any) -> bool:
@@ -47,7 +55,7 @@ def record_snapshot(stats: dict[str, Any]) -> None:
     os.makedirs(config.STATE_DIR, exist_ok=True)
     with _FILE_LOCK:
         try:
-            history = get_telemetry_history()
+            history = _stored_snapshots()
             history.append(_build_snapshot(stats))
             history = _prune_history(history)
             _atomic_write_history(history)

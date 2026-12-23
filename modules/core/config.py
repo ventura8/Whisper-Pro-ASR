@@ -18,7 +18,7 @@ from modules.core.config_helpers import (
 from modules.core.constants import HALLUCINATION_PHRASES
 from modules.core.mount_helpers import get_custom_mount_points, resolve_temp_dir
 
-from . import config_model_paths, config_paths, config_resolution, config_segmentation, device_probe, engine_registry
+from . import config_model_paths, config_nemo, config_paths, config_resolution, config_segmentation, device_probe, engine_registry
 
 # Explicitly referenced to satisfy the unused-import check; both are part of this
 # module's public surface and are read through it by callers and tests.
@@ -31,7 +31,7 @@ HOST = os.environ.get("HOST") or ".".join(["0", "0", "0", "0"])
 
 # --- [CORE SERVICE CONFIG] ---
 APP_NAME = "Whisper Pro ASR"
-VERSION = "1.6.4"
+VERSION = "1.6.5"
 #: Which image this container was built from (cpu, intel, nvidia, amd, nvidia-intel,
 #: full), stamped per target in the Dockerfile. Two containers can run the same VERSION
 #: with very different accelerator support, so the dashboard shows both. Empty when the
@@ -87,7 +87,7 @@ OV_MODEL_LEGACY = "/models/whisper-openvino"
 OV_MODEL_PATH = OV_MODEL_BAKED if os.path.exists(OV_MODEL_BAKED) else OV_MODEL_LEGACY
 
 # Resolution: Prefer baked-in system models if the default model is selected
-ASR_ENV = os.environ.get("ASR_MODEL", DEFAULT_MODEL)
+ASR_ENV = config_nemo.whisper_weights(os.environ.get("ASR_MODEL", DEFAULT_MODEL), DEFAULT_MODEL)
 SYS_WHISPER_PATH = "/app/system_models/whisper"
 
 if ASR_ENV == DEFAULT_MODEL and os.path.exists(SYS_WHISPER_PATH) and os.listdir(SYS_WHISPER_PATH):

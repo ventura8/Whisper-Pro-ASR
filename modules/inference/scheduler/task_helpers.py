@@ -85,7 +85,7 @@ def record_task_failure(state: Any, msg: str, code: int = 400, context: str = "T
     # for every invalid upload. 5xx stays ERROR so real service failures still report.
     if code >= 500:
         logger.error("[%s] %s", context, msg)
-        error_reporting.capture_event("task.failed", level="error", status_code=code, context=context)
+        error_reporting.capture_event("task.failed", level="error", status_code=code, context=context, reason=msg)
     else:
         logger.warning("[%s] %s", context, msg)
 

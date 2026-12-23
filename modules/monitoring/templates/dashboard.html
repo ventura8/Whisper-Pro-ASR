@@ -206,7 +206,7 @@
                         <div class="m3-switch-row">
                             <div>
                                 <label for="crash-reporting-switch" style="font-size:14px; font-weight:600; display:block;">Crash reporting &amp; usage analytics</label>
-                                <div id="crash-reporting-hint" class="m3-switch-hint">Sends crashes and anonymous usage events to the developers via Sentry. No audio, transcripts, file names, IPs or keys are ever sent.</div>
+                                <div id="crash-reporting-hint" class="m3-switch-hint">Sends crashes and failures to the developers through Better Stack, with a random installation ID. The report content has no audio, transcripts, file names, IP addresses or keys. Better Stack also records the network address a report arrives from.</div>
                             </div>
                             <input type="checkbox" id="crash-reporting-switch" class="m3-switch" checked onchange="this.dataset.userEdited = '1'">
                         </div>

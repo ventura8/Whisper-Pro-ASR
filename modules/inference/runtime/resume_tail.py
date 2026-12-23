@@ -132,6 +132,7 @@ def shift_segment(segment, offset: float) -> SimpleNamespace:
         end=segment.end + offset,
         text=segment.text,
         words=[shift_word(word, offset) for word in words] if words else words,
+        more_ready=getattr(segment, "more_ready", None),
     )
 
 
