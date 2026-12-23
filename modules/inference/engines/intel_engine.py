@@ -4,13 +4,14 @@ import gc
 import importlib
 import logging
 import os
+import time
 from argparse import Namespace
 from typing import Any, List, Optional, Tuple
 
 import numpy as np
 
 from modules.core import config, model_integrity, model_precision, model_provisioning, utils
-from modules.inference.engines import intel_cpu_fallback, intel_timing, intel_window_pad, intel_words
+from modules.inference.engines import intel_cpu_fallback, intel_pace, intel_timing, intel_window_pad, intel_words
 from modules.inference.engines.base import decoded_together
 from modules.inference.pipeline import vad
 
@@ -110,6 +111,8 @@ class IntelWhisperEngine:
 
     #: engine_registry.ENGINE_INTEL_WHISPER (pinned by a test), for callers holding only the model.
     engine_type = "INTEL-WHISPER"
+    #: Seconds of decoding per second of audio in the last decode (see intel_pace); 0 before one.
+    _pace = 0.0
 
     def __init__(self, model_path: str, device: str = "NPU"):
         self.device = device
@@ -327,7 +330,16 @@ class IntelWhisperEngine:
         return segment_generator()
 
     def _transcribe_chunk(self, chunk_audio, chunk, *, gen_config, info, lock_language):
-        """Transcribe one chunk (number, total, start, end), yielding segments on the full-audio timeline."""
+        """Transcribe one chunk (number, total, start, end), in shorter parts on a slow device."""
+        number, total, start, end = chunk
+        for first, stop in intel_pace.parts(chunk_audio, self._pace):
+            part_end = end if stop == len(chunk_audio) else start + stop / 16000
+            part = (number, total, start + first / 16000, part_end)
+            lock = lock_language and not first
+            yield from self._transcribe_part(chunk_audio[first:stop], part, gen_config=gen_config, info=info, lock_language=lock)
+
+    def _transcribe_part(self, chunk_audio, chunk, *, gen_config, info, lock_language):
+        """Decode one part in one call, yielding segments on the full-audio timeline."""
         chunk_number, total_chunks, chunk_start, chunk_end = chunk
         logger.info(
             "[Intel] Transcribing chunk %d/%d (Audio range: %s - %s)...",
@@ -339,7 +351,9 @@ class IntelWhisperEngine:
 
         try:
             logger.info("[Intel] Detecting: Beam: %d, Timestamps: True", gen_config.num_beams)
+            began = time.monotonic()
             result = intel_window_pad.generate(self.pipeline, chunk_audio, gen_config)
+            self._pace = intel_pace.measured(time.monotonic() - began, len(chunk_audio))
             res_segments, res_info = self._parse_response(result, info.language)
 
             if lock_language:
