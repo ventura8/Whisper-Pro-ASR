@@ -1,4 +1,4 @@
-"""Shorter INTEL-WHISPER decodes on a device that is slow.
+"""Where INTEL-WHISPER cuts the audio: shorter decodes on a slow device, and no cut inside a word.
 
 The engine decodes up to ``INTEL_ASR_CHUNK_DURATION`` of audio in one call and reports nothing
 until that call returns, while the parent gives up on a worker that is silent for
@@ -6,6 +6,9 @@ until that call returns, while the parent gives up on a worker that is silent fo
 of audio; one decode passed the 30-minute limit, and six hours of finished work was lost with
 it. The time each decode takes is measured, and the next ones are cut to stay far below the
 limit. A device that decodes faster than half of real time keeps its whole chunks.
+
+A chunk ends in a silence the VAD found. Speech without one was cut at a fixed second, through a
+word, which came out wrong on both sides. Such an edge now moves to the quietest moment nearby.
 """
 
 from __future__ import annotations
@@ -43,6 +46,38 @@ def parts(audio: Any, pace: float) -> list[tuple[int, int]]:
     return list(zip(cuts, [*cuts[1:], len(audio)], strict=True))
 
 
+def quiet_points(audio: Any, points: list[float], speech: list[dict]) -> list[float]:
+    """``points`` with those that fall inside speech moved to a quiet moment; the ends stay."""
+    end = len(audio) / SAMPLE_RATE
+    moved = [_moved(audio, start, at, end) if _in_speech(at, speech) else at for start, at in zip(points, points[1:-1], strict=False)]
+    return [points[0], *moved, points[-1]]
+
+
+def quiet_spans(audio: Any, spans: list[tuple[float, float]], clips: list[float]) -> list[tuple[float, float]]:
+    """``spans`` with the edges inside a clip moved to a quiet moment. A clip's own edges stay."""
+    edges = {at: _moved(audio, start, at, _clip_end(clips, at)) for start, at in spans}
+    return [(edges.get(start, start), edges[end]) for start, end in spans]
+
+
+def _clip_end(clips: list[float], at: float) -> float:
+    """The end of the clip ``at`` lies inside, or ``at`` on an edge, which spans round to a sample."""
+    inside = (end for start, end in zip(clips[::2], clips[1::2], strict=True) if start + 0.001 < at < end - 0.001)
+    return next(inside, at)
+
+
+def _in_speech(at: float, speech: list[dict]) -> bool:
+    """True as well when nothing is known about the speech."""
+    return not speech or any(region["start"] < at < region["end"] for region in speech)
+
+
+def _moved(audio: np.ndarray, start: float, at: float, end: float) -> float:
+    """The quietest moment around ``at``, between ``start`` and ``end``; ``at`` when there is no room."""
+    target, stop = round(at * SAMPLE_RATE), min(len(audio), round(end * SAMPLE_RATE))
+    if target - round(start * SAMPLE_RATE) <= 2 * _REACH or stop - target < _MOMENT:
+        return at
+    return _quietest(audio[:stop], target) / SAMPLE_RATE
+
+
 def _longest(pace: float) -> int:
     """The samples one decode may hold, or 0 for no limit."""
     if pace <= 0 or LONGEST_DECODE_SEC <= 0:
@@ -53,5 +88,6 @@ def _longest(pace: float) -> int:
 def _quietest(audio: np.ndarray, target: int) -> int:
     """The middle of the quietest moment around ``target``, so that no word is cut."""
     first, stop = target - _REACH, target + _REACH
-    moments = audio[first:stop].reshape(-1, _MOMENT)
+    whole = (min(stop, len(audio)) - first) // _MOMENT * _MOMENT
+    moments = audio[first:][:whole].reshape(-1, _MOMENT)
     return first + int(np.argmin(np.square(moments).mean(axis=1))) * _MOMENT + _MOMENT // 2

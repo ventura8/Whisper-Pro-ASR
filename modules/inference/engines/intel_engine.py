@@ -253,6 +253,7 @@ class IntelWhisperEngine:
         gen_config = self.prepare_gen_config(language, task, **kwargs)
         info = Namespace(language=language or "en", language_probability=1.0, duration=total_duration)
         split_points = find_split_points(total_duration, speech_ts_for_split, float(config.INTEL_ASR_CHUNK_DURATION))
+        split_points = intel_pace.quiet_points(audio_data, split_points, speech_ts_for_split)
         total_chunks = len(split_points) - 1
         generator = self._build_segment_generator(
             audio_data,
@@ -267,7 +268,7 @@ class IntelWhisperEngine:
 
     def _decode_clips(self, audio, clips, gen_config, info, language):
         """Bound each decode and keep the segment and word offsets on the source timeline."""
-        spans = intel_timing.clip_spans(clips, info.duration, config.INTEL_ASR_CHUNK_DURATION)
+        spans = intel_pace.quiet_spans(audio, intel_timing.clip_spans(clips, info.duration, config.INTEL_ASR_CHUNK_DURATION), clips)
         for index, (start, end) in enumerate(spans):
             first, stop = round(start * 16000), round(end * 16000)
             samples = audio[first:stop]
@@ -572,7 +573,6 @@ class IntelWhisperEngine:
                 start = getattr(segment, "start_ts", getattr(segment, "start_time", 0.0))
                 end = getattr(segment, "end_ts", getattr(segment, "end_time", 0.0))
                 text = getattr(segment, "text", "")
-                # Create a mock segment object
                 segments.append(Namespace(text=text, start=float(start), end=float(end)))
 
         # Extract final text and language info

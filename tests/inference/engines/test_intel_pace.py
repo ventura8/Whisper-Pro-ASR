@@ -101,3 +101,53 @@ def test_every_part_says_when_its_last_line_is_out(slow_engine):
     list(transcribe((1, 2, 0.0, 300.0)))
     ready = [line.more_ready for line in transcribe((2, 2, 300.0, 600.0))]
     assert ready == [True, False] * (len(decoded) - 1)
+
+
+def _quiet_at(audio, second):
+    first, stop = round((second - 0.3) * RATE), round((second + 0.3) * RATE)
+    audio[first:stop] = 0.0
+    return audio
+
+
+def test_an_edge_inside_speech_moves_to_a_quiet_moment():
+    audio = _quiet_at(_loud(900), 303.0)
+    speech = [{"start": 0.0, "end": 590.0}, {"start": 610.0, "end": 900.0}]
+    points = intel_pace.quiet_points(audio, [0.0, 300.0, 600.0, 900.0], speech)
+    assert points == [0.0, pytest.approx(303.0, abs=0.3), 600.0, 900.0]
+
+
+def test_an_edge_moves_when_the_speech_is_not_known():
+    assert intel_pace.quiet_points(_quiet_at(_loud(600), 297.0), [0.0, 300.0, 600.0], []) == [0.0, pytest.approx(297.0, abs=0.3), 600.0]
+
+
+def test_the_edges_of_a_clip_stay():
+    """Another language may follow a clip."""
+    audio = _quiet_at(_quiet_at(_loud(900), 303.0), 398.0)
+    spans = intel_pace.quiet_spans(audio, [(0.0, 300.0), (300.0, 400.0), (400.0, 700.0), (700.0, 701.0)], [0.0, 400.0, 400.0, 701.0])
+    assert spans[0] == (0.0, pytest.approx(303.0, abs=0.3))
+    assert spans[1] == (spans[0][1], 400.0)
+    assert spans[2][0] == 400.0
+    assert 695.0 <= spans[2][1] == spans[3][0] < 701.0
+
+
+def test_an_edge_that_was_rounded_is_still_the_clip_s_own():
+    clips = [0.0, 100.00001, 100.00001, 200.0]
+    spans = [(0.0, 100.0), (100.0, 200.0)]
+    assert intel_pace.quiet_spans(_quiet_at(_loud(200), 103.0), spans, clips) == spans
+
+
+def test_very_short_chunks_keep_their_order():
+    points = [float(at) for at in range(0, 101, 5)]
+    assert intel_pace.quiet_points(_quiet_at(_loud(100), 52.0), points, []) == points
+
+
+def test_the_engine_decodes_up_to_the_quiet_moment(slow_engine, monkeypatch):
+    _transcribe, decoded = slow_engine
+    monkeypatch.setattr(intel_pace, "LONGEST_DECODE_SEC", 0.0)
+    engine = intel_engine.IntelWhisperEngine.__new__(intel_engine.IntelWhisperEngine)
+    engine.pipeline = None
+    monkeypatch.setattr(engine, "_get_speech_ts_safe", lambda *_args, **_kwargs: (None, [{"start": 0.0, "end": 600.0}]))
+    monkeypatch.setattr(engine, "prepare_gen_config", lambda *_args, **_kwargs: SimpleNamespace(num_beams=1))
+    segments, _info = engine.transcribe(_quiet_at(_loud(600), 304.0), language="en")
+    assert len(list(segments)) == 4
+    assert decoded == pytest.approx([304.0, 296.0], abs=0.3)
