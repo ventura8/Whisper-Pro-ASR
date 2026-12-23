@@ -9,6 +9,8 @@ deleted -- taking the weights the Intel unit needed with it.
 import os
 from unittest import mock
 
+import pytest
+
 from modules.core import model_integrity
 from modules.inference.engines import faster_whisper_engine
 from modules.inference.engines.faster_whisper_engine import FasterWhisperEngine, LoadOptions
@@ -57,9 +59,11 @@ def test_purge_local_dir_spares_openvino_model(tmp_path):
     assert os.path.exists(os.path.join(model_dir, "openvino_encoder_model.xml"))
 
 
-def test_the_operators_own_directory_is_never_purged(tmp_path):
-    """ASR_MODEL can name any folder, with anything else in it."""
-    folder = tmp_path / "my-models"
+@pytest.mark.parametrize("name", ["my-models", "whisper-personal"])
+def test_the_operators_own_directory_is_never_purged(tmp_path, monkeypatch, name):
+    """ASR_MODEL can name any folder, with anything else in it, also one beside the cache."""
+    monkeypatch.setattr(faster_whisper_engine.config, "CT2_CACHE_DIR", str(tmp_path / "whisper"))
+    folder = tmp_path / name
     folder.mkdir()
     (folder / "notes.txt").write_text("mine")
     FasterWhisperEngine.__new__(FasterWhisperEngine)._purge_corrupted_local_dir(str(folder), RuntimeError("boom"))

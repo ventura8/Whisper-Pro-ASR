@@ -37,10 +37,11 @@ def _looks_like_filesystem_path(model_id: str) -> bool:
 
 
 def _is_own_cache(path: str) -> bool:
-    """Whether this service downloaded the directory. The operator's own model is never deleted."""
-    cache = os.path.abspath(config.CT2_CACHE_DIR)
-    found = os.path.abspath(path)
-    return found == cache or found.startswith(f"{cache}-")
+    """Whether this service downloaded the directory. The operator's own model is never deleted.
+
+    Only the exact path counts: a folder beside the cache can share the start of its name.
+    """
+    return os.path.abspath(path) == os.path.abspath(config.CT2_CACHE_DIR)
 
 
 def _existing_ct2_dir(model_id: str) -> str:
