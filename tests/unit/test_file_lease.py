@@ -30,9 +30,14 @@ def test_a_lease_ends_when_the_task_fails(tmp_path):
     """A failed task must not leave its file locked for the life of the process."""
     path = tmp_path / "vocals.wav"
     path.write_bytes(b"audio")
-    with pytest.raises(RuntimeError), file_lease.scope() as leases:
-        leases.hold(str(path))
-        raise RuntimeError("decode failed")
+
+    def failing_task():
+        with file_lease.scope() as leases:
+            leases.hold(str(path))
+            raise RuntimeError("decode failed")
+
+    with pytest.raises(RuntimeError):
+        failing_task()
     assert file_lease.remove_if_unused(path)
 
 

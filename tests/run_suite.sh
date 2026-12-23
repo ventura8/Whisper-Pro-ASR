@@ -423,7 +423,7 @@ PYEOF
 	echo ""
 	echo "--- Generating Coverage Badge ---"
 	mkdir -p assets
-	python3 scripts/quality/coverage_badge.py coverage.xml assets/coverage.svg
+	python3 scripts/quality/coverage_badge.py
 
 	if [[ ! -s assets/coverage.svg ]]; then
 		echo "Error: Coverage badge was not generated or is empty at assets/coverage.svg" >&2

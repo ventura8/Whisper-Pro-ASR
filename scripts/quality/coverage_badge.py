@@ -5,7 +5,7 @@ In-house and standard library only: genbadge did this, but it was the one thing 
 Pillow into the test image, for formats this project never drew, so an unfixed Pillow
 advisory failed the dependency audit over a badge.
 
-Usage: python3 scripts/quality/coverage_badge.py <coverage.xml> <output.svg>
+Usage, from the directory that holds coverage.xml: python3 <project>/scripts/quality/coverage_badge.py
 """
 
 import logging
@@ -15,8 +15,10 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-_ROOT_TAG = re.compile(r"<coverage\b[^>]*>")
-_ATTRIBUTE = re.compile(r'([\w-]+)="([^"]*)"')
+REPORT = Path("coverage.xml")
+BADGE = Path(__file__).resolve().parents[2] / "assets" / "coverage.svg"
+
+_COUNT = re.compile(r'\b(?:lines|branches)-(valid|covered)="(\d+)"')
 #: (minimum percentage, colour), best first; the last entry catches everything.
 _COLOURS = ((90.0, "#4b0"), (75.0, "#a4a61d"), (60.0, "#fe7d37"), (0.0, "#e05d44"))
 
@@ -37,10 +39,11 @@ _BADGE = (
 
 def coverage_percent(report: str) -> float:
     """Lines and branches covered, as a percentage of those that count."""
-    root = _ROOT_TAG.search(report)
-    totals = dict(_ATTRIBUTE.findall(root.group())) if root else {}
-    valid = sum(int(totals.get(f"{kind}-valid", 0)) for kind in ("lines", "branches"))
-    covered = sum(int(totals.get(f"{kind}-covered", 0)) for kind in ("lines", "branches"))
+    root = report.partition("<coverage ")[2].partition(">")[0]
+    totals = {"valid": 0, "covered": 0}
+    for name, count in _COUNT.findall(root):
+        totals[name] += int(count)
+    valid, covered = totals["valid"], totals["covered"]
     if not valid:
         raise ValueError("The coverage report counts no lines.")
     return 100.0 * covered / valid
@@ -52,20 +55,17 @@ def render(percent: float) -> str:
     return _BADGE.format(text=f"{percent:.2f}%", colour=colour)
 
 
-def main(argv: list[str]) -> int:
+def main() -> int:
     """Write the badge; non-zero when there is no usable report."""
-    if len(argv) != 2:
-        logger.error("Usage: coverage_badge.py <coverage.xml> <output.svg>")
-        return 2
     try:
-        badge = render(coverage_percent(Path(argv[0]).read_text(encoding="utf-8")))
-        Path(argv[1]).write_text(badge, encoding="utf-8")
-    except (OSError, ValueError) as exc:
-        logger.error("Coverage badge not written: %s", exc)
+        badge = render(coverage_percent(REPORT.read_text(encoding="utf-8")))
+        BADGE.write_text(badge, encoding="utf-8")
+    except (OSError, ValueError):
+        logger.exception("Coverage badge not written")
         return 1
     return 0
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())
