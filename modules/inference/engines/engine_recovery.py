@@ -1,12 +1,12 @@
 """Give an engine whose worker or device failed another chance, a bounded number of times.
 
-Three failures used to cost the whole job, though the work itself was fine: the kernel killing
-the worker for memory, a call that hung until its deadline, and an Intel GPU whose context
-broke (``CL_OUT_OF_RESOURCES``). The last also failed every job after it, because the worker
+Four failures used to cost the whole job, though the work itself was fine: the kernel killing
+the worker for memory, a call that hung until its deadline, a graphics card with no memory left,
+and an Intel GPU whose context broke (``CL_OUT_OF_RESOURCES``). The last also failed every job after it, because the worker
 stayed up with the broken context. A new process starts with a clean one.
 
-The ladder is short on purpose: one attempt on a fresh worker, then -- on an Intel accelerator,
-whose engine can also run on the CPU -- one there. After that the failure is the caller's.
+The ladder is short on purpose: one attempt on a fresh worker, then -- with an engine that
+can also run on the CPU -- one there. It covers loading the model as well as using it. After that the failure is the caller's.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from modules.inference.engines.worker_errors import WorkerDied, faulty_generation, fresh_worker_may_help
+from modules.inference.engines.worker_errors import WorkerDied, faulty_generation, fresh_worker_may_help, is_out_of_memory
 from modules.monitoring import handled
 
 logger = logging.getLogger(__name__)
@@ -41,7 +41,7 @@ def recovery_for(engine: Any) -> Callable[[Exception], bool]:
 def _on_fresh_worker(engine: Any, error: Exception) -> bool:
     handled.record("engine.worker_retry", error)
     logger.warning("[Isolated] %s failed (%s); retrying on a fresh worker.", engine.engine_type, _brief(error))
-    if isinstance(error, WorkerDied):
+    if isinstance(error, WorkerDied) or is_out_of_memory(error):
         _release_idle_separators()
     engine.restart(failed=faulty_generation(error))
     return True
@@ -75,7 +75,7 @@ def _brief(error: Exception) -> str:
 
 
 def _release_idle_separators() -> None:
-    """Free the vocal separation model before the retry: out of memory is why the kernel kills a worker.
+    """Free the vocal separation model before the retry: it shares the card, and memory is also why the kernel kills a worker.
 
     Resolved at call time, because the preprocessing package imports the engines package.
     """

@@ -163,3 +163,21 @@ def test_the_live_text_continues_after_a_failure(start, audio, monkeypatch):
     blocks = shown[-1].strip().split("\n\n")
     assert [block.splitlines()[0] for block in blocks] == [str(number) for number in range(1, worker.FILE_SEC + 1)]
     assert [block.splitlines()[-1] for block in blocks] == ALL_LINES
+
+
+@pytest.mark.parametrize("full, devices", [(1, ["cuda:0", "cuda:0"]), (2, ["cuda:0", "cuda:0", "CPU"])])
+def test_a_full_graphics_card_does_not_fail_the_request(start, audio, monkeypatch, full, devices):
+    """From a crash report: another program held the card, the model did not load, and the client got a 500."""
+    released = []
+    monkeypatch.setattr(isolated_prep, "release_idle", lambda: released.append(True))
+    monkeypatch.setitem(_UNITS, "FASTER-WHISPER", {"id": "cuda:0", "type": "CUDA", "name": "NVIDIA GPU 0"})
+    engine, attempts = start("FASTER-WHISPER", *[worker.LOAD_FULL] * full)
+    assert [segment["text"] for segment in _decode(engine, audio)[0]] == ALL_LINES
+    assert [attempt["device"] for attempt in attempts()] == devices
+    assert released == [True], "the separation model shares the card"
+
+
+def test_a_model_that_cannot_load_anywhere_is_still_an_error(start):
+    """Bounded: the card twice and the CPU once."""
+    with pytest.raises(worker_channel.WorkerReportedError, match="out of memory"):
+        start("INTEL-WHISPER", *[worker.LOAD_FULL] * 5)

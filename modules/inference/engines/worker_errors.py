@@ -64,6 +64,10 @@ _DEVICE_FAULTS = (
     "ZE_RESULT_ERROR_DEVICE_LOST",
 )
 
+#: The card is full, usually of another program's work. Trying again helps only once something
+#: was freed, and otherwise the CPU still can do the job.
+_OUT_OF_MEMORY = ("CUDA failed with error out of memory", "CUDA out of memory")
+
 #: The worker was replaced between a caller's load or generation check and its request.
 _STALE_HANDLES = ("No engine loaded for handle", "No preprocessor loaded for handle")
 
@@ -74,13 +78,24 @@ def is_device_fault(error: BaseException) -> bool:
     return any(marker in text for marker in _DEVICE_FAULTS)
 
 
+def is_out_of_memory(error: BaseException) -> bool:
+    """Whether the graphics card had no memory left for the model or the work."""
+    text = str(error)
+    return any(marker in text for marker in _OUT_OF_MEMORY)
+
+
+def _spoils_the_worker(error: BaseException) -> bool:
+    """A broken context stays broken, and a full card is given back whole only by ending the process."""
+    return is_device_fault(error) or is_out_of_memory(error)
+
+
 def faulty_generation(error: BaseException) -> int | None:
-    """The generation to retire for ``error``: only a worker with a broken device context has to go.
+    """The generation to retire for ``error``: only a worker whose device context broke or filled up has to go.
 
     Taken from the failure, not from what the caller last loaded: the worker may have been
     replaced since, and then the replacement is the broken one.
     """
-    return getattr(error, "generation", None) if is_device_fault(error) else None
+    return getattr(error, "generation", None) if _spoils_the_worker(error) else None
 
 
 def _is_stale_handle(error: BaseException) -> bool:
@@ -95,4 +110,4 @@ def fresh_worker_may_help(error: BaseException) -> bool:
     """
     if isinstance(error, (WorkerDied, WorkerTimedOut)):
         return True
-    return isinstance(error, WorkerReportedError) and (is_device_fault(error) or _is_stale_handle(error))
+    return isinstance(error, WorkerReportedError) and (_spoils_the_worker(error) or _is_stale_handle(error))

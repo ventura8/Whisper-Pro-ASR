@@ -237,9 +237,10 @@ Intel splits explicit clips at sample boundaries using the configured positive c
 A paused decode resumes from the end of its last kept segment (`resumable_decode`). INTEL-WHISPER, PARAKEET, CANARY, OPENAI-WHISPER and WHISPERX produce many segments per decode; a pause keeps all of them (`more_ready`, `engines.base.decoded_together`) and is taken before the next decode. Requests that began with clips continue with the remaining clips. For whole-file calls, FASTER-WHISPER, PARAKEET and CANARY resume with clips. INTEL-WHISPER, OPENAI-WHISPER and WHISPERX resume from a physical audio slice (`resume_tail`), preserving the original VAD setting and language. The initial clip decision uses `ASR_ENGINE`, while the whole-file resume decision uses the engine serving the unit under `HYBRID_ENGINES`. See docs/CONCURRENCY.md.
 
 A worker failure takes the same road (`engine_recovery`). When an engine worker is killed, reports
-nothing until its deadline, or loses its Intel GPU context (`CL_OUT_OF_RESOURCES`), the segments
+nothing until its deadline, finds its graphics card full (`CUDA failed with error out of memory`,
+also while loading the model), or loses its Intel GPU context (`CL_OUT_OF_RESOURCES`), the segments
 already delivered are kept, the worker is replaced and only the rest is decoded. There is one such
-retry per decode. An Intel engine that fails again then finishes on the CPU, and stays there until
+retry per decode. INTEL-WHISPER, or FASTER-WHISPER on an NVIDIA card, that fails again then finishes on the CPU, and stays there until
 its model is next unloaded; `/status` shows the real device. A request the engine rejects is not
 retried. Language detection recovers the same way, and each window may take at most 10 minutes
 (or `ASR_WORKER_CALL_TIMEOUT_SEC`, if that is lower). Vocal separation replaces its worker after a

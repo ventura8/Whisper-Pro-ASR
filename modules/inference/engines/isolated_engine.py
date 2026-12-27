@@ -138,7 +138,7 @@ class IsolatedEngine(BaseASREngine):
         # modules.core here closes an import cycle at load.
         registry = importlib.import_module("modules.core.engine_registry")
         self._channel = channel_for(registry.worker_key(engine_type, unit.get("type", "")))
-        self.handle, self._generation = self._load()
+        self.handle, self._generation = self._first_load()
         #: The device the worker's engine actually settled on. Read once per load rather
         #: than per call: execution_status prefers a loaded engine's own answer over a
         #: prediction, and without this attribute the proxy had none to give -- so with
@@ -186,6 +186,20 @@ class IsolatedEngine(BaseASREngine):
         env["ASR_COMPUTE_TYPE"] = str(getattr(config, "COMPUTE_TYPE", "AUTO"))
         return env
 
+    def _first_load(self) -> tuple[str, int]:
+        """Load the model, with the attempts a request gets: a full card must not fail the job.
+
+        Later loads happen inside a request, whose own attempts cover them.
+        """
+        self._generation = -1  # no worker of ours to replace yet
+        recover = recovery_for(self)
+        while True:
+            try:
+                return self._load()
+            except worker_channel.WorkerError as exc:
+                if not recover(exc):
+                    raise
+
     def _load(self) -> tuple[str, int]:
         return self._channel.call_with_generation(
             "load_model",
@@ -197,7 +211,8 @@ class IsolatedEngine(BaseASREngine):
 
     def can_move_to_cpu(self) -> bool:
         """Whether the engine can run the same weights on the CPU and is not doing so already."""
-        return self.engine_type == "INTEL-WHISPER" and not self._on_cpu
+        movable = self.engine_type == "INTEL-WHISPER" or (self.engine_type, self.unit.get("type")) == ("FASTER-WHISPER", "CUDA")
+        return movable and not self._on_cpu
 
     def restart(self, *, failed: Optional[int] = None, on_cpu: bool = False) -> None:
         """Replace the worker this engine last used; the next request loads the model again.

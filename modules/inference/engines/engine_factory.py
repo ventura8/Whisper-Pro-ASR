@@ -61,8 +61,11 @@ def _resolve_intel_whisper_engine(engine_type: str, unit: dict) -> str:
 
 
 def _resolve_device_str(unit: dict) -> str:
-    """Device string for CTranslate2 engines, which support only CPU and CUDA."""
-    if unit["type"] == "CUDA":
+    """Device string for CTranslate2 engines, which support only CPU and CUDA.
+
+    ``asr_device`` is set when the unit's card failed and its work moved to the CPU (engine_recovery).
+    """
+    if unit["type"] == "CUDA" and unit.get("asr_device") != "CPU":
         return "cuda"
     return "cpu"
 
@@ -154,7 +157,7 @@ def _create_faster_whisper_engine(model_id: str, unit: dict) -> FasterWhisperEng
     return FasterWhisperEngine(
         model_id,
         device=target_device,
-        device_index=unit.get("index", 0),
+        device_index=0 if target_device == "cpu" else unit.get("index", 0),
         compute_type=compute_type,
         cpu_threads=config.ASR_THREADS,
         download_root=config.OV_CACHE_DIR,
