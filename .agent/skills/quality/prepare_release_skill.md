@@ -83,18 +83,17 @@ file as release notes (not auto-generated notes). Tags that don't match
 
 #### Mandatory issue checks for every release
 
-Hold publication until Better Stack, Sentry, GitHub issues, unresolved PR threads and
+Hold publication until Better Stack, GitHub issues, unresolved PR threads and
 SonarCloud each show zero open findings. Check the release commit and record unavailable
 scanners separately. A local fix requires verification before counting an issue as resolved.
 
-1. During preparation, query **Better Stack Errors** and **Sentry Issues** independently
-   for unresolved issues in every Whisper Pro ASR project and source. Include all environments,
-   releases and severities across the full retained history. Clear default time and assignment
-   filters and follow all pages. The Sentry SDK can send to Better Stack, so that connection
-   alone cannot verify the separate Sentry issue queue.
+1. During preparation, query **Better Stack Errors** for unresolved issues in every Whisper Pro
+   ASR project and source. Include all environments, releases and severities across the full
+   retained history. Clear default time and assignment filters and follow all pages. The old
+   Sentry project is retired and is not checked; the Sentry SDK now sends to Better Stack.
 2. Record the check time, candidate commit, project or source, scope, counts and unresolved
-   issue IDs separately for each service. Keep user data and secrets out of the report.
-   If either query fails, access is unavailable, the project mapping is uncertain or the
+   issue IDs. Keep user data and secrets out of the report.
+   If the query fails, access is unavailable, the project mapping is uncertain or the
    results are incomplete, block the release until the missing check succeeds.
 3. Review informational groups such as `app.started` and `task.completed` for analytics
    misrouting. Verify routine events reach Logs only when configured. Correlate duplicate
@@ -106,7 +105,7 @@ scanners separately. A local fix requires verification before counting an issue 
 4. Review completion analytics by endpoint, release, actual hardware and duration. Compare
    queue, isolation, montage, inference and total wall time where present. Record outliers and
    sample sizes. Avoid treating missing stage data as zero or comparing unlike workloads.
-5. Repeat both live queries immediately before merging into `main` and again immediately
+5. Repeat the live query immediately before merging into `main` and again immediately
    before pushing the release tag. Also recheck before any publishing `release/*` push.
    Earlier results cannot clear a later checkpoint. Stop on any open issue or failed check,
    investigate, verify the fix and repeat the checks.

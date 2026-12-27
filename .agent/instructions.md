@@ -15,7 +15,7 @@ For multipart uploads, preserve storage exceptions through the HTTP 500 handler 
 This file is the canonical pre-task instruction entrypoint for `.agent` assets.
 
 Before any release, follow the mandatory issue checks in `.agent/skills/quality/prepare_release_skill.md`.
-Check Better Stack application 2999938 and legacy Sentry project 4512600002854912 independently.
+Check Better Stack application 2999938. It is the only error tracker; the old Sentry project is retired.
 Use aggregate completion timing by endpoint and hardware to guide improvements. Separate inference
 from wall-clock time and report missing stage data and sample limitations.
 
