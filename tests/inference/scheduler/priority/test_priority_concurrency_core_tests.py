@@ -13,14 +13,15 @@ from tests.inference.scheduler.priority.priority_concurrency_scenarios import (
     _exercise_zero_hardware_units_execution,
 )
 from tests.inference.scheduler.priority.test_priority_concurrency import (
+    PreemptionSteps,
     _exercise_one_hardware_unit,
     _exercise_three_hardware_units,
     _exercise_two_hardware_units,
     _run_resume_priority,
     _run_resume_standard,
-    _run_standard_gpu_preemption,
-    _run_standard_npu_preemption,
     _run_targeted_priority_preemption,
+    _run_targeted_standard,
+    _run_untargeted_standard,
     _setup_priority_scheduler,
     helper_run_transcription,
 )
@@ -285,25 +286,30 @@ def test_concurrency_targeted_preemption():
         _setup_priority_scheduler(hw_list)
 
         events = []
+        steps = PreemptionSteps()
+        t_gpu = threading.Thread(target=_run_targeted_standard, args=(events, steps))
+        t_npu = threading.Thread(target=_run_untargeted_standard, args=(events, steps))
+        t_prio = threading.Thread(target=_run_targeted_priority_preemption, args=(events, steps))
 
-        t_gpu = threading.Thread(target=_run_standard_gpu_preemption, args=(events,))
-        t_npu = threading.Thread(target=_run_standard_npu_preemption, args=(events,))
-
+        # One at a time, so that each task gets its own unit before the priority task arrives.
         t_gpu.start()
+        assert steps.gpu_running.wait(5.0)
         t_npu.start()
-        time.sleep(0.1)
-
-        t_prio = threading.Thread(target=_run_targeted_priority_preemption, args=(events,))
+        assert steps.npu_running.wait(5.0)
         t_prio.start()
 
         t_gpu.join(timeout=5.0)
         t_npu.join(timeout=5.0)
         t_prio.join(timeout=5.0)
 
-        assert "std_gpu_checked_no_pause" in events
-        assert "std_npu_resumed" in events
-        assert "priority_running_on_NPU.0" in events
-        assert events.index("priority_done") < events.index("std_npu_resumed")
+        assert events == [
+            "targeted_running_on_GPU.0",
+            "untargeted_running_on_NPU.0",
+            "priority_running_on_GPU.0",
+            "untargeted_not_paused",
+            "priority_done",
+            "targeted_resumed",
+        ]
 
 
 def test_concurrency_targeted_preemption_unit_resume_with_multiple_priorities():
