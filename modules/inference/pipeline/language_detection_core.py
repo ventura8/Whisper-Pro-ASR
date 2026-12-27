@@ -9,6 +9,7 @@ import time
 
 from modules.core import config
 from modules.inference import scheduler
+from modules.inference.engines import worker_errors
 from modules.inference.pipeline import vad
 
 logger = logging.getLogger(__name__)
@@ -275,6 +276,8 @@ def _sanitize_ld_audio_input(audio_input):
 
 
 def _detect_language_fallback(model, audio_input, speech_sec, e) -> dict:
+    if worker_errors.is_device_fault(e):
+        raise e  # decoding on the same broken device context cannot do better, and may hang
     logger.info("[Engine] detect_language fallback: %s", e)
     _, info = model.transcribe(audio_input, beam_size=1, task="transcribe")
     all_probs = dict(info.all_language_probs) if info.all_language_probs else {}

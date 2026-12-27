@@ -385,27 +385,59 @@ def _prepare_montage(source_path, offsets):
         montage_path = montage_tmp.name
     utils.track_file(montage_path)
 
-    input_flags = getattr(utils.THREAD_CONTEXT, "input_flags", None)
-    inputs, filter_parts = _build_montage_inputs_and_filters(source_path, offsets, input_flags)
-    filter_complex = _build_montage_filter_complex(filter_parts)
-    cmd = _build_montage_command(inputs, filter_complex, montage_path)
-
+    input_flags = getattr(utils.THREAD_CONTEXT, "input_flags", None) or []
     logger.info("[LD] Extracting montage (%d samples)...", len(offsets))
-    result = process_exec.run_capture(cmd)
+    result = _extract_montage([(source_path, offset) for offset in offsets], input_flags, montage_path)
     if result.returncode != 0:
-        logger.error("[LD] FFmpeg montage failed (code %d): %s", result.returncode, result.stderr)
-        raise RuntimeError(f"FFmpeg montage extraction failed with code {result.returncode}")
-
+        _salvage_montage(source_path, offsets, input_flags, montage_path, result)
     return montage_path
 
 
-def _build_montage_inputs_and_filters(source_path, offsets, input_flags):
+def _extract_montage(samples, input_flags, output):
+    """Join the 30 s starting at each ``(path, offset)`` of ``samples`` into ``output``."""
+    inputs, filter_parts = _build_montage_inputs_and_filters(samples, input_flags)
+    return process_exec.run_capture(_build_montage_command(inputs, _build_montage_filter_complex(filter_parts), output))
+
+
+#: Read past damage instead of giving up on it. Only for the second try: a sound file is read strictly.
+_TOLERANT_INPUT = ["-err_detect", "ignore_err", "-fflags", "+discardcorrupt"]
+
+
+def _salvage_montage(source_path, offsets, input_flags, montage_path, failure) -> None:
+    """Build the montage from the samples that can be read, one at a time.
+
+    ffmpeg opens every sample of the montage in one command, so a single damaged spot in the
+    file ("Invalid data found") lost them all, and with them the vote: the language then came
+    from the first 30 seconds alone. Raises when no sample can be read.
+    """
+    with tempfile.TemporaryDirectory(dir=config.get_temp_dir(), prefix="ld_samples_") as scratch:
+        pieces = _readable_samples(source_path, offsets, input_flags, scratch)
+        joined = _extract_montage(pieces, [], montage_path) if pieces else failure
+    if joined.returncode != 0:
+        logger.error("[LD] FFmpeg montage failed (code %d): %s", joined.returncode, joined.stderr)
+        raise RuntimeError(f"FFmpeg montage extraction failed with code {joined.returncode}")
+    logger.warning("[LD] The file is damaged: %d of %d samples could be read", len(pieces), len(offsets))
+
+
+def _readable_samples(source_path, offsets, input_flags, scratch):
+    """The ``(path, offset)`` of every sample that could be extracted on its own."""
+    extracted = (_extract_sample(source_path, offset, input_flags, scratch) for offset in offsets)
+    return [(piece, 0) for piece in extracted if piece]
+
+
+def _extract_sample(source_path, offset, input_flags, scratch):
+    """One sample as its own WAV in ``scratch``, or None when that part of the file cannot be read."""
+    path = os.path.join(scratch, f"{offset}.wav")
+    result = _extract_montage([(source_path, offset)], [*_TOLERANT_INPUT, *input_flags], path)
+    return path if result.returncode == 0 else None
+
+
+def _build_montage_inputs_and_filters(samples, input_flags):
     inputs = []
     filter_parts = []
-    for i, offset in enumerate(offsets):
+    for i, (source_path, offset) in enumerate(samples):
         segment_args = ["-ss", str(offset), "-t", "30"]
-        if input_flags:
-            segment_args.extend(input_flags)
+        segment_args.extend(input_flags)
         segment_args.extend(["-i", source_path])
         inputs.extend(segment_args)
         filter_parts.append(f"[{i}:a]{utils.STANDARD_NORMALIZATION_FILTERS},apad=whole_dur=30[a{i}];")

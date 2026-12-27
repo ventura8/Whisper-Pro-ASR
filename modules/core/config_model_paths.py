@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 
-from modules.core import engine_registry
+from modules.core import engine_registry, openvino_models
 
 #: openai-whisper takes a model *name* (or a .pt path), never a CTranslate2 directory.
 #: Its weights are fetched by the library itself into the cache directory below.
@@ -73,12 +73,21 @@ def _resolve_model_id(
 
     Three shapes arrive here: the literal "OpenVINO" (handed straight to
     ov_genai.WhisperPipeline with nothing behind it), the default HuggingFace id, and a
-    custom ASR_MODEL. Only the first two are rewritten; a custom model is passed through
-    untouched, which is what makes an operator's own weights survive this stage.
+    custom ASR_MODEL. A custom model is passed through untouched, which is what makes an
+    operator's own weights survive this stage -- except on INTEL-WHISPER, where a name is
+    turned into the directory its OpenVINO export is provisioned into.
     """
     if asr_engine == engine_registry.ENGINE_OPENAI_WHISPER and asr_env == default_model:
         # openai-whisper takes a model *name*, never a CTranslate2 directory.
         return OPENAI_WHISPER_DEFAULT_MODEL
+    if asr_engine == engine_registry.ENGINE_INTEL_WHISPER and asr_env != default_model:
+        # OpenVINO GenAI opens a local IR directory and nothing else, never a model name.
+        return openvino_models.model_dir(ov_cache_model_dir, asr_env)
+    return _default_weights_dir(model_id, default_model=default_model, ct2_cache_dir=ct2_cache_dir, ov_cache_model_dir=ov_cache_model_dir)
+
+
+def _default_weights_dir(model_id: str, *, default_model: str, ct2_cache_dir: str, ov_cache_model_dir: str) -> str:
+    """The cache directory a sentinel stands for; any other value is already a location."""
     if model_id == "OpenVINO":
         return ov_cache_model_dir
     if model_id == default_model:

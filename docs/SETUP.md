@@ -814,6 +814,7 @@ This command must produce no output. Any reported block means complexity rank `B
 - **NPU preprocessing unavailable**: Some NPU versions have memory limits for static shapes. Set `ASR_PREPROCESS_DEVICE=CPU` to bypass NPU preprocessing; Whisper ASR itself uses CPU unless an Intel GPU is selected with `INTEL-WHISPER`.
 - **Diarization not working**: Ensure `DIARIZATION_HF_TOKEN` is set and you have accepted the PyAnnote model license on Hugging Face.
 - **Models consuming too much RAM when idle**: Set `MODEL_IDLE_TIMEOUT=300` to automatically unload models after 5 minutes of inactivity. A deferred cleanup timer starts after the last task completes and is cancelled when new tasks arrive, preventing unnecessary model reloads.
+- **`OpenVINO sees only CPU ... The device node is not accessible`**: the container runs as a non-root user that is not in the host's render group. The log line names the group id. Uncomment `group_add` in the compose file, set `HOST_INTEL_RENDER_GID` to that id in `.env` and recreate the container. Until then vocal separation runs on the CPU.
 - **Out of memory or hangs during long movie transcription/vocal separation**: Ensure chunked processing is enabled. Check that `INTEL_ASR_CHUNK_DURATION` (default `300` seconds) and `UVR_CHUNK_DURATION` (default `600` seconds) are configured in your environment.
 - **Optimization**: Check `docs/TUNING.md` for performance profiles.
 

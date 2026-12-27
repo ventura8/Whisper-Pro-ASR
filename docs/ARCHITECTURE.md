@@ -236,6 +236,15 @@ Intel splits explicit clips at sample boundaries using the configured positive c
 
 A paused decode resumes from the end of its last kept segment (`resumable_decode`). INTEL-WHISPER, PARAKEET, CANARY, OPENAI-WHISPER and WHISPERX produce many segments per decode; a pause keeps all of them (`more_ready`, `engines.base.decoded_together`) and is taken before the next decode. Requests that began with clips continue with the remaining clips. For whole-file calls, FASTER-WHISPER, PARAKEET and CANARY resume with clips. INTEL-WHISPER, OPENAI-WHISPER and WHISPERX resume from a physical audio slice (`resume_tail`), preserving the original VAD setting and language. The initial clip decision uses `ASR_ENGINE`, while the whole-file resume decision uses the engine serving the unit under `HYBRID_ENGINES`. See docs/CONCURRENCY.md.
 
+A worker failure takes the same road (`engine_recovery`). When an engine worker is killed, reports
+nothing until its deadline, or loses its Intel GPU context (`CL_OUT_OF_RESOURCES`), the segments
+already delivered are kept, the worker is replaced and only the rest is decoded. There is one such
+retry per decode. An Intel engine that fails again then finishes on the CPU, and stays there until
+its model is next unloaded; `/status` shows the real device. A request the engine rejects is not
+retried. Language detection recovers the same way, and each window may take at most 10 minutes
+(or `ASR_WORKER_CALL_TIMEOUT_SEC`, if that is lower). Vocal separation replaces its worker after a
+GPU fault too, and uses the CPU if the fresh one fails.
+
 - **Standard Task Yielding**: Standard tasks yield resource acquisition and loop-sleep instead of blocking on the model lock semaphore whenever priority tasks are present in the registry, preventing priority starvation.
 - **Priority Preemption Bypass**: Running priority tasks ignore preemption requests, preventing them from pausing themselves if multiple priority tasks are queued.
 - **Preemption Visibility**: Preempted tasks temporarily transition to `"queued"` status with a `"Paused for Priority Task"` stage, ensuring they display in the dashboard queue.

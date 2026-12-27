@@ -55,18 +55,19 @@ def consume_segments(segments, info, task, *, diarize, preemption_check, progres
     return raw_segments
 
 
-def consume_until_pause(segments, info, task, *, diarize, pause_pending, progress_window=None) -> tuple[list, bool]:
+def consume_until_pause(segments, info, task, *, diarize, pause_pending, progress_window=None, kept=None) -> tuple[list, bool]:
     """Consume segments until the stream ends or a pause is requested; ``(segments, paused)``.
 
     ``pause_pending`` is a non-blocking question -- has a priority task asked for this
     unit? -- so the caller can close the stream, release the worker channel, wait, and
     decode the rest afterwards (resumable_decode). Nothing waits while the stream is open.
+    ``kept`` is the list to fill, for a caller that needs what arrived before the stream raised.
     """
-    return _consume(segments, info, task, diarize=diarize, stop_when=pause_pending, progress_window=progress_window)
+    return _consume(segments, info, task, diarize=diarize, stop_when=pause_pending, progress_window=progress_window, kept=kept)
 
 
-def _consume(segments, info, task, *, diarize, before_each=None, stop_when=None, progress_window=None) -> tuple[list, bool]:
-    raw_segments: list = []
+def _consume(segments, info, task, *, diarize, before_each=None, stop_when=None, progress_window=None, kept=None) -> tuple[list, bool]:
+    raw_segments: list = [] if kept is None else kept
     live_srt_blocks: list = []
     max_prog, window = _progress_bounds(diarize, progress_window)
     for segment in segments:

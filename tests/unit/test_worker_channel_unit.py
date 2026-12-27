@@ -195,7 +195,7 @@ def test_call_timeout_tears_down_and_next_call_respawns(channel):
     conn.poll.return_value = False
     process = _mock_process(alive=True)
     channel._state.update({"process": process, "conn": conn, "generation": 1})
-    channel._call_timeout_sec = 0.01
+    channel._timeouts = (0.01, {})
 
     with pytest.raises(WorkerError, match="timed out"):
         channel.call("transcribe")
@@ -308,7 +308,7 @@ def test_the_poll_is_chunked_so_a_long_deadline_still_notices_shutdown(channel):
     """
     conn = mock.MagicMock()
     channel._state.update({"process": _mock_process(alive=True), "conn": conn, "generation": 1})
-    channel._call_timeout_sec = 1800.0
+    channel._timeouts = (1800.0, {})
     timeouts: list[float] = []
 
     def _hung_poll(timeout):
@@ -330,7 +330,7 @@ def test_shutdown_interrupts_a_hung_unbounded_call(channel):
     """
     conn = mock.MagicMock()
     channel._state.update({"process": _mock_process(alive=True), "conn": conn, "generation": 3})
-    channel._call_timeout_sec = 0.0
+    channel._timeouts = (0.0, {})
 
     poll_started = threading.Event()
 
@@ -477,3 +477,11 @@ class TestAbandoningAStreamTheCallerStoppedConsuming:
     def test_cancelling_without_a_connection_is_a_no_op(self):
         """Shutdown races call this after the connection is gone."""
         self._channel(None).cancel_in_stream()
+
+
+@pytest.mark.parametrize(("limit", "expected"), [(1800.0, 600.0), (60.0, 60.0), (0.0, 0.0)])
+def test_a_commands_own_deadline_never_exceeds_the_channels(limit, expected):
+    """An operator's lower limit wins, and 0 still means no deadline."""
+    channel = WorkerChannel(lambda _conn: None, name="t", log_tag="T", call_timeout_sec=limit, command_timeouts={"detect": 600.0})
+    assert channel._timeout_for("detect") == expected
+    assert channel._timeout_for("transcribe") == limit

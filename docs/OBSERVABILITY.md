@@ -57,8 +57,9 @@ with 128 recent combinations retained. A warning can accompany a successful requ
 
 | Area | Stages |
 | --- | --- |
-| Vocal separation | `uvr.load`, `uvr.onnx_setup`, `uvr.disk_full`, `uvr.cpu_retry`, `uvr.original_audio`, `uvr.worker_retry` |
+| Vocal separation | `uvr.load`, `uvr.onnx_setup`, `uvr.disk_full`, `uvr.cpu_retry`, `uvr.original_audio`, `uvr.worker_retry`, `uvr.device_retry` |
 | Speech processing | `vad.analysis`, `gap.language`, `gap.scan`, `gap.extract`, `gap.decode`, `diarization.fallback` |
+| Engine recovery | `engine.worker_retry` (a fresh worker), `engine.cpu_retry` (an Intel engine moved to the CPU) |
 | Lifecycle | `engine.unload`, `uvr.unload`, `engine.shutdown`, `uvr.shutdown` |
 | Uploads and persistence | `upload.async_write`, `upload.sync_write`, `storage.cleanup`, `storage.read`, `storage.history_import`, `storage.analytics_read` |
 

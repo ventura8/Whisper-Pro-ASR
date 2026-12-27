@@ -44,9 +44,20 @@ from multiprocessing.process import BaseProcess
 from typing import Any, Optional
 
 from modules.inference.engines import native_diagnostics
+from modules.inference.engines.worker_errors import (
+    WorkerAborted,
+    WorkerDied,
+    WorkerError,
+    WorkerReportedError,
+    WorkerTimedOut,
+    narrowed,
+    reported_error_for,
+)
 from modules.monitoring import handled
 
 logger = logging.getLogger(__name__)
+
+__all__ = ["WorkerAborted", "WorkerChannel", "WorkerDied", "WorkerError", "WorkerReportedError", "WorkerTimedOut"]
 
 _CTX = multiprocessing.get_context("spawn")
 
@@ -115,36 +126,6 @@ def _drain_outcome(received: Any, message: Any) -> Optional[bool]:
     return None
 
 
-class WorkerError(RuntimeError):
-    """Raised when an isolated worker reports a failure, dies, or times out."""
-
-
-class WorkerAborted(WorkerError):
-    """The native runtime terminated the worker with SIGABRT."""
-
-
-class WorkerReportedError(WorkerError):
-    """Raised when the worker itself reported a handler error, rather than dying.
-
-    Separated from its base so a caller can retry a *dead* worker -- respawning is often
-    enough -- without also retrying a failure the worker was healthy enough to describe.
-    Retrying the latter just runs the same failing work twice.
-    """
-
-
-def _reported_error_for(error_cls: type[WorkerError]) -> type[WorkerError]:
-    """Return the reported-error subclass matching ``error_cls``.
-
-    A caller that passes its own error type still gets a distinguishable reported variant,
-    so ``except <their type>`` keeps working while ``except WorkerReportedError`` narrows.
-    """
-    if error_cls is WorkerError:
-        return WorkerReportedError
-    if issubclass(error_cls, WorkerReportedError):
-        return error_cls
-    return type(f"{error_cls.__name__}Reported", (WorkerReportedError, error_cls), {})
-
-
 class WorkerChannel:
     """Owns one lazily-started, long-lived worker process and serializes calls to it.
 
@@ -161,6 +142,7 @@ class WorkerChannel:
         error_cls: type[WorkerError] = WorkerError,
         call_timeout_sec: float = 0.0,
         lock_warn_sec: float = 5.0,
+        command_timeouts: Optional[dict[str, float]] = None,
     ) -> None:
         self._worker_main = worker_main
         self._native = native_diagnostics.NativeDiagnostics()
@@ -170,10 +152,11 @@ class WorkerChannel:
         self._error_cls = error_cls
         # A worker that reports a failure is alive and said what went wrong; a worker that
         # dies says nothing. Callers distinguish them to decide whether a retry is useful.
-        self._reported_error_cls = _reported_error_for(error_cls)
+        self._reported_error_cls = reported_error_for(error_cls)
         #: 0 disables the RPC deadline so genuinely long CPU jobs are not killed
         #: mid-flight. Set > 0 for a hung-worker ceiling in tests/ops.
-        self._call_timeout_sec = call_timeout_sec
+        #: The second value holds shorter ones for commands that answer often: a hang shows sooner.
+        self._timeouts = (call_timeout_sec, command_timeouts or {})
         self._lock_warn_sec = lock_warn_sec
 
         self._lock = threading.Lock()
@@ -316,7 +299,7 @@ class WorkerChannel:
 
     # --- request/response --------------------------------------------------------
 
-    def _wait_for_message(self, conn: Connection) -> bool:
+    def _wait_for_message(self, conn: Connection, cmd: str = "") -> bool:
         """Block for one inbound message.
 
         Returns False when the fixed deadline elapses, or when a concurrent shutdown is
@@ -328,18 +311,22 @@ class WorkerChannel:
         isolated engine configures, a single ``poll(1800)`` would leave shutdown unnoticed
         for half an hour, so a stuck worker still pinned the interpreter at exit.
         """
-        deadline = self._deadline()
+        deadline = self._deadline(cmd)
         while True:
             if conn.poll(_SHUTDOWN_POLL_INTERVAL_SEC):
                 return True
             if self._shutdown_requested.is_set() or _deadline_passed(deadline):
                 return False
 
-    def _deadline(self) -> Optional[float]:
+    def _timeout_for(self, cmd: str) -> float:
+        """Seconds ``cmd`` may stay silent; never longer than the channel's own limit when it has one."""
+        limit, by_command = self._timeouts
+        return min(by_command.get(cmd, limit), limit)
+
+    def _deadline(self, cmd: str = "") -> Optional[float]:
         """The monotonic instant this call must give up at, or None when unbounded."""
-        if self._call_timeout_sec <= 0:
-            return None
-        return time.monotonic() + self._call_timeout_sec
+        timeout = self._timeout_for(cmd)
+        return time.monotonic() + timeout if timeout > 0 else None
 
     def _reject_if_shutdown_requested(self, cmd: str) -> None:
         """Reject a call queued behind shutdown rather than spawning a worker that is
@@ -365,7 +352,8 @@ class WorkerChannel:
             detail = self._death_detail()
             # The lock is held, so tear down directly; shutdown() would deadlock here.
             self._teardown_worker()
-            raise self._error_cls(f"{self._log_tag} died during '{cmd}' ({detail}): {exc or 'pipe closed'}") from exc
+            died = narrowed(self._error_cls, WorkerDied)
+            raise died(f"{self._log_tag} died during '{cmd}' ({detail}): {exc or 'pipe closed'}") from exc
         return request_id
 
     def _death_detail(self) -> str:
@@ -397,12 +385,13 @@ class WorkerChannel:
         """Await one message. Must run with the lock held."""
         conn = self._state["conn"]
         try:
-            if not self._wait_for_message(conn):
+            if not self._wait_for_message(conn, cmd):
                 # The lock is held here, so tear down directly -- shutdown() takes the
                 # same non-reentrant lock and would deadlock this thread against itself.
                 self._teardown_worker()
                 self._reject_if_shutdown_requested(cmd)
-                raise self._error_cls(f"{self._log_tag} worker timed out after {self._call_timeout_sec}s during '{cmd}'")
+                timed_out = narrowed(self._error_cls, WorkerTimedOut)
+                raise timed_out(f"{self._log_tag} worker timed out after {self._timeout_for(cmd)}s during '{cmd}'")
             message = conn.recv()
             self._collect_handled(message)
             return message
@@ -413,7 +402,8 @@ class WorkerChannel:
             suffix = self._native.suffix()
             if aborted:
                 raise WorkerAborted(f"{self._log_tag} aborted during '{cmd}' (SIGABRT){suffix}") from exc
-            raise self._error_cls(f"{self._log_tag} died during '{cmd}' ({detail}){suffix}: {exc or 'pipe closed'}") from exc
+            died = narrowed(self._error_cls, WorkerDied)
+            raise died(f"{self._log_tag} died during '{cmd}' ({detail}){suffix}: {exc or 'pipe closed'}") from exc
 
     def _collect_handled(self, message: Any) -> None:
         """Buffer diagnostics even on discarded ticks. Delivery waits for lock release."""
@@ -543,6 +533,37 @@ class WorkerChannel:
             if outcome is not None:
                 return outcome
         return False
+
+    # --- replacement -------------------------------------------------------------
+
+    def recycle(self, generation: int) -> None:
+        """Replace the worker of ``generation``; the next call starts a clean one.
+
+        Waits its turn, unlike :meth:`shutdown`, which fails every call in flight or queued:
+        another unit may be working through this channel. Does nothing when that worker is
+        already gone, so two callers that saw the same failure do not kill its replacement.
+        """
+        with self._locked("recycle"):
+            if self._state["generation"] == generation:
+                self._teardown_worker()
+
+    def release_if_idle(self) -> bool:
+        """Terminate the worker for its memory, unless it is in use. True when it was released."""
+        with self._lock_if_free() as free:
+            running = free and self._state["process"] is not None
+            if running:
+                self._teardown_worker()
+            return running
+
+    @contextmanager
+    def _lock_if_free(self) -> Iterator[bool]:
+        """Hold the channel lock if nobody else does; yields whether it is held."""
+        free = self._lock.acquire(blocking=False)
+        try:
+            yield free
+        finally:
+            if free:
+                self._lock.release()
 
     # --- shutdown ----------------------------------------------------------------
 

@@ -218,15 +218,15 @@ class TestSeveralLanguages:
     def test_progress_is_windowed_per_call_and_diarization_runs_once_at_the_end(self, consume):
         """Speakers are numbered per fingerprinting, so the file is fingerprinted once, merged."""
         model = _model(([_segment(0.0, 4.0, "hello")], _info("en")), ([_segment(5.0, 12.0, "hola")], _info("es")))
+        lines = iter([{"start": 0.0, "end": 4.0, "text": "hello"}, {"start": 5.0, "end": 12.0, "text": "hola"}])
+
+        def consumes_one(*_args, kept, **_kwargs):
+            kept.append(next(lines))
+            return kept, False
+
+        segment_processing = run_decoding.resumable_decode.model_segment_processing
         with (
-            mock.patch.object(
-                run_decoding.resumable_decode.model_segment_processing,
-                "consume_until_pause",
-                side_effect=[
-                    ([{"start": 0.0, "end": 4.0, "text": "hello"}], False),
-                    ([{"start": 5.0, "end": 12.0, "text": "hola"}], False),
-                ],
-            ) as consumed,
+            mock.patch.object(segment_processing, "consume_until_pause", side_effect=consumes_one) as consumed,
             mock.patch.object(run_decoding.model_segment_processing, "diarize_segments", return_value=["diarized"]) as diarized,
         ):
             results, _, _ = run_decoding.decode(model, "clip.wav", self.RUNS, options=OPTIONS, consume={**consume, "diarize": True})

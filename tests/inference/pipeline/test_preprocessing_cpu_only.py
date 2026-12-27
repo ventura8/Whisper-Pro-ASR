@@ -51,7 +51,18 @@ def test_cpu_only_warning_names_the_cause(monkeypatch, caplog, nodes, accessible
     with mock.patch.object(provider.error_reporting, "capture_event") as capture:
         _resolve("GPU", ["CPU"])
     assert capture.call_args.kwargs["cause"] == cause
-    assert getattr(provider, "_CPU_ONLY_HINTS")[cause] in caplog.text
+    assert getattr(provider, "_CPU_ONLY_HINTS")[cause].split("{gid}", maxsplit=1)[0] in caplog.text
+
+
+@pytest.mark.parametrize(("owner", "advice"), [(mock.Mock(st_gid=109), "add group 109 to group_add"), (OSError(), "the group owning")])
+def test_a_closed_render_node_is_reported_with_the_group_that_opens_it(monkeypatch, caplog, owner, advice):
+    """The id differs per host, so "add the render group" left the operator to guess it."""
+    monkeypatch.setattr(provider.glob, "glob", lambda pattern: ["/dev/dri/renderD128"] if "dri" in pattern else [])
+    monkeypatch.setattr(provider.os, "access", lambda _node, _mode: False)
+    monkeypatch.setattr(provider.config_helpers, "read_vendor_id", lambda _path: None)
+    with mock.patch.object(provider.error_reporting, "capture_event"), mock.patch.object(provider.os, "stat", side_effect=[owner]):
+        _resolve("GPU", ["CPU"])
+    assert advice in caplog.text
 
 
 def test_another_vendors_render_node_does_not_count(monkeypatch):

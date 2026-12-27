@@ -181,6 +181,11 @@ def verify_openvino_model_dir(dir_path: str | Path, min_bin_bytes: int = MIN_OPE
     return encoder_valid and decoder_valid and aux_valid
 
 
+def verify_custom_openvino_dir(dir_path: str | Path) -> bool:
+    """Any OpenVINO Whisper export other than the default: whisper-tiny's encoder is 16 MB, and int4 is smaller still."""
+    return verify_openvino_model_dir(dir_path, min_bin_bytes=1024 * 1024)
+
+
 def verify_onnx_model_file(
     file_path: str | Path,
     min_bytes: int = MIN_ONNX_MODEL_BYTES,

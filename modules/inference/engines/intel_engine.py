@@ -11,7 +11,7 @@ from typing import Any, List, Optional, Tuple
 import numpy as np
 
 from modules.core import config, model_integrity, model_precision, model_provisioning, utils
-from modules.inference.engines import intel_cpu_fallback, intel_pace, intel_timing, intel_window_pad, intel_words
+from modules.inference.engines import intel_cpu_fallback, intel_pace, intel_timing, intel_window_pad, intel_words, worker_errors
 from modules.inference.engines.base import decoded_together
 from modules.inference.pipeline import vad
 
@@ -25,12 +25,6 @@ _VAD_FAILURE_SENTINEL = object()
 # One Whisper encoder window. Language ID reads the language token from a single window,
 # which is also what the faster-whisper and openai-whisper engines see.
 _LANGUAGE_ID_WINDOW_SAMPLES = 30 * 16000
-
-
-def _is_own_corrupted_dir(model_path: str) -> bool:
-    if not (model_precision.is_default_ov_dir(model_path) and os.path.isdir(model_path)):
-        return False
-    return not model_integrity.verify_openvino_model_dir(model_path)
 
 
 def find_split_points(audio_len_sec: float, speech_ts: List[dict], target_chunk_len: float = 300.0) -> List[float]:
@@ -205,11 +199,12 @@ class IntelWhisperEngine:
         bury the real initialization error under a less informative one. The operator's own
         directory is left alone: it can hold other files, and the download is another model.
         """
-        if not _is_own_corrupted_dir(model_path):
+        repo = model_precision.repo_to_restore(model_path)
+        if repo is None:
             return False
         if not model_integrity.purge_corrupted_path(model_path, description=f"OpenVINO model ({model_path})"):
             return False
-        if model_provisioning.ensure_openvino_whisper(model_path):
+        if model_provisioning.ensure_openvino_whisper(model_path, repo):
             return True
         logger.error("[Intel] Could not re-provision the OpenVINO IR after purging %s.", model_path)
         return False
@@ -391,8 +386,11 @@ class IntelWhisperEngine:
     def prepare_gen_config(self, language: Optional[str], task: str, **kwargs: Any) -> Any:
         """Prepare WhisperGenerationConfig for inference."""
         gen_config = self._load_generation_config()
-        self._resolve_generation_task(gen_config, task)
-        self._resolve_generation_language(gen_config, language)
+        # An English-only model (".en") has no task or language token, and OpenVINO GenAI
+        # refuses the whole request when either is set.
+        if getattr(gen_config, "is_multilingual", True):
+            self._resolve_generation_task(gen_config, task)
+            self._resolve_generation_language(gen_config, language)
         self._apply_generation_quality_params(gen_config, **kwargs)
         intel_words.apply_word_timestamps(gen_config, kwargs.get("word_timestamps", False))
         self._apply_initial_prompt(gen_config, kwargs.get("initial_prompt", config.INITIAL_PROMPT))
@@ -555,6 +553,8 @@ class IntelWhisperEngine:
             # so we return 1.0 for the detected one.
             return lang_code, 1.0, [(lang_code, 1.0)]
         except (RuntimeError, ValueError) as e:
+            if worker_errors.is_device_fault(e):
+                raise  # "en" at 0% would hide a broken GPU context, and the next window may hang on it
             logger.exception("[Intel] Language detection failed: %s", e)
             # Fallback
             return "en", 0.0, [("en", 0.0)]

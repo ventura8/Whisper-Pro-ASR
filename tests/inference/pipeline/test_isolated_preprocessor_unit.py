@@ -35,6 +35,15 @@ class FakeChannel:
         self._call_errors = call_errors or {}
         self.streams_opened = 0
         self.closed_streams = 0
+        self.recycled = 0
+
+    def generation(self):
+        """The worker generation: how many were replaced so far."""
+        return self.recycled
+
+    def recycle(self, generation):
+        """Replace the worker, unless that was done already."""
+        self.recycled += generation == self.recycled
 
     def call(self, cmd, **kwargs):
         """Record the RPC and return its scripted result."""

@@ -18,6 +18,7 @@ from typing import Any, Optional
 
 from modules.core import config_paths
 from modules.inference.engines import worker_channel, worker_runtime
+from modules.inference.engines.worker_errors import is_device_fault
 from modules.inference.pipeline import preprocessing_worker
 from modules.monitoring import handled
 
@@ -69,6 +70,13 @@ def shutdown_all() -> None:
     for device_type, channel in tuple(_CHANNELS.items()):
         logger.info("[Isolated] Shutting down UVR %s worker", device_type)
         channel.shutdown()
+
+
+def release_idle() -> None:
+    """Return the memory of every separation worker that is not separating anything."""
+    for device_type, channel in tuple(_CHANNELS.items()):
+        if channel.release_if_idle():
+            logger.info("[Isolated] Released the idle UVR %s worker", device_type)
 
 
 class _SeparatorProbe:
@@ -208,27 +216,37 @@ class IsolatedPreprocessor:
         isolation exists for: in-process, the same fault killed the whole service, which
         is why cross-vendor preprocessing used to be disabled outright.
 
-        Only worker death is retried. A failure the worker reports as an error is a real
-        problem and propagates unchanged -- which is what WorkerReportedError, caught and
-        re-raised first below, exists to express: previously both arrived as WorkerError
-        and a reported failure was silently run a second time.
+        A failure the worker reports as an error is a real problem and propagates unchanged
+        -- which is what WorkerReportedError exists to express: previously both arrived as
+        WorkerError and a reported failure was silently run a second time. The exception is a
+        broken GPU context (``CL_OUT_OF_RESOURCES``): the worker is healthy enough to say so,
+        but everything it runs afterwards fails too, so it is replaced like a dead one. The
+        second attempt finishes on the CPU if the device fails again.
         """
+        generation = self._channel.generation()
         try:
-            return self._separate_once(audio_path, force, yield_cb, stage)
-        except worker_channel.WorkerReportedError:
-            raise
+            return self._separate_once(audio_path, force, yield_cb, stage, cpu_on_fault=False)
         except worker_channel.WorkerError as exc:
-            handled.record("uvr.worker_retry", exc)
-            logger.warning("[Isolated] UVR %s worker died (%s); retrying once on a fresh worker.", self._device_type, exc)
-            self._handle = None
-            self._state_cache = {"loaded": False, "providers": []}
-            return self._separate_once(audio_path, force, yield_cb, stage)
+            self._replace_worker(exc, generation)
+            return self._separate_once(audio_path, force, yield_cb, stage, cpu_on_fault=True)
 
-    def _separate_once(self, audio_path, force, yield_cb, stage):
+    def _replace_worker(self, exc: worker_channel.WorkerError, generation: int) -> None:
+        """Make way for a fresh worker, or re-raise a failure a fresh worker would only repeat."""
+        device_fault = is_device_fault(exc)
+        if isinstance(exc, worker_channel.WorkerReportedError) and not device_fault:
+            raise exc
+        handled.record("uvr.device_retry" if device_fault else "uvr.worker_retry", exc)
+        logger.warning("[Isolated] UVR %s worker failed (%s); retrying once on a fresh worker.", self._device_type, exc)
+        if device_fault:
+            self._channel.recycle(generation)
+        self._handle = None
+        self._state_cache = {"loaded": False, "providers": []}
+
+    def _separate_once(self, audio_path, force, yield_cb, stage, *, cpu_on_fault):
         """One separation attempt against the current worker."""
         handle = self._ensure_loaded()
         result_path = audio_path
-        stream = self._channel.stream("separate", handle=handle, audio_path=audio_path, force=force, stage=stage)
+        stream = self._channel.stream("separate", handle=handle, audio_path=audio_path, force=force, stage=stage, cpu_on_fault=cpu_on_fault)
         try:
             for event in stream:
                 if event.get("event") == "result":

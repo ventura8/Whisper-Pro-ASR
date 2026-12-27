@@ -29,7 +29,7 @@ def create_engine(engine_type: str, model_id: str, unit: dict) -> BaseASREngine:
     if engine_type == engine_registry.ENGINE_INTEL_WHISPER:
         logger.info("[EngineFactory] Loading IntelWhisperEngine on %s", unit["name"])
         intel_engine = importlib.import_module("modules.inference.engines.intel_engine")
-        return intel_engine.IntelWhisperEngine(model_id, device=unit["id"])
+        return intel_engine.IntelWhisperEngine(model_id, device=unit.get("asr_device", unit["id"]))
 
     return _create_non_intel_engine(engine_type, model_id, unit)
 
