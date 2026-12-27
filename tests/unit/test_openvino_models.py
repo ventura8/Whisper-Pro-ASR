@@ -142,3 +142,24 @@ def test_an_english_only_model_is_given_no_task_or_language():
     engine.device = "GPU"
     prepared = engine.prepare_gen_config("en", "transcribe")
     assert not {"task", "language"} & set(vars(prepared))
+
+
+def test_a_folder_named_like_the_default_model_does_not_stop_its_download(tmp_path, monkeypatch):
+    """A CTranslate2 checkout at ./Systran/faster-whisper-large-v3 was taken for the operator's OpenVINO export."""
+    (tmp_path / model_provisioning.WHISPER_ID).mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    config = SimpleNamespace(ASR_ENV=model_provisioning.WHISPER_ID, MODEL_ID="/cache/ov", OV_MODEL_PATH="/cache/ov")
+    with mock.patch.object(model_provisioning, "ensure_openvino_whisper", return_value=True) as ensure:
+        assert model_provisioning._ov_provisioner(config)() is True
+    ensure.assert_called_once_with("/cache/ov")
+
+
+def test_a_restore_that_was_interrupted_is_finished_by_the_next_worker(tmp_path, monkeypatch):
+    """The first one had removed the damaged export and died before downloading it."""
+    monkeypatch.setattr(intel_engine.config, "ASR_ENV", "small")
+    monkeypatch.setattr(intel_engine.config, "OV_CACHE_MODEL_DIR", str(tmp_path / "ov"))
+    missing = str(tmp_path / "ov-whisper-small-fp16-ov")
+    with mock.patch.object(intel_engine.model_provisioning, "ensure_openvino_whisper", return_value=True) as ensure:
+        assert intel_engine.IntelWhisperEngine._restore_corrupted_model(missing) is True
+        assert intel_engine.IntelWhisperEngine._restore_corrupted_model(str(tmp_path / "mine")) is False
+    ensure.assert_called_once_with(missing, "OpenVINO/whisper-small-fp16-ov")

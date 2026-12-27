@@ -12,6 +12,7 @@ import pytest
 from modules.inference.engines import worker_channel
 from modules.inference.pipeline import preprocessing, preprocessing_worker
 from modules.inference.pipeline.preprocessing import isolated
+from modules.inference.runtime import resumable_decode
 from tests.inference.engines import prep_worker_fixtures
 from tests.inference.recovery import worker
 
@@ -108,3 +109,57 @@ def test_only_an_idle_worker_gives_its_memory_back(monkeypatch):
         assert not channel.is_running()
     finally:
         channel.shutdown()
+
+
+@pytest.fixture(name="healthy")
+def _healthy(monkeypatch):
+    """A preprocessor over a real worker process with a stand-in for the model."""
+    channel = worker_channel.WorkerChannel(prep_worker_fixtures.worker_main, name="uvr-claim", log_tag="UVR", call_timeout_sec=30.0)
+    monkeypatch.setattr(isolated, "_CHANNELS", {"CPU": channel})
+    yield isolated.IsolatedPreprocessor(), channel
+    channel.shutdown()
+
+
+@pytest.mark.parametrize("released_by", ["memory", "another unit"])
+def test_a_release_between_load_and_separation_costs_nothing(healthy, monkeypatch, released_by):
+    """The channel is free there, and the model it had loaded went with the worker."""
+    prep, channel = healthy
+    stream, gaps = channel.stream, []
+
+    def stream_after_a_release(cmd, **kwargs):
+        if not gaps:
+            gaps.append(channel.generation())
+            isolated.release_idle() if released_by == "memory" else channel.recycle(gaps[0])
+        return stream(cmd, **kwargs)
+
+    monkeypatch.setattr(channel, "stream", stream_after_a_release)
+    assert prep.preprocess_audio("/tmp/film.wav") == "/tmp/film.wav.vocals.wav"
+    assert channel.generation() == (0 if released_by == "memory" else 1)
+
+
+def test_a_paused_separation_keeps_its_worker(healthy, monkeypatch):
+    """The worker holds what the separation has finished."""
+    prep, channel = healthy
+    channel.call("configure", chunks=8, delay=0.2)
+    pauses = iter([True])
+    monkeypatch.setattr(resumable_decode, "preemption_pending", lambda: next(pauses, False))
+    waited = []
+
+    def wait_for_the_priority_task():
+        isolated.release_idle()
+        waited.append(channel.is_running())
+
+    monkeypatch.setattr(isolated, "_yield_if_allowed", lambda _event, yield_cb: yield_cb())
+    resumable_decode.separate(prep, "/tmp/film.wav", force=True, stage="LD Prep", preemption_check=wait_for_the_priority_task)
+    assert waited == [True]
+    isolated.release_idle()
+    assert not channel.is_running(), "and gives it back once it is done"
+
+
+def test_a_released_model_is_no_longer_reported_as_loaded(healthy):
+    """The dashboard reads it as memory in use."""
+    prep, _channel = healthy
+    prep.preprocess_audio("/tmp/film.wav")
+    assert prep.separator is not None
+    isolated.release_idle()
+    assert prep.separator is None

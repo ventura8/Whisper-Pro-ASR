@@ -329,7 +329,8 @@ def _whisper_asset_for_engine(config, engine: str):
 def _ov_provisioner(config):
     """Return a callable that makes the export ASR_MODEL names available to INTEL-WHISPER."""
     model = getattr(config, "ASR_ENV", None) or WHISPER_ID
-    if openvino_models.is_local(model):  # the operator's own weights: checked, never downloaded or replaced
+    # The default is never local: configuration resolves it to the cache, even beside a folder of its name.
+    if model != WHISPER_ID and openvino_models.is_local(model):  # the operator's own weights: checked, never downloaded or replaced
         return lambda: ov_validator(model)(model)
     repo = openvino_models.repo_for(model)
     if repo == OV_MODEL_ID:

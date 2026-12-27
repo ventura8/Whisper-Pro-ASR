@@ -814,7 +814,11 @@ This command must produce no output. Any reported block means complexity rank `B
 - **NPU preprocessing unavailable**: Some NPU versions have memory limits for static shapes. Set `ASR_PREPROCESS_DEVICE=CPU` to bypass NPU preprocessing; Whisper ASR itself uses CPU unless an Intel GPU is selected with `INTEL-WHISPER`.
 - **Diarization not working**: Ensure `DIARIZATION_HF_TOKEN` is set and you have accepted the PyAnnote model license on Hugging Face.
 - **Models consuming too much RAM when idle**: Set `MODEL_IDLE_TIMEOUT=300` to automatically unload models after 5 minutes of inactivity. A deferred cleanup timer starts after the last task completes and is cancelled when new tasks arrive, preventing unnecessary model reloads.
-- **`OpenVINO sees only CPU ... The device node is not accessible`**: the container runs as a non-root user that is not in the host's render group. The log line names the group id. Uncomment `group_add` in the compose file, set `HOST_INTEL_RENDER_GID` to that id in `.env` and recreate the container. Until then vocal separation runs on the CPU.
+- **`OpenVINO sees only CPU ... The device node is not accessible`**: the container runs as a non-root user that is not in the group owning the device. The log line names the node and its group id. Until this is fixed vocal separation runs on the CPU. Add the group and recreate the container:
+  - Compose with an Intel overlay (`docker-compose.intel.yml`, `nvidia-intel`, `full`): the overlay already has `group_add`; set `HOST_INTEL_RENDER_GID` to the id in `.env`.
+  - The base `docker-compose.yml` alone: uncomment `group_add` in the Intel block and put the id there.
+  - `docker run`: recreate the container with `--group-add <id>`; `.env` is not read.
+  - The node is `/dev/accel/accel*` (NPU) and its group differs from the GPU's: keep `HOST_INTEL_RENDER_GID` as it is and add the NPU's id as a second `group_add` entry, or a second `--group-add`. Replacing the first would take the GPU away.
 - **Out of memory or hangs during long movie transcription/vocal separation**: Ensure chunked processing is enabled. Check that `INTEL_ASR_CHUNK_DURATION` (default `300` seconds) and `UVR_CHUNK_DURATION` (default `600` seconds) are configured in your environment.
 - **Optimization**: Check `docs/TUNING.md` for performance profiles.
 

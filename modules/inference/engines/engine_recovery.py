@@ -16,7 +16,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from modules.inference.engines.worker_errors import WorkerDied, fresh_worker_may_help
+from modules.inference.engines.worker_errors import WorkerDied, faulty_generation, fresh_worker_may_help
 from modules.monitoring import handled
 
 logger = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ def _on_fresh_worker(engine: Any, error: Exception) -> bool:
     logger.warning("[Isolated] %s failed (%s); retrying on a fresh worker.", engine.engine_type, _brief(error))
     if isinstance(error, WorkerDied):
         _release_idle_separators()
-    engine.restart()
+    engine.restart(failed=faulty_generation(error))
     return True
 
 
@@ -57,7 +57,7 @@ def _on_cpu(engine: Any, error: Exception) -> bool:
         engine.unit["id"],
         _brief(error),
     )
-    engine.restart(on_cpu=True)
+    engine.restart(failed=faulty_generation(error), on_cpu=True)
     return True
 
 

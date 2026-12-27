@@ -67,3 +67,16 @@ def test_a_film_with_no_readable_sample_is_an_error(film):
     """The caller then listens to the whole file."""
     with _damaged(film, *OFFSETS), pytest.raises(RuntimeError, match="code 183"):
         language_detection._prepare_montage(film, OFFSETS)
+
+
+def test_only_the_samples_that_were_heard_are_counted(film, monkeypatch):
+    """The answer, the history and the dashboard show this number."""
+    monkeypatch.setattr(language_detection.config, "ENABLE_LD_PREPROCESSING", False)
+    manager = mock.MagicMock()
+    manager.model_lock_ctx.return_value.__enter__.return_value = (mock.Mock(), "CPU")
+    vote = {"detected_language": "ro", "confidence": 0.9, "all_probabilities": {"ro": 0.9}}
+    manager.run_batch_language_detection_direct.side_effect = lambda _model, path, _scans: [vote] * round(_seconds(path) / 30)
+    with _damaged(film, DAMAGED_AT):
+        result = language_detection._execute_batch_scan(film, OFFSETS, manager, len(OFFSETS))
+    assert result["language_code"] == "ro"
+    assert result["segments_processed"] == 3

@@ -20,6 +20,7 @@ from modules.inference.engines import inference_worker
 from modules.inference.pipeline import vad
 
 PLAN_ENV = "RECOVERY_TEST_PLAN"
+LOAD_FAULT = "fault on load"
 #: Seconds of audio in the file the tests decode; one segment and one region per second.
 FILE_SEC = 6
 FAULT = "Exception from src/inference/src/cpp/infer_request.cpp:224: [GPU] clFlush, error code: -5 CL_OUT_OF_RESOURCES"
@@ -88,8 +89,18 @@ def _read_wav(path: str):
         return np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16).astype(np.float32) / 32768
 
 
+def _fault_on_load(unit: dict) -> None:
+    """Break this load when it is the next scripted failure."""
+    state = plan(Path(os.environ[PLAN_ENV]))
+    if next(step for step in state if "device" not in step)["fail"] == LOAD_FAULT:
+        _next_failure(unit.get("asr_device", unit["id"]))
+        raise RuntimeError(FAULT)
+
+
 def _load(engine_type: str, model_id: str, unit: dict, env=None) -> str:
     del engine_type, model_id, env
+    if any(step["fail"] == LOAD_FAULT for step in plan(Path(os.environ[PLAN_ENV])) if "device" not in step):
+        _fault_on_load(unit)
     getattr(inference_worker, "_ENGINES")[unit["id"]] = ScriptedEngine(unit)
     return unit["id"]
 

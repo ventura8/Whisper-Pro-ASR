@@ -199,13 +199,16 @@ class IsolatedEngine(BaseASREngine):
         """Whether the engine can run the same weights on the CPU and is not doing so already."""
         return self.engine_type == "INTEL-WHISPER" and not self._on_cpu
 
-    def restart(self, *, on_cpu: bool = False) -> None:
+    def restart(self, *, failed: Optional[int] = None, on_cpu: bool = False) -> None:
         """Replace the worker this engine last used; the next request loads the model again.
+
+        ``failed`` names the worker that broke when that is known. It is a newer one than this
+        engine last used when the replacement itself broke while loading the model.
 
         ``on_cpu`` keeps the unit but runs the model on the CPU, until the pool next unloads it:
         long enough for the jobs already waiting, short enough that a recovered device returns.
         """
-        self._channel.recycle(self._generation)
+        self._channel.recycle(self._generation if failed is None else failed)
         self._on_cpu = self._on_cpu or on_cpu
 
     def _ensure_loaded(self) -> None:

@@ -17,6 +17,7 @@ from modules.inference.pipeline.preprocessing import isolated as isolated_prep
 from modules.inference.runtime import resumable_decode
 from tests.inference.recovery import worker
 
+_LIVE_TEXT = resumable_decode.model_segment_processing._update_live_srt_metadata
 ALL_LINES = [f"second {second}" for second in range(worker.FILE_SEC)]
 _UNITS = {
     "INTEL-WHISPER": {"id": "GPU.0", "type": "GPU", "name": "Intel GPU"},
@@ -142,3 +143,23 @@ def test_a_killed_worker_frees_the_idle_separation_model_first(start, audio, mon
     engine, _attempts = start("FASTER-WHISPER", "kill")
     _decode(engine, audio)
     assert released == [True]
+
+
+def test_a_replacement_that_breaks_while_loading_is_replaced_too(start, audio):
+    """The CPU try once ran in the very process that had reported the broken GPU context."""
+    engine, attempts = start("INTEL-WHISPER", "kill", worker.LOAD_FAULT)
+    assert [segment["text"] for segment in _decode(engine, audio)[0]] == ALL_LINES
+    assert [attempt["device"] for attempt in attempts()] == ["GPU.0", "GPU.0", "CPU"]
+    assert len({attempt["pid"] for attempt in attempts()}) == 3
+
+
+def test_the_live_text_continues_after_a_failure(start, audio, monkeypatch):
+    """The dashboard lost the lines before the failure and numbered the rest from 1."""
+    engine, _attempts = start("INTEL-WHISPER", "kill")
+    processing, shown = resumable_decode.model_segment_processing, []
+    monkeypatch.setattr(processing, "_update_live_srt_metadata", _LIVE_TEXT)
+    monkeypatch.setattr(processing.scheduler, "update_task_metadata", lambda **data: shown.append(data["live_text"]))
+    _decode(engine, audio)
+    blocks = shown[-1].strip().split("\n\n")
+    assert [block.splitlines()[0] for block in blocks] == [str(number) for number in range(1, worker.FILE_SEC + 1)]
+    assert [block.splitlines()[-1] for block in blocks] == ALL_LINES

@@ -271,7 +271,7 @@ def _step_run_inference(model_context, isolated_path, scans, perf):
         perf["samples_unclear"] = bool(results)
         return None
 
-    res = _format_detection_result(voting_details, scans)
+    res = _format_detection_result(voting_details, len(results))  # fewer than `scans` when the file is damaged
     # The montage already scatters `scans` short samples across the file and detects each
     # independently before voting collapses them to one answer -- this is a free look at
     # whether those samples actually agree. Disagreement is the cheap, always-computed

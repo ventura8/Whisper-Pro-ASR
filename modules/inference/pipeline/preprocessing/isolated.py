@@ -12,13 +12,17 @@ which is the whole point -- an OpenVINO GPU context and a CUDA context cannot co
 one interpreter, and neither can ROCm-torch and CUDA-torch.
 """
 
+import collections
+import contextlib
 import logging
 import threading
+import weakref
+from collections.abc import Iterator
 from typing import Any, Optional
 
 from modules.core import config_paths
 from modules.inference.engines import worker_channel, worker_runtime
-from modules.inference.engines.worker_errors import is_device_fault
+from modules.inference.engines.worker_errors import faulty_generation, fresh_worker_may_help, is_device_fault
 from modules.inference.pipeline import preprocessing_worker
 from modules.monitoring import handled
 
@@ -72,11 +76,33 @@ def shutdown_all() -> None:
         channel.shutdown()
 
 
+#: Separations under way per device type. The channel lock does not tell: it is free between
+#: loading the model and starting to separate, and while a separation is paused, when the worker
+#: holds the part already finished.
+_IN_USE: collections.Counter = collections.Counter()
+
+#: Every proxy, to be told when its worker is released: each caches what that worker had loaded.
+_PROXIES: weakref.WeakSet = weakref.WeakSet()
+
+#: Guards both, and is held across a release, so that a separation cannot start in the middle of one.
+_USE_LOCK = threading.Lock()
+
+
 def release_idle() -> None:
-    """Return the memory of every separation worker that is not separating anything."""
+    """Return the memory of every separation worker that no separation is using."""
     for device_type, channel in tuple(_CHANNELS.items()):
-        if channel.release_if_idle():
+        with _USE_LOCK:
+            released = not _IN_USE[device_type] and channel.release_if_idle()
+            if released:
+                _forget_worker(device_type)
+        if released:
             logger.info("[Isolated] Released the idle UVR %s worker", device_type)
+
+
+def _forget_worker(device_type: str) -> None:
+    for proxy in _PROXIES:
+        if proxy.device_type == device_type:
+            proxy.forget_worker()
 
 
 class _SeparatorProbe:
@@ -120,6 +146,8 @@ class IsolatedPreprocessor:
         #: Snapshot of the worker's model state; see the `separator` property for why
         #: this is cached rather than fetched on demand.
         self._state_cache: dict[str, Any] = {"loaded": False, "providers": []}
+        with _USE_LOCK:
+            _PROXIES.add(self)
 
     # --- properties the runtime reads ------------------------------------------
 
@@ -170,6 +198,22 @@ class IsolatedPreprocessor:
         if not self._state_cache.get("loaded"):
             return None
         return _SeparatorProbe(self._state_cache.get("providers", []))
+
+    def forget_worker(self) -> None:
+        """Drop what this proxy knows of a worker that is gone. Asks nothing of the channel."""
+        self._handle = None
+        self._state_cache = {"loaded": False, "providers": []}
+
+    @contextlib.contextmanager
+    def in_use(self) -> Iterator[None]:
+        """Keep the worker from being released as idle, also between calls and while paused."""
+        with _USE_LOCK:
+            _IN_USE[self._device_type] += 1
+        try:
+            yield
+        finally:
+            with _USE_LOCK:
+                _IN_USE[self._device_type] -= 1
 
     def refresh_state(self) -> None:
         """Pull the worker's model state into the cache. Never call while streaming."""
@@ -223,24 +267,24 @@ class IsolatedPreprocessor:
         but everything it runs afterwards fails too, so it is replaced like a dead one. The
         second attempt finishes on the CPU if the device fails again.
         """
-        generation = self._channel.generation()
-        try:
-            return self._separate_once(audio_path, force, yield_cb, stage, cpu_on_fault=False)
-        except worker_channel.WorkerError as exc:
-            self._replace_worker(exc, generation)
-            return self._separate_once(audio_path, force, yield_cb, stage, cpu_on_fault=True)
+        with self.in_use():
+            try:
+                return self._separate_once(audio_path, force, yield_cb, stage, cpu_on_fault=False)
+            except worker_channel.WorkerError as exc:
+                self._replace_worker(exc)
+                return self._separate_once(audio_path, force, yield_cb, stage, cpu_on_fault=True)
 
-    def _replace_worker(self, exc: worker_channel.WorkerError, generation: int) -> None:
+    def _replace_worker(self, exc: worker_channel.WorkerError) -> None:
         """Make way for a fresh worker, or re-raise a failure a fresh worker would only repeat."""
         device_fault = is_device_fault(exc)
-        if isinstance(exc, worker_channel.WorkerReportedError) and not device_fault:
+        if isinstance(exc, worker_channel.WorkerReportedError) and not fresh_worker_may_help(exc):
             raise exc
         handled.record("uvr.device_retry" if device_fault else "uvr.worker_retry", exc)
         logger.warning("[Isolated] UVR %s worker failed (%s); retrying once on a fresh worker.", self._device_type, exc)
-        if device_fault:
+        generation = faulty_generation(exc)
+        if generation is not None:
             self._channel.recycle(generation)
-        self._handle = None
-        self._state_cache = {"loaded": False, "providers": []}
+        self.forget_worker()
 
     def _separate_once(self, audio_path, force, yield_cb, stage, *, cpu_on_fault):
         """One separation attempt against the current worker."""
@@ -278,5 +322,4 @@ class IsolatedPreprocessor:
             # A dead worker already released everything this call would have freed.
             logger.info("[Isolated] UVR unload skipped for %s: %s", self._device_id, exc)
         finally:
-            self._handle = None
-            self._state_cache = {"loaded": False, "providers": []}
+            self.forget_worker()

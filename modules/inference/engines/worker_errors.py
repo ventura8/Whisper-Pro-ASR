@@ -6,6 +6,9 @@ from __future__ import annotations
 class WorkerError(RuntimeError):
     """Raised when an isolated worker reports a failure, dies, or times out."""
 
+    #: The generation of the worker that reported the failure; None when that worker is already gone.
+    generation: int | None = None
+
 
 class WorkerAborted(WorkerError):
     """The native runtime terminated the worker with SIGABRT."""
@@ -61,14 +64,28 @@ _DEVICE_FAULTS = (
     "ZE_RESULT_ERROR_DEVICE_LOST",
 )
 
-#: The worker was replaced between another unit's generation check and its request.
-_STALE_HANDLE = "No engine loaded for handle"
+#: The worker was replaced between a caller's load or generation check and its request.
+_STALE_HANDLES = ("No engine loaded for handle", "No preprocessor loaded for handle")
 
 
 def is_device_fault(error: BaseException) -> bool:
     """Whether ``error`` means the accelerator's context is broken, not that the request was bad."""
     text = str(error)
     return any(marker in text for marker in _DEVICE_FAULTS)
+
+
+def faulty_generation(error: BaseException) -> int | None:
+    """The generation to retire for ``error``: only a worker with a broken device context has to go.
+
+    Taken from the failure, not from what the caller last loaded: the worker may have been
+    replaced since, and then the replacement is the broken one.
+    """
+    return getattr(error, "generation", None) if is_device_fault(error) else None
+
+
+def _is_stale_handle(error: BaseException) -> bool:
+    text = str(error)
+    return any(marker in text for marker in _STALE_HANDLES)
 
 
 def fresh_worker_may_help(error: BaseException) -> bool:
@@ -78,4 +95,4 @@ def fresh_worker_may_help(error: BaseException) -> bool:
     """
     if isinstance(error, (WorkerDied, WorkerTimedOut)):
         return True
-    return isinstance(error, WorkerReportedError) and (is_device_fault(error) or _STALE_HANDLE in str(error))
+    return isinstance(error, WorkerReportedError) and (is_device_fault(error) or _is_stale_handle(error))

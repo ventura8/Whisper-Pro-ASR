@@ -405,6 +405,11 @@ class WorkerChannel:
             died = narrowed(self._error_cls, WorkerDied)
             raise died(f"{self._log_tag} died during '{cmd}' ({detail}){suffix}: {exc or 'pipe closed'}") from exc
 
+    def _reported(self, message: dict[str, Any]) -> WorkerError:
+        error = self._reported_error_cls(message.get("error", f"Unknown {self._log_tag} worker error"))
+        error.generation = self._state["generation"]
+        return error
+
     def _collect_handled(self, message: Any) -> None:
         """Buffer diagnostics even on discarded ticks. Delivery waits for lock release."""
         if isinstance(message, dict):
@@ -427,7 +432,7 @@ class WorkerChannel:
             self._send_request(cmd, args, stream=False)
             response = self._receive(cmd)
             if not response.get("ok"):
-                error = self._reported_error_cls(response.get("error", f"Unknown {self._log_tag} worker error"))
+                error = self._reported(response)
                 if frames := response.get("_load_frames"):
                     # Exception notes reach traceback logging and the SDK without
                     # changing str(error), which also feeds the dashboard.
@@ -476,7 +481,7 @@ class WorkerChannel:
                         # seconds and was then killed -- so one handler error cost a full
                         # model reload on top of the error itself.
                         completed = True
-                        raise self._reported_error_cls(message.get("error", f"Unknown {self._log_tag} worker error"))
+                        raise self._reported(message)
                     yield message
             finally:
                 if not completed:

@@ -38,6 +38,7 @@ correctly handles aliased imports and ignores string literals/comments.
 - Paused tasks transition their status to `"queued"` with a `"Paused for Priority Task"` stage.
 - Priority tasks can execute in parallel across multiple available/borrowed hardware units.
 - ASR preprocessing must expose cooperative checkpoints during HQ-prep FFmpeg progress so long preparation windows do not block detect-language preemption.
+- Release a separation worker only through `isolated.release_idle()`. A free channel lock does not mean idle: it is free between load and stream, and while a separation is paused. `IsolatedPreprocessor.in_use()` marks both.
 - A separation interrupted in the isolated worker continues from its finished steps and chunks (`separation_progress`). Keep both rules: the result has the same samples as an uninterrupted one, and a resumed attempt adds work before it can be paused again (`tests/inference/pipeline/test_separation_progress.py`).
 - On completion, the targeted unit's `unit_sync[unit_id]["resume_event"]` is fired to resume the paused pipeline exactly where it yielded.
 - Never stop at a segment whose `more_ready` is True (`engines.base.decoded_together`): the rest of that decode is in hand, and dropping it lets steady priority traffic starve a job to one segment per decode. A new engine that decodes in batches must wrap each batch in `decoded_together`.

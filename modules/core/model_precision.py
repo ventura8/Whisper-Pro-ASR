@@ -223,9 +223,13 @@ def _own_repo(model_path: str) -> str | None:
 
 
 def repo_to_restore(model_path: str) -> str | None:
-    """The export to fetch again: ours, on disk, and damaged. None when the directory is to be left alone."""
+    """The export to fetch again: ours, and damaged or missing. None when the directory is to be left alone.
+
+    Missing counts: a worker that died between removing it and downloading it again leaves nothing
+    behind, and only a restart of the whole service would have fetched it.
+    """
     repo = _own_repo(model_path)
-    if repo is None or not os.path.isdir(model_path):
+    if repo is None:
         return None
     return None if model_provisioning.ov_validator(repo)(model_path) else repo
 

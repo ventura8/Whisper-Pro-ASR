@@ -77,6 +77,11 @@ def separate(preprocessor, audio_path: str, *, force: bool, stage: str, preempti
     """
     if getattr(preprocessor, "yield_may_block", True):
         return preprocessor.preprocess_audio(audio_path, force=force, yield_cb=preemption_check, stage=stage)
+    with preprocessor.in_use():
+        return _separate_with_pauses(preprocessor, audio_path, force=force, stage=stage, preemption_check=preemption_check)
+
+
+def _separate_with_pauses(preprocessor, audio_path: str, *, force: bool, stage: str, preemption_check) -> str:
     while True:
         try:
             return preprocessor.preprocess_audio(audio_path, force=force, yield_cb=_abandon_if_pause_pending, stage=stage)
@@ -129,7 +134,7 @@ class _Decode:
             opened = _transcribed(self._model, self._path, self._call, self._remaining, info=self.info, tail=self._tail)
             with opened as (segments, call_info):
                 self.info = self.info or call_info
-                paused = _consume(segments, self.info, consume, progress_window, part)[1]
+                paused = _consume(segments, self.info, consume, progress_window, kept=part, earlier=self.results)[1]
         finally:
             self.results.extend(part)
         self._remaining = _pause(segments, consume, **self._context()) if paused else []
@@ -165,7 +170,7 @@ def _transcribed(model, processed_path: str, call: dict, remaining: list | None,
         yield opened
 
 
-def _consume(segments, info, consume: dict, progress_window, kept: list) -> tuple:
+def _consume(segments, info, consume: dict, progress_window, *, kept: list, earlier: list) -> tuple:
     return model_segment_processing.consume_until_pause(
         segments,
         info,
@@ -174,6 +179,7 @@ def _consume(segments, info, consume: dict, progress_window, kept: list) -> tupl
         pause_pending=consume.get("pause_pending") or (lambda: False),
         progress_window=progress_window,
         kept=kept,
+        earlier=earlier,
     )
 
 

@@ -354,6 +354,10 @@ def test_only_a_system_without_directory_sync_is_excused(state, monkeypatch, cod
         io_utils._sync_directory(str(state))
 
 
+def _saved_ids(state):
+    return {task["task_id"] for task in json.loads((state / "task_history.json").read_text(encoding="utf-8"))}
+
+
 def test_tasks_that_finish_together_are_all_saved(state, caplog):
     """v1.6.4 let two saves share one temporary file: the second found it gone, and its task was not saved."""
     start = threading.Barrier(8)
@@ -369,6 +373,5 @@ def test_tasks_that_finish_together_are_all_saved(state, caplog):
         thread.start()
     for thread in workers:
         thread.join()
-    saved = {task["task_id"] for task in json.loads((state / "task_history.json").read_text(encoding="utf-8"))}
-    assert saved == {f"{worker}-{number}" for worker in range(8) for number in range(10)}
+    assert _saved_ids(state) == {f"{index // 10}-{index % 10}" for index in range(80)}
     assert "SSD Sync Failed" not in caplog.text
