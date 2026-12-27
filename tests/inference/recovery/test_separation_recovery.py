@@ -156,6 +156,24 @@ def test_a_paused_separation_keeps_its_worker(healthy, monkeypatch):
     assert not channel.is_running(), "and gives it back once it is done"
 
 
+def test_a_paused_separation_starts_over_when_its_worker_was_replaced(healthy, monkeypatch):
+    """Another request's device fault retires the process that held the finished steps."""
+    prep, channel = healthy
+    channel.call("configure", chunks=8, delay=0.2)
+    pauses = iter([True])
+    monkeypatch.setattr(resumable_decode, "preemption_pending", lambda: next(pauses, False))
+    monkeypatch.setattr(isolated, "_yield_if_allowed", lambda _event, yield_cb: yield_cb())
+    replaced = []
+
+    def another_request_hits_a_fault():
+        replaced.append(channel.generation())
+        channel.recycle(replaced[0])
+
+    vocals = resumable_decode.separate(prep, "/tmp/film.wav", force=True, stage="LD Prep", preemption_check=another_request_hits_a_fault)
+    assert vocals == "/tmp/film.wav.vocals.wav"
+    assert channel.generation() == replaced[0] + 1
+
+
 def test_a_released_model_is_no_longer_reported_as_loaded(healthy):
     """The dashboard reads it as memory in use."""
     prep, _channel = healthy

@@ -218,7 +218,7 @@ Set `NVIDIA_VISIBLE_DEVICES` in `.env` if you need to target specific GPUs (for 
 **Intel Docker access note**: Intel GPU/NPU inference requires device nodes inside the container. The base `docker-compose.yml` passes none; the Intel overlays do:
 
 - Linux Intel hosts: start with `-f docker-compose.yml -f docker-compose.intel.yml` (or `nvidia-intel`, `full`) and set `HOST_INTEL_RENDER_GID` in `.env` (`stat -c '%g' /dev/dri/renderD* | head -n 1`; the overlays assume 990 without it). For an NPU add `docker-compose.intel-npu.yml`.
-- Windows 11 / WSL2 Intel hosts: add `-f docker-compose.wsl.yml`, which passes `/dev/dxg` and the WSL driver folder. Add the Intel overlays as well only when WSL exposes `/dev/dri` or `/dev/accel`; Docker refuses to start with a device that does not exist.
+- Windows 11 / WSL2 Intel hosts: add `-f docker-compose.wsl.yml`, which passes `/dev/dxg` and the WSL driver folder. To build an Intel target without an Intel overlay, also set `RUNTIME_BASE` in `.env` to the value in `docker-compose.intel.yml`: the base file defaults to plain Ubuntu, which has no OpenVINO runtime. Add the Intel overlays as well only when WSL exposes `/dev/dri` or `/dev/accel`; Docker refuses to start with a device that does not exist.
 
 **Intel telemetry container-access note (Ubuntu 24.04)**: Hardware telemetry tools need additional low-level visibility beyond device-node passthrough.
 

@@ -30,10 +30,11 @@ def _film(tmp_path):
 
 def _damaged(film, *offsets):
     """ffmpeg failing whenever a command reads ``film`` at one of ``offsets``."""
+    damaged = {str(offset) for offset in offsets}
 
     def run(command, **kwargs):
         starts = [command[i + 1] for i, part in enumerate(command) if part == "-ss"]
-        if film in command and {str(offset) for offset in offsets} & set(starts):
+        if film in command and damaged & set(starts):
             return process_exec.CommandResult(183, "", "Invalid data found when processing input")
         return _RUN(command, **kwargs)
 
