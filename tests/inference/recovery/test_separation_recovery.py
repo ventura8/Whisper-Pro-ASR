@@ -92,6 +92,26 @@ def test_a_resumed_separation_does_not_replace_the_worker_again(channel, tmp_pat
     assert channel.generation() == 2, "the next file may try a fresh worker"
 
 
+def test_a_pause_during_the_retry_does_not_earn_another_worker(channel, tmp_path, monkeypatch):
+    """The fresh worker counts as used although its attempt never finished."""
+    monkeypatch.setenv(_FAULTS_ENV, "9")
+    monkeypatch.setattr(isolated.IsolatedPreprocessor, "_worker_env", lambda _self: {})
+    stream, cpu_allowed, pauses = channel.stream, [], []
+
+    def paused_on_the_second_attempt(cmd, **kwargs):
+        cpu_allowed.append(kwargs["cpu_on_fault"])
+        if len(cpu_allowed) == 2:
+            raise resumable_decode._PausePending
+        return stream(cmd, **kwargs)
+
+    monkeypatch.setattr(channel, "stream", paused_on_the_second_attempt)
+    film = str(tmp_path / "film.wav")
+    prep = isolated.IsolatedPreprocessor(UNIT)
+    result = resumable_decode.separate(prep, film, force=True, stage="UVR", preemption_check=lambda: pauses.append(1))
+    assert result.startswith(f"{film}.CPU.")
+    assert (cpu_allowed, len(pauses), channel.generation()) == ([False, True, True], 1, 1)
+
+
 def test_in_process_separation_falls_back_to_the_cpu(tmp_path, monkeypatch):
     """There is no worker to replace on older Intel GPUs, which run UVR in this process."""
     monkeypatch.setenv(_FAULTS_ENV, "1")
