@@ -49,7 +49,8 @@ def test_every_export_has_its_own_directory():
     assert openvino_models.model_dir("/cache/ov", "large-v3") == "/cache/ov"
     assert openvino_models.model_dir("/cache/ov", "small") == "/cache/ov-whisper-small-fp16-ov"
     custom = openvino_models.model_dir("/cache/ov", "someone/../whisper")
-    assert custom.startswith("/cache/ov-repo-") and ".." not in custom
+    assert custom.startswith("/cache/ov-repo-")
+    assert ".." not in custom
     assert openvino_models.model_dir("/cache/ov", "/models/mine") == "/models/mine"
 
 
