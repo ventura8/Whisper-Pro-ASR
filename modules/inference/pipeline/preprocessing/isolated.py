@@ -14,6 +14,7 @@ one interpreter, and neither can ROCm-torch and CUDA-torch.
 
 import collections
 import contextlib
+import contextvars
 import logging
 import threading
 import weakref
@@ -86,6 +87,26 @@ _PROXIES: weakref.WeakSet = weakref.WeakSet()
 
 #: Guards both, and is held across a release, so that a separation cannot start in the middle of one.
 _USE_LOCK = threading.Lock()
+
+
+#: What the separation running in this context has been through. It outlives a pause, after which
+#: ``preprocess_audio`` is called again for the same audio.
+_SEPARATION: contextvars.ContextVar[Optional[dict[str, bool]]] = contextvars.ContextVar("uvr_separation", default=None)
+
+
+@contextlib.contextmanager
+def _one_separation() -> Iterator[dict[str, bool]]:
+    """The record of the separation under way; the outermost claim starts it and ends it."""
+    current = _SEPARATION.get()
+    if current is not None:
+        yield current
+        return
+    started = {"worker_replaced": False}
+    token = _SEPARATION.set(started)
+    try:
+        yield started
+    finally:
+        _SEPARATION.reset(token)
 
 
 def release_idle() -> None:
@@ -205,12 +226,16 @@ class IsolatedPreprocessor:
         self._state_cache = {"loaded": False, "providers": []}
 
     @contextlib.contextmanager
-    def in_use(self) -> Iterator[None]:
-        """Keep the worker from being released as idle, also between calls and while paused."""
+    def in_use(self) -> Iterator[dict[str, bool]]:
+        """Keep the worker from being released as idle, also between calls and while paused.
+
+        Yields the record of this separation, which nested claims share.
+        """
         with _USE_LOCK:
             _IN_USE[self._device_type] += 1
         try:
-            yield
+            with _one_separation() as separation:
+                yield separation
         finally:
             with _USE_LOCK:
                 _IN_USE[self._device_type] -= 1
@@ -266,12 +291,17 @@ class IsolatedPreprocessor:
         broken GPU context (``CL_OUT_OF_RESOURCES``): the worker is healthy enough to say so,
         but everything it runs afterwards fails too, so it is replaced like a dead one. The
         second attempt finishes on the CPU if the device fails again.
+
+        A separation that resumes after a pause remembers that it had its fresh worker: replacing
+        another for the same fault would cost every other paused separation its finished part.
+        A worker that dies is still replaced.
         """
-        with self.in_use():
+        with self.in_use() as separation:
             try:
-                return self._separate_once(audio_path, force, yield_cb, stage, cpu_on_fault=False)
+                return self._separate_once(audio_path, force, yield_cb, stage, cpu_on_fault=separation["worker_replaced"])
             except worker_channel.WorkerError as exc:
                 self._replace_worker(exc)
+                separation["worker_replaced"] = True
                 return self._separate_once(audio_path, force, yield_cb, stage, cpu_on_fault=True)
 
     def _replace_worker(self, exc: worker_channel.WorkerError) -> None:

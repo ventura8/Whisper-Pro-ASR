@@ -193,7 +193,7 @@ Optional timezone overrides for `docker-compose.yml` can be set via a local `.en
 TZ=America/New_York
 ```
 
-This controls the container timezone (`TZ`) without editing compose YAML. The default compose runtime keeps a non-root identity example in `docker-compose.yml`; Linux Intel hosts should also set `HOST_INTEL_RENDER_GID` in `.env` (derive via `stat -c '%g' /dev/dri/renderD128`, or `stat -c '%g' /dev/dri/renderD* | head -n 1` if multiple render nodes exist) so `group_add: ["${HOST_INTEL_RENDER_GID:?...}"]` matches their host's actual render group when their render/accel nodes require it — there is no silent numeric default.
+This controls the container timezone (`TZ`) without editing compose YAML. The default compose runtime keeps a non-root identity example in `docker-compose.yml`; Linux Intel hosts should also set `HOST_INTEL_RENDER_GID` in `.env` (derive via `stat -c '%g' /dev/dri/renderD128`, or `stat -c '%g' /dev/dri/renderD* | head -n 1` if multiple render nodes exist) so that the `group_add` of the Intel overlays matches the group that owns the device on that host. Without it the overlays assume 990.
 
 Before starting, ensure local bind-mount directories exist:
 
@@ -217,8 +217,8 @@ Set `NVIDIA_VISIBLE_DEVICES` in `.env` if you need to target specific GPUs (for 
 
 **Intel Docker access note**: Intel GPU/NPU inference requires device nodes inside the container. The base `docker-compose.yml` passes none; the Intel overlays do:
 
-- Linux Intel hosts: start with `-f docker-compose.yml -f docker-compose.intel.yml` (or `nvidia-intel`, `full`) and set `HOST_INTEL_RENDER_GID` in `.env` (`stat -c '%g' /dev/dri/renderD* | head -n 1`; the overlays assume 990 without it). For an NPU add `docker-compose.intel-npu.yml`.
-- Windows 11 / WSL2 Intel hosts: add `-f docker-compose.wsl.yml`, which passes `/dev/dxg` and the WSL driver folder. To build an Intel target without an Intel overlay, also set `RUNTIME_BASE` in `.env` to the value in `docker-compose.intel.yml`: the base file defaults to plain Ubuntu, which has no OpenVINO runtime. Add the Intel overlays as well only when WSL exposes `/dev/dri` or `/dev/accel`; Docker refuses to start with a device that does not exist.
+- Linux Intel hosts: start with `-f docker-compose.yml -f docker-compose.intel.yml` (or `nvidia-intel`, `full`) and set `HOST_INTEL_RENDER_GID` in `.env` (`stat -c '%g' /dev/dri/renderD* | head -n 1`; `scripts/audit_hardware.sh --env` writes it for you). The overlays do not check it: without it they assume 990, and on a host with another id the container starts but cannot open the device. For an NPU add `docker-compose.intel-npu.yml`.
+- Windows 11 / WSL2 Intel hosts: add `-f docker-compose.wsl.yml`, which passes `/dev/dxg` and the WSL driver folder. To build `BUILD_TARGET=intel` without an Intel overlay, also set `RUNTIME_BASE` in `.env` to the value in `docker-compose.intel.yml`: the base file defaults to plain Ubuntu, which has no OpenVINO runtime. A machine with an NVIDIA card as well and no `/dev/dri` should use the `nvidia` target: `-f docker-compose.yml -f docker-compose.nvidia.yml -f docker-compose.wsl.yml`. Add the Intel overlays as well only when WSL exposes `/dev/dri` or `/dev/accel`; Docker refuses to start with a device that does not exist.
 
 **Intel telemetry container-access note (Ubuntu 24.04)**: Hardware telemetry tools need additional low-level visibility beyond device-node passthrough.
 

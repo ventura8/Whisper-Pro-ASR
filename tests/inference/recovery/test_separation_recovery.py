@@ -78,6 +78,20 @@ def test_a_broken_context_is_replaced_then_left_for_the_cpu(channel, tmp_path, m
     assert channel.generation() == 1
 
 
+def test_a_resumed_separation_does_not_replace_the_worker_again(channel, tmp_path, monkeypatch):
+    """After a pause the same audio is asked for again, and the GPU is still broken."""
+    monkeypatch.setenv(_FAULTS_ENV, "9")
+    monkeypatch.setattr(isolated.IsolatedPreprocessor, "_worker_env", lambda _self: {})
+    prep = isolated.IsolatedPreprocessor(UNIT)
+    film = str(tmp_path / "film.wav")
+    with prep.in_use():
+        before_the_pause = prep.preprocess_audio(film, force=True)
+        assert prep.preprocess_audio(film, force=True) == before_the_pause, "the CPU, in the same process"
+    assert channel.generation() == 1
+    prep.preprocess_audio(film, force=True)
+    assert channel.generation() == 2, "the next file may try a fresh worker"
+
+
 def test_in_process_separation_falls_back_to_the_cpu(tmp_path, monkeypatch):
     """There is no worker to replace on older Intel GPUs, which run UVR in this process."""
     monkeypatch.setenv(_FAULTS_ENV, "1")
