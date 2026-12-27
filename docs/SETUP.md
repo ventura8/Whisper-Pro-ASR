@@ -215,22 +215,22 @@ docker compose up -d --build --force-recreate
 
 Set `NVIDIA_VISIBLE_DEVICES` in `.env` if you need to target specific GPUs (for example `NVIDIA_VISIBLE_DEVICES=0`).
 
-**Intel Docker access note**: Intel GPU/NPU inference requires device nodes inside the container. The shipped `docker-compose.yml` now documents separate Linux and Windows/WSL2 Intel snippets:
+**Intel Docker access note**: Intel GPU/NPU inference requires device nodes inside the container. The base `docker-compose.yml` passes none; the Intel overlays do:
 
-- Linux Intel hosts: uncomment `group_add: ["${HOST_INTEL_RENDER_GID:?...}"]` (set `HOST_INTEL_RENDER_GID` in `.env` via `stat -c '%g' /dev/dri/renderD* | head -n 1`; no silent default) plus `/dev/dri:/dev/dri` and `/dev/accel:/dev/accel`.
-- Windows 11 / WSL2 Intel hosts: uncomment `/dev/dxg:/dev/dxg`, and also `/dev/dri:/dev/dri` and `/dev/accel:/dev/accel` when WSL exposes them.
+- Linux Intel hosts: start with `-f docker-compose.yml -f docker-compose.intel.yml` (or `nvidia-intel`, `full`) and set `HOST_INTEL_RENDER_GID` in `.env` (`stat -c '%g' /dev/dri/renderD* | head -n 1`; the overlays assume 990 without it). For an NPU add `docker-compose.intel-npu.yml`.
+- Windows 11 / WSL2 Intel hosts: add `-f docker-compose.wsl.yml`, which passes `/dev/dxg` and the WSL driver folder. Add the Intel overlays as well only when WSL exposes `/dev/dri` or `/dev/accel`; Docker refuses to start with a device that does not exist.
 
 **Intel telemetry container-access note (Ubuntu 24.04)**: Hardware telemetry tools need additional low-level visibility beyond device-node passthrough.
 
 - `intel_gpu_top` requires Intel DRM access plus performance-counter capability (`PERFMON` preferred; `SYS_ADMIN` fallback for older runtimes).
-- The Windows/WSL2 Intel snippet in `docker-compose.yml` also documents `pid: host`, `privileged: true`, and relaxed seccomp/capability settings to improve PMU/sysfs compatibility when telemetry or OpenVINO enumeration is blocked by container isolation.
+- The shipped Compose files do not grant that capability. When container isolation blocks telemetry, add it in your own override file (`cap_add: [PERFMON]`), or use the `docker run` flags below.
 - NPU busy-time telemetry requires read-only sysfs visibility so `npu_busy_time` or `npu_busy_time_us` counters are visible from inside the container.
 - No extra host package installs are required. Intel telemetry CLI tooling is bundled automatically in the container image, with runtime fallback to sysfs-delta probing when optional tools are unavailable.
 
-**Intel launch note**: After uncommenting the relevant Intel block in `docker-compose.yml`, launch normally:
+**Intel launch note**: Name the overlays on every launch, for example on a Linux Intel host:
 
 ```bash
-docker compose up -d --build --force-recreate
+docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d --build --force-recreate
 ```
 
 For Linux Intel hosts, prefer `/dev/dri:/dev/dri` and `/dev/accel:/dev/accel` directory mappings instead of a single `/dev/accel/accel0` node so multi-GPU and multi-NPU systems stay visible to runtime discovery.
@@ -816,7 +816,7 @@ This command must produce no output. Any reported block means complexity rank `B
 - **Models consuming too much RAM when idle**: Set `MODEL_IDLE_TIMEOUT=300` to automatically unload models after 5 minutes of inactivity. A deferred cleanup timer starts after the last task completes and is cancelled when new tasks arrive, preventing unnecessary model reloads.
 - **`OpenVINO sees only CPU ... The device node is not accessible`**: the container runs as a non-root user that is not in the group owning the device. The log line names the node and its group id. Until this is fixed vocal separation runs on the CPU. Add the group and recreate the container:
   - Compose with an Intel overlay (`docker-compose.intel.yml`, `nvidia-intel`, `full`): the overlay already has `group_add`; set `HOST_INTEL_RENDER_GID` to the id in `.env`.
-  - The base `docker-compose.yml` alone: uncomment `group_add` in the Intel block and put the id there.
+  - The base `docker-compose.yml` alone passes no Intel device or group to the container: add the overlay, `docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d`, and set the id in `.env` as above.
   - `docker run`: recreate the container with `--group-add <id>`; `.env` is not read.
   - The node is `/dev/accel/accel*` (NPU) and its group differs from the GPU's: keep `HOST_INTEL_RENDER_GID` as it is and add the NPU's id as a second `group_add` entry, or a second `--group-add`. Replacing the first would take the GPU away.
 - **Out of memory or hangs during long movie transcription/vocal separation**: Ensure chunked processing is enabled. Check that `INTEL_ASR_CHUNK_DURATION` (default `300` seconds) and `UVR_CHUNK_DURATION` (default `600` seconds) are configured in your environment.
