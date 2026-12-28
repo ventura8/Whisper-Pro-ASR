@@ -6,6 +6,8 @@ uploaded audio_file content."""
 import json
 from unittest import mock
 
+import pytest
+
 from modules.core import utils_helpers
 
 _probe_streams_and_packets = getattr(utils_helpers, "_probe_streams_and_packets")
@@ -16,9 +18,9 @@ _delay_filter_for_ms = getattr(utils_helpers, "_delay_filter_for_ms")
 _build_ffmpeg_standardization_cmd = getattr(utils_helpers, "_build_ffmpeg_standardization_cmd")
 
 
-def _probe_json(streams=None, packets=None) -> str:
-    """Build a fake ffprobe -of json response string for the given streams/packets."""
-    return json.dumps({"streams": streams or [], "packets": packets or []})
+def _probe_json(streams=None, packets=None, container=None) -> str:
+    """Build a fake ffprobe -of json response string for the given streams/packets/container."""
+    return json.dumps({"streams": streams or [], "packets": packets or [], "format": container or {}})
 
 
 def test_probe_streams_and_packets_parses_json():
@@ -175,6 +177,28 @@ def test_build_stream_alignment_directives_within_threshold_no_filter():
         stream_index, delay_filter = utils_helpers.build_stream_alignment_directives("movie.mkv", "en")
     assert stream_index == 1
     assert delay_filter is None
+
+
+@pytest.mark.parametrize(
+    ("start_time", "expected"),
+    [
+        ("0.000000", "adelay=7203500:all=1"),
+        ("7200.5", "adelay=3000:all=1"),
+        ("7203.5", None),
+        ("7203.521", "atrim=start=0.021,asetpts=PTS-STARTPTS"),
+        ("N/A", "adelay=7203500:all=1"),
+        (None, "adelay=7203500:all=1"),
+    ],
+)
+def test_build_stream_alignment_directives_counts_the_delay_from_the_container_start(start_time, expected):
+    """Only audio that starts later than the file itself is delayed. An unknown start counts as zero."""
+    fake_output = _probe_json(
+        streams=[{"index": 1}],
+        packets=[{"stream_index": 1, "pts_time": "7203.5"}],
+        container={"start_time": start_time},
+    )
+    with mock.patch("modules.core.process_exec.check_output_text", return_value=fake_output):
+        assert utils_helpers.build_stream_alignment_directives("movie.ts", None) == (None, expected)
 
 
 def test_build_stream_alignment_directives_no_pts_data_returns_stream_index_only():

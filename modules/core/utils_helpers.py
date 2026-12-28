@@ -134,10 +134,10 @@ def _build_ffmpeg_standardization_cmd(
 
 
 def _probe_streams_and_packets(source_path: str) -> dict:
-    """Single ffprobe call returning both audio-stream metadata (index + language tag)
-    and the first ~30s of audio packet PTS data, mirroring real Bazarr's own combined
-    ffprobe invocation. Returns {} on any failure -- callers must treat that as "no
-    alignment data available" and fall back to today's unmodified behavior."""
+    """Single ffprobe call returning audio-stream metadata (index + language tag), the
+    first ~30s of audio packet PTS data and the container's start time, mirroring real
+    Bazarr's own combined ffprobe invocation. Returns {} on any failure -- callers must
+    treat that as "no alignment data available" and fall back to today's unmodified behavior."""
     try:
         cmd = [
             "ffprobe",
@@ -148,7 +148,7 @@ def _probe_streams_and_packets(source_path: str) -> dict:
             "-read_intervals",
             "%+30",
             "-show_entries",
-            "stream=index:stream_tags=language:packet=stream_index,pts_time",
+            "stream=index:stream_tags=language:packet=stream_index,pts_time:format=start_time",
             "-of",
             "json",
             source_path,
@@ -202,6 +202,13 @@ def _first_packet_pts_for_stream(probe_result: dict, stream_index: int | None) -
     return _parse_pts(packet.get("pts_time")) if packet else None
 
 
+def _seconds_after_start(pts: float, probe_result: dict) -> float:
+    """``pts`` counted from the container's start time, as ffmpeg and Bazarr count it: a .ts clock starts at 1.4 s, or hours in."""
+    start = _parse_pts((probe_result.get("format") or {}).get("start_time")) or 0.0
+    # ffprobe gives microseconds, so rounding to them drops only what the subtraction adds.
+    return round(pts - start, 6)
+
+
 def _delay_filter_for_ms(delay_ms: int) -> str | None:
     """Mirrors Bazarr's encode_audio_stream(): positive delay (audio starts late) inserts
     silence via adelay; negative delay (audio starts early) trims the leading offset via
@@ -244,7 +251,7 @@ def build_stream_alignment_directives(source_path: str, target_language: str | N
         pts = _first_packet_pts_for_stream(probe_result, stream_index)
         if pts is None:
             return stream_index, None
-        delay_ms = int(pts * 1000)
+        delay_ms = int(_seconds_after_start(pts, probe_result) * 1000)
         return stream_index, _delay_filter_for_ms(delay_ms)
     except _ANY_EXCEPTION:
         return None, None
