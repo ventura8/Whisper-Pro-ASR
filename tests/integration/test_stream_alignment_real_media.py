@@ -245,3 +245,17 @@ def test_real_file_keeps_its_audio_where_the_picture_has_it(tmp_path, suffix, st
         assert _wav_rms(corrected, start_sec=3.1, duration_sec=1.5) > _SILENCE_RMS_THRESHOLD
     finally:
         os.remove(corrected)
+
+
+def test_real_mp3_keeps_its_whole_length(tmp_path):
+    """ffprobe says an .mp3 starts at 0.025 s, the encoder's padding. ffmpeg drops that itself, so nothing may be trimmed on top."""
+    song = str(tmp_path / "song.mp3")
+    _run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=2", "-c:a", "libmp3lame", song])
+
+    stream_index, delay_filter = utils.get_stream_alignment_directives(song, None)
+    converted = utils.convert_to_wav(song, stream_index=stream_index, delay_filter=delay_filter)
+    try:
+        with wave.open(converted, "rb") as wav_file:
+            assert wav_file.getnframes() / wav_file.getframerate() == pytest.approx(2.0, abs=0.002)
+    finally:
+        os.remove(converted)

@@ -185,7 +185,7 @@ def test_build_stream_alignment_directives_within_threshold_no_filter():
         ("0.000000", "adelay=7203500:all=1"),
         ("7200.5", "adelay=3000:all=1"),
         ("7203.5", None),
-        ("7203.521", "atrim=start=0.021,asetpts=PTS-STARTPTS"),
+        ("7203.521", None),
         ("N/A", "adelay=7203500:all=1"),
         (None, "adelay=7203500:all=1"),
     ],
@@ -199,6 +199,25 @@ def test_build_stream_alignment_directives_counts_the_delay_from_the_container_s
     )
     with mock.patch("modules.core.process_exec.check_output_text", return_value=fake_output):
         assert utils_helpers.build_stream_alignment_directives("movie.ts", None) == (None, expected)
+
+
+@pytest.mark.parametrize(
+    ("first_packet", "start_time", "expected"),
+    [
+        ("0.000000", "0.025057", None),
+        ("-0.025057", "0.025057", "atrim=start=0.025,asetpts=PTS-STARTPTS"),
+        ("-0.500000", "-0.500000", None),
+    ],
+)
+def test_build_stream_alignment_directives_start_time_never_adds_to_a_trim(first_packet, start_time, expected):
+    """A start time after the first packet, as in an .mp3, trims no more than the packet's own time does."""
+    fake_output = _probe_json(
+        streams=[{"index": 0}],
+        packets=[{"stream_index": 0, "pts_time": first_packet}],
+        container={"start_time": start_time},
+    )
+    with mock.patch("modules.core.process_exec.check_output_text", return_value=fake_output):
+        assert utils_helpers.build_stream_alignment_directives("song.mp3", None) == (None, expected)
 
 
 def test_build_stream_alignment_directives_no_pts_data_returns_stream_index_only():
