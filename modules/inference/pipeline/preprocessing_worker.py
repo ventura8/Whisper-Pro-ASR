@@ -126,7 +126,9 @@ def remove_intermediates(tracked: list, keep: tuple) -> None:
                 os.remove(path)
 
 
-def _separate(handle: str, audio_path: str, force: bool = False, stage: str = "Vocal Separation") -> Iterator[dict[str, Any]]:
+def _separate(
+    handle: str, audio_path: str, force: bool = False, stage: str = "Vocal Separation", cpu_on_fault: bool = True
+) -> Iterator[dict[str, Any]]:
     """Run separation on a thread, heartbeating so cancellation still works.
 
     Yields ``tick`` while the thread runs and finally ``result`` with the output path.
@@ -134,6 +136,9 @@ def _separate(handle: str, audio_path: str, force: bool = False, stage: str = "V
     joins the thread, so a cancelled request does not leave UVR running on the device.
     """
     manager = _get(handle)
+    # False while the parent still has a fresh worker to try: a broken GPU context stays
+    # broken for the life of this process, and the CPU is many times slower than a new one.
+    manager.raise_device_faults = not cpu_on_fault
     abort = threading.Event()
     outcome: dict[str, Any] = {}
     shared: dict[str, Any] = {}

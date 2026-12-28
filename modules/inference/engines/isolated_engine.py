@@ -18,10 +18,12 @@ import logging
 import os
 import threading
 from collections.abc import Iterator
+from itertools import islice
 from typing import Any, Optional
 
 from modules.inference.engines import inference_worker, worker_channel, worker_runtime
 from modules.inference.engines.base import BaseASREngine, InferenceInfo, SegmentWrapper
+from modules.inference.engines.engine_recovery import recovery_for
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +64,12 @@ def _skip_delivered(stream: Iterator[dict], count: int, expected: bytes) -> None
 #: generate() costs one failed request instead of the whole service.
 _CALL_TIMEOUT_SEC = float(os.environ.get("ASR_WORKER_CALL_TIMEOUT_SEC", "1800"))
 
+#: Detection answers once per window of at most 30 s, so silence means a hang long before the
+#: transcription limit does. With only that limit, one hung window held up a detect-language
+#: request, and the unit behind it, for half an hour.
+_DETECTION_TIMEOUT_SEC = 600.0
+_COMMAND_TIMEOUTS = dict.fromkeys(("detect_language", "detect_language_batch", "detect_language_regions"), _DETECTION_TIMEOUT_SEC)
+
 _CHANNELS: dict[str, worker_channel.WorkerChannel] = {}
 
 # Serialises the cache-miss path. Two units of the same engine type initialising together
@@ -87,6 +95,7 @@ def channel_for(engine_type: str) -> worker_channel.WorkerChannel:
                 name=f"{slug}-worker",
                 log_tag=f"{engine_type} worker",
                 call_timeout_sec=_CALL_TIMEOUT_SEC,
+                command_timeouts=_COMMAND_TIMEOUTS,
             )
             _CHANNELS[engine_type] = channel
     return channel
@@ -118,6 +127,8 @@ class IsolatedEngine(BaseASREngine):
     #: Read off the *type*, never the instance -- a MagicMock invents any attribute asked
     #: of an instance and would claim to be a proxy.
     IS_ISOLATED_ENGINE = True
+    #: Set once this unit's accelerator failed twice on one request; see :meth:`restart`.
+    _on_cpu = False
 
     def __init__(self, engine_type: str, model_id: str, unit: dict) -> None:
         self.engine_type = engine_type
@@ -127,7 +138,7 @@ class IsolatedEngine(BaseASREngine):
         # modules.core here closes an import cycle at load.
         registry = importlib.import_module("modules.core.engine_registry")
         self._channel = channel_for(registry.worker_key(engine_type, unit.get("type", "")))
-        self.handle, self._generation = self._load()
+        self.handle, self._generation = self._first_load()
         #: The device the worker's engine actually settled on. Read once per load rather
         #: than per call: execution_status prefers a loaded engine's own answer over a
         #: prediction, and without this attribute the proxy had none to give -- so with
@@ -175,14 +186,45 @@ class IsolatedEngine(BaseASREngine):
         env["ASR_COMPUTE_TYPE"] = str(getattr(config, "COMPUTE_TYPE", "AUTO"))
         return env
 
+    def _first_load(self) -> tuple[str, int]:
+        """Load the model, with the attempts a request gets: a full card must not fail the job.
+
+        Later loads happen inside a request, whose own attempts cover them.
+        """
+        self._generation = -1  # no worker of ours to replace yet
+        recover = recovery_for(self)
+        while True:
+            try:
+                return self._load()
+            except worker_channel.WorkerError as exc:
+                if not recover(exc):
+                    raise
+
     def _load(self) -> tuple[str, int]:
         return self._channel.call_with_generation(
             "load_model",
             engine_type=self.engine_type,
             model_id=self.model_id,
-            unit=self.unit,
+            unit={**self.unit, "asr_device": "CPU"} if self._on_cpu else self.unit,
             env=self._worker_env(),
         )
+
+    def can_move_to_cpu(self) -> bool:
+        """Whether the engine can run the same weights on the CPU and is not doing so already."""
+        movable = self.engine_type == "INTEL-WHISPER" or (self.engine_type, self.unit.get("type")) == ("FASTER-WHISPER", "CUDA")
+        return movable and not self._on_cpu
+
+    def restart(self, *, failed: Optional[int] = None, on_cpu: bool = False) -> None:
+        """Replace the worker this engine last used; the next request loads the model again.
+
+        ``failed`` names the worker that broke when that is known. It is a newer one than this
+        engine last used when the replacement itself broke while loading the model.
+
+        ``on_cpu`` keeps the unit but runs the model on the CPU, until the pool next unloads it:
+        long enough for the jobs already waiting, short enough that a recovered device returns.
+        """
+        self._channel.recycle(self._generation if failed is None else failed)
+        self._on_cpu = self._on_cpu or on_cpu
 
     def _ensure_loaded(self) -> None:
         """Reload if the worker restarted since this engine's model was loaded.
@@ -296,44 +338,49 @@ class IsolatedEngine(BaseASREngine):
         """
         if not isinstance(audio, str):
             raise TypeError("IsolatedEngine.detect_language requires an audio path, not decoded samples")
-        self._ensure_loaded()
-        result = self._channel.call("detect_language", handle=self.handle, audio_path=audio)
+        recover = recovery_for(self)
+        while True:
+            try:
+                self._ensure_loaded()
+                result = self._channel.call("detect_language", handle=self.handle, audio_path=audio)
+                break
+            except worker_channel.WorkerError as exc:
+                if not recover(exc):
+                    raise
         return result["language"], result["probability"], result["all_probs"]
 
     def detect_language_batch(self, audio_path: str, segment_count: int) -> Iterator[dict[str, Any]]:
         """Stream per-window detection results, decoded entirely inside the worker."""
+        yield from self._detections("detect_language_batch", audio_path=audio_path, segment_count=segment_count)
+
+    def detect_language_regions(self, audio_path: str, regions: list) -> Iterator[dict[str, Any]]:
+        """Stream one detection result per caller-supplied speech region."""
+        yield from self._detections("detect_language_regions", audio_path=audio_path, regions=regions)
+
+    def _detections(self, cmd: str, **args: Any) -> Iterator[dict[str, Any]]:
+        """Stream ``cmd``'s results, starting over on a fresh worker when this one fails.
+
+        Results come in a fixed order, so the ones already delivered are skipped by count.
+        """
+        recover = recovery_for(self)
+        delivered = 0
+        while True:
+            try:
+                for event in islice(self._detection_events(cmd, args), delivered, None):
+                    delivered += 1
+                    yield event
+                return
+            except worker_channel.WorkerError as exc:
+                if not recover(exc):
+                    raise
+
+    def _detection_events(self, cmd: str, args: dict[str, Any]) -> Iterator[dict[str, Any]]:
         self._ensure_loaded()
         # Held and closed explicitly, exactly as _iter_segments does and for the same reason:
         # language detection is abandoned routinely (a cancelled task, a disconnected client),
         # and without the close the worker kept decoding windows into a pipe nobody would read
         # while the channel lock stayed held until the call deadline expired.
-        stream = self._channel.stream(
-            "detect_language_batch",
-            handle=self.handle,
-            audio_path=audio_path,
-            segment_count=segment_count,
-        )
-        try:
-            for event in stream:
-                if event.get("event") == "detection":
-                    yield event
-        finally:
-            stream.close()
-
-    def detect_language_regions(self, audio_path: str, regions: list) -> Iterator[dict[str, Any]]:
-        """Stream one detection result per caller-supplied speech region.
-
-        Closed explicitly for the same reason ``detect_language_batch`` is: a detection pass is
-        abandoned routinely, and an unclosed stream leaves the worker decoding into a pipe
-        nobody reads while the channel lock is held to the deadline.
-        """
-        self._ensure_loaded()
-        stream = self._channel.stream(
-            "detect_language_regions",
-            handle=self.handle,
-            audio_path=audio_path,
-            regions=regions,
-        )
+        stream = self._channel.stream(cmd, handle=self.handle, **args)
         try:
             for event in stream:
                 if event.get("event") == "detection":
@@ -361,6 +408,7 @@ class IsolatedEngine(BaseASREngine):
 
     def unload(self) -> None:
         """Drop this unit's model in the worker, leaving the process up for other units."""
+        self._on_cpu = False  # the next load tries the accelerator again
         try:
             self._channel.call("unload_model", handle=self.handle)
         except worker_channel.WorkerError as exc:

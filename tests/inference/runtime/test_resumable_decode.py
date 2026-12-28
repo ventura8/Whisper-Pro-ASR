@@ -7,6 +7,7 @@ forever. The invariant is that the blocking preemption wait runs only when no st
 open, and that whatever was consumed before the pause is kept.
 """
 
+import contextlib
 from types import SimpleNamespace
 from unittest import mock
 
@@ -224,6 +225,10 @@ class _IsolatedPrep:
         self.ticks = ticks
         self.attempts = 0
         self.cancelled = 0
+
+    def in_use(self):
+        """Nothing else can release this one."""
+        return contextlib.nullcontext()
 
     def preprocess_audio(self, audio_path, force=False, yield_cb=None, stage="Vocal Separation"):
         """Tick ``ticks`` times, asking the callback each time, then answer with a path."""

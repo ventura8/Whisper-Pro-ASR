@@ -69,6 +69,7 @@
 The service is highly flexible and supports any **Faster-Whisper** compatible model from Hugging Face.
 
 - **Runtime (Recommended)**: Change the `ASR_MODEL` environment variable in your `docker-compose.yml` (e.g., `Systran/faster-whisper-medium`). The new value takes effect when the service starts or restarts, and that model is downloaded to your persistent cache at startup if not already present.
+- **Intel (`ASR_ENGINE=INTEL-WHISPER`)**: the same `ASR_MODEL` names work. The matching OpenVINO export is downloaded into its own cache directory: `small`, `Systran/faster-whisper-small` and `openai/whisper-small` all become `OpenVINO/whisper-small-fp16-ov`. Name an export such as `OpenVINO/whisper-small-int8-ov` to choose its precision. Any other repository must itself hold an OpenVINO export, and a local directory is used as it is. There is no official export for `large-v1`, `distil-medium.en` and `distil-small.en`.
 - **Offline/Baked-in**: Modify the `WHISPER_MODEL` build argument in the `Dockerfile` and rebuild if you need a specific model permanently baked into the image without internet access.
 
 - **Multilingual**: `large-v3-turbo`, `large-v3`, `medium`, `small`, `tiny`.

@@ -6,6 +6,7 @@ import os
 import threading
 
 from modules.core import config, config_helpers
+from modules.inference.engines import worker_errors
 from modules.inference.pipeline import openvino_provider_dispatch, openvino_resolver
 from modules.monitoring import error_reporting
 
@@ -21,7 +22,7 @@ _DEVICE_NODES = {"GPU": ("/dev/dri/renderD*", "/dev/dxg"), "NPU": ("/dev/accel/a
 #: Why OpenVINO lists only the CPU -> what the operator can do about it.
 _CPU_ONLY_HINTS = {
     "device_not_mapped": "No device node is visible: map the device into the container (docs/SETUP.md).",
-    "device_not_permitted": "The device node is not accessible: add the host's render group (HOST_INTEL_RENDER_GID).",
+    "device_not_permitted": "The device node is not accessible: add group {gid} to group_add (HOST_INTEL_RENDER_GID, docs/SETUP.md).",
     "driver_rejected": "The device node is accessible but the Intel driver rejected it: check the host driver and the device generation.",
 }
 
@@ -46,6 +47,19 @@ def _cpu_only_cause(family: str) -> str:
     return "driver_rejected"
 
 
+def _cpu_only_hint(family: str, cause: str) -> str:
+    """The advice with the group id that opens the node: it differs per host, and only the node knows it."""
+    owners = sorted({str(gid) for gid in map(_group_of, _device_nodes(family)) if gid is not None})
+    return _CPU_ONLY_HINTS[cause].format(gid=" or ".join(owners) or "<the group owning the device node>")
+
+
+def _group_of(node: str) -> int | None:
+    try:
+        return os.stat(node).st_gid
+    except OSError:
+        return None
+
+
 def _warn_cpu_only(device_id: str) -> None:
     """Report each requested family once per process without opening its circuit breaker."""
     family = openvino_resolver.openvino_device_family(device_id) or "GPU"
@@ -54,7 +68,7 @@ def _warn_cpu_only(device_id: str) -> None:
             return
         _CPU_ONLY_WARNED.add(family)
     cause = _cpu_only_cause(family)
-    logger.warning("[UVR] %s requested but OpenVINO sees only CPU. %s", family, _CPU_ONLY_HINTS[cause])
+    logger.warning("[UVR] %s requested but OpenVINO sees only CPU. %s", family, _cpu_only_hint(family, cause))
     try:
         error_reporting.capture_event("engine.device_unavailable", level="warning", family=family, reason="uvr_cpu_only", cause=cause)
     except (RuntimeError, ValueError, OSError):
@@ -74,6 +88,31 @@ def unit_label(unit, device_id: str, providers: list[str]) -> str:
     if providers == ["CPUExecutionProvider"]:
         return "CPU"
     return unit["name"] if unit else device_id
+
+
+#: What a separation failure arrives as, short of a broken device context.
+_SEPARATION_ERRORS = (AttributeError, ImportError, OSError, RuntimeError, TypeError, ValueError)
+
+
+def handles_failure(error: Exception, *, raise_device_faults: bool) -> bool:
+    """Whether the manager answers ``error`` itself, or lets it reach its caller.
+
+    A broken device context is told by its text: ONNX Runtime raises it as ``Fail``, which is
+    not a RuntimeError, so it used to pass the handler by and no CPU retry ever ran. A manager
+    inside a worker lets it through once, for a fresh worker is far faster than the CPU.
+    """
+    if worker_errors.is_device_fault(error):
+        return not raise_device_faults
+    return isinstance(error, _SEPARATION_ERRORS)
+
+
+def cpu_may_help(device_type: str, error: Exception) -> bool:
+    """Whether a failure on ``device_type`` is worth repeating on the CPU."""
+    if device_type == "CPU":
+        return False
+    if openvino_resolver.is_openvino_target(device_type):
+        return worker_errors.is_device_fault(error) or openvino_resolver.is_openvino_session_fallback_error(error)
+    return True
 
 
 def cpu_separator(separator) -> bool:

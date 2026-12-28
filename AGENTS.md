@@ -2,7 +2,7 @@
 
 ## Global Rules
 
-- **Every release requires fresh issue checks.** Follow `.agent/skills/quality/prepare_release_skill.md`. Query Better Stack Errors and the original Sentry project independently during preparation, before merging to main, and immediately before every publishing push or tag. Include all retained releases and environments. Block publication on any unresolved issue, failed query or incomplete result. Review aggregate Better Stack performance data for improvement opportunities and keep the GitHub and SonarCloud checks in force.
+- **Every release requires fresh issue checks.** Follow `.agent/skills/quality/prepare_release_skill.md`. Query Better Stack Errors during preparation, before merging to main, and immediately before every publishing push or tag. Include all retained releases and environments. Block publication on any unresolved issue, failed query or incomplete result. Review aggregate Better Stack performance data for improvement opportunities and keep the GitHub and SonarCloud checks in force.
 
 - **Never Lose User History or Statistics (Hard Rule)**: The task history, the statistics and the telemetry belong to the user. No cleanup, upgrade, restart, migration, crash, full disk or damaged file may ever delete, overwrite or lose them.
   - Only the user's own clear action may delete them. The documented limits (newest 1,000 tasks, telemetry retention) are the only automatic trimming. Do not lower a limit or add one without the owner's approval.

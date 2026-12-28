@@ -34,6 +34,7 @@ from .helpers import separate_with_fallback as _separate_with_fallback_impl
 from .helpers import stem_resolution_candidates as _stem_resolution_candidates_impl
 
 logger = logging.getLogger(__name__)
+_ANY_EXCEPTION: tuple[type[Exception], ...] = (Exception,)  # filtered by provider.handles_failure
 
 #: Isolation policy lives in isolation_policy; these names are kept so existing callers and
 #: tests continue to reach it through this package.
@@ -258,6 +259,9 @@ def create_manager(assigned_unit=None):
 
 class PreprocessingManager:
     """Orchestrates audio cleaning models (UVR/MDX-NET) for a specific hardware unit."""
+
+    #: Set by the worker while its parent can still replace it (preprocessing_worker).
+    raise_device_faults = False
 
     def unload_model(self):
         """Release the ONNX session and clear RAM."""
@@ -515,22 +519,17 @@ class PreprocessingManager:
         try:
             self._purge_stale_cache()
             return self._run_preprocess_pipeline(audio_path, yield_cb=yield_cb, stage=stage)
-        except (AttributeError, ImportError, OSError, RuntimeError, TypeError, ValueError) as e:
+        except _ANY_EXCEPTION as e:
+            if not preprocessing_provider.handles_failure(e, raise_device_faults=self.raise_device_faults):
+                raise
             return self._handle_preprocess_error(audio_path, yield_cb, e, stage=stage)
 
     def _handle_preprocess_error(self, audio_path, yield_cb, error: Exception, stage=_DEFAULT_STAGE):
-        if isinstance(error, UVRAcceleratorUnavailableError) or self._should_cpu_fallback(error):
+        if isinstance(error, UVRAcceleratorUnavailableError) or preprocessing_provider.cpu_may_help(self._device_type, error):
             return self._run_cpu_fallback(audio_path, yield_cb, error, stage=stage)
         handled.record("uvr.original_audio", error)
         logger.error("[UVR] Processing failed on %s: %s", self._device_id, error)
         return audio_path
-
-    def _should_cpu_fallback(self, error: Exception) -> bool:
-        if self._device_type == "CPU":
-            return False
-        if openvino_resolver.is_openvino_target(self._device_type):
-            return openvino_resolver.is_openvino_session_fallback_error(error)
-        return True
 
     def _run_cpu_fallback(self, audio_path, yield_cb, error: Exception, stage=_DEFAULT_STAGE):
         handled.record("uvr.cpu_retry", error)

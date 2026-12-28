@@ -570,3 +570,15 @@ def test_faster_whisper_refuses_an_openvino_directory(tmp_path):
     with mock.patch("modules.inference.engines.faster_whisper_engine.model_integrity.verify_openvino_model_dir", return_value=True):
         with pytest.raises(RuntimeError, match="cannot load OpenVINO"):
             engine_factory.FasterWhisperEngine(model_id=str(ov_dir), device="cpu")
+
+
+def test_work_moved_off_a_full_card_runs_on_the_cpu():
+    """With a type the CPU can compute, and without the card's index."""
+    unit = {"id": "cuda:1", "type": "CUDA", "name": "NVIDIA GPU 1", "index": 1, "asr_device": "CPU"}
+    with (
+        mock.patch.object(engine_factory, "FasterWhisperEngine") as engine,
+        mock.patch.object(engine_factory.config, "COMPUTE_TYPE", "float16"),
+    ):
+        engine_factory.create_engine("FASTER-WHISPER", "small", unit)
+    options = engine.call_args.kwargs
+    assert (options["device"], options["device_index"], options["compute_type"]) == ("cpu", 0, "int8")

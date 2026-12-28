@@ -55,24 +55,37 @@ def consume_segments(segments, info, task, *, diarize, preemption_check, progres
     return raw_segments
 
 
-def consume_until_pause(segments, info, task, *, diarize, pause_pending, progress_window=None) -> tuple[list, bool]:
+def consume_until_pause(segments, info, task, *, diarize, pause_pending, progress_window=None, kept=None, earlier=()) -> tuple[list, bool]:
     """Consume segments until the stream ends or a pause is requested; ``(segments, paused)``.
 
     ``pause_pending`` is a non-blocking question -- has a priority task asked for this
     unit? -- so the caller can close the stream, release the worker channel, wait, and
     decode the rest afterwards (resumable_decode). Nothing waits while the stream is open.
+    ``kept`` is the list to fill, for a caller that needs what arrived before the stream raised.
+    ``earlier`` are the segments of the passes before this one: the live text continues from them.
     """
-    return _consume(segments, info, task, diarize=diarize, stop_when=pause_pending, progress_window=progress_window)
+    return _consume(
+        segments, info, task, diarize=diarize, stop_when=pause_pending, progress_window=progress_window, kept=kept, earlier=earlier
+    )
 
 
-def _consume(segments, info, task, *, diarize, before_each=None, stop_when=None, progress_window=None) -> tuple[list, bool]:
-    raw_segments: list = []
-    live_srt_blocks: list = []
+def _live_blocks(segments) -> list:
+    return [
+        utils.format_single_srt_block(idx=index, start_ts=segment["start"], end_ts=segment["end"], text=segment["text"])
+        for index, segment in enumerate(segments, start=1)
+    ]
+
+
+def _consume(
+    segments, info, task, *, diarize, before_each=None, stop_when=None, progress_window=None, kept=None, earlier=()
+) -> tuple[list, bool]:
+    raw_segments: list = [] if kept is None else kept
+    live_srt_blocks = _live_blocks(earlier)
     max_prog, window = _progress_bounds(diarize, progress_window)
     for segment in segments:
         if before_each:
             before_each()
-        seg_dict = _process_single_segment(segment, raw_segments, live_srt_blocks, info=info, task=task, max_prog=max_prog, window=window)
+        seg_dict = _process_single_segment(segment, live_srt_blocks, info=info, task=task, max_prog=max_prog, window=window)
         raw_segments.append(seg_dict)
         # Asked once the segment in hand is kept, so a pause never drops one the worker
         # already produced: the resume starts where this one ended.
@@ -115,9 +128,9 @@ def diarize_segments(raw_segments, *, info, processed_path, min_speakers, max_sp
     )
 
 
-def _process_single_segment(segment, raw_segments, live_srt_blocks, *, info, task, max_prog, window) -> dict:
+def _process_single_segment(segment, live_srt_blocks, *, info, task, max_prog, window) -> dict:
     seg_dict = _build_segment_dict(segment)
-    seg_idx = len(raw_segments) + 1
+    seg_idx = len(live_srt_blocks) + 1
     _update_live_srt_metadata(segment, seg_idx, live_srt_blocks)
     _update_segment_progress(segment, seg_idx, info, task, max_prog, window=window)
     _maybe_log_segment_progress(segment, seg_idx, info, task)

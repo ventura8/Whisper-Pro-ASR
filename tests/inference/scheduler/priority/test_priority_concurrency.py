@@ -272,49 +272,63 @@ def _setup_priority_scheduler(hw_list):
         model_manager.PREPROCESSOR_POOL[unit["id"]] = mock.MagicMock()
 
 
-def _run_standard_gpu_preemption(events):
-    """Run the non-targeted standard task in the targeted-preemption regression."""
+class PreemptionSteps:
+    """What the tasks of the targeted-preemption regression wait for, in place of sleeping."""
+
+    def __init__(self):
+        self.gpu_running, self.npu_running = threading.Event(), threading.Event()
+        self.priority_running, self.npu_checked = threading.Event(), threading.Event()
+
+
+def _run_targeted_standard(events, steps):
+    """Run the task on the targeted GPU, which offers to pause until the priority task has run."""
     utils.THREAD_CONTEXT.reset()
     model_manager.increment_active_session()
     try:
         with model_manager.early_task_registration(is_priority=False):
-            with model_manager.model_lock_ctx(priority=False):
-                events.append("std_gpu_running")
-                model_manager._check_preemption()
-                events.append("std_gpu_checked_no_pause")
+            with model_manager.model_lock_ctx(priority=False) as (_, unit_id):
+                events.append(f"targeted_running_on_{unit_id}")
+                steps.gpu_running.set()
+                deadline = time.monotonic() + 5.0
+                while not steps.priority_running.is_set() and time.monotonic() < deadline:
+                    model_manager._check_preemption()
+                    time.sleep(0.01)
+                events.append("targeted_resumed")
     finally:
         model_manager.decrement_active_session()
 
 
-def _run_standard_npu_preemption(events):
-    """Run the targeted standard task in the targeted-preemption regression."""
+def _run_untargeted_standard(events, steps):
+    """Run the task on the NPU, which must not pause while the priority task has the GPU.
+
+    It keeps its unit until then: a priority task rightly borrows an idle one.
+    """
     utils.THREAD_CONTEXT.reset()
     model_manager.increment_active_session()
     try:
         with model_manager.early_task_registration(is_priority=False):
-            with model_manager.model_lock_ctx(priority=False):
-                events.append("std_npu_running")
+            with model_manager.model_lock_ctx(priority=False) as (_, unit_id):
+                events.append(f"untargeted_running_on_{unit_id}")
+                steps.npu_running.set()
+                assert steps.priority_running.wait(5.0)
                 model_manager._check_preemption()
-                events.append("std_npu_checked_no_pause")
-                time.sleep(0.3)
-                model_manager._check_preemption()
-                events.append("std_npu_resumed")
+                events.append("untargeted_not_paused")
+                steps.npu_checked.set()
     finally:
         model_manager.decrement_active_session()
 
 
-def _run_targeted_priority_preemption(events):
+def _run_targeted_priority_preemption(events, steps):
     """Run the priority task in the targeted-preemption regression."""
     utils.THREAD_CONTEXT.reset()
     model_manager.increment_active_session()
     try:
         with model_manager.early_task_registration(is_priority=True):
             model_manager.wait_for_priority()
-            target = getattr(utils.THREAD_CONTEXT, "target_unit_id", "NPU.0")
-            events.append(f"priority_waited_{target}")
             with model_manager.model_lock_ctx(priority=True) as (_, unit_id):
                 events.append(f"priority_running_on_{unit_id}")
-                time.sleep(0.1)
+                steps.priority_running.set()
+                steps.npu_checked.wait(2.0)
                 events.append("priority_done")
     finally:
         model_manager.decrement_active_session()

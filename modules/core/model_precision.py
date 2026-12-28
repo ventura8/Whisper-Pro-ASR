@@ -16,7 +16,7 @@ import logging
 import os
 import re
 
-from modules.core import config, config_nemo, engine_registry, model_provisioning
+from modules.core import config, config_nemo, engine_registry, model_provisioning, openvino_models
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +205,33 @@ def is_default_ov_dir(model_dir: str) -> bool:
     """Whether this service provisions the directory, as opposed to a model the operator supplied."""
     defaults = (config.OV_CACHE_MODEL_DIR, config.OV_MODEL_PATH, config.OV_MODEL_BAKED, config.OV_MODEL_LEGACY)
     return os.path.normpath(model_dir) in {os.path.normpath(str(path)) for path in defaults}
+
+
+def is_custom_ov_dir(model_dir: str) -> bool:
+    """Whether the directory is the cache this service filled for a custom ``ASR_MODEL``."""
+    model = str(config.ASR_ENV)
+    if openvino_models.is_local(model) or is_default_ov_dir(model_dir):
+        return False
+    return os.path.normpath(model_dir) == os.path.normpath(openvino_models.model_dir(config.OV_CACHE_MODEL_DIR, model))
+
+
+def _own_repo(model_path: str) -> str | None:
+    """The export this service downloaded into ``model_path``, or None for the operator's own directory."""
+    if is_default_ov_dir(model_path):
+        return model_provisioning.OV_MODEL_ID
+    return openvino_models.repo_for(config.ASR_ENV) if is_custom_ov_dir(model_path) else None
+
+
+def repo_to_restore(model_path: str) -> str | None:
+    """The export to fetch again: ours, and damaged or missing. None when the directory is to be left alone.
+
+    Missing counts: a worker that died between removing it and downloading it again leaves nothing
+    behind, and only a restart of the whole service would have fetched it.
+    """
+    repo = _own_repo(model_path)
+    if repo is None:
+        return None
+    return None if model_provisioning.ov_validator(repo)(model_path) else repo
 
 
 _PRECISION_RULES = {

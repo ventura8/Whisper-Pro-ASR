@@ -19,7 +19,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from modules.core import config_nemo, engine_registry, model_integrity, nemo_catalog
+from modules.core import config_nemo, engine_registry, model_integrity, nemo_catalog, openvino_models
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ _ANY_EXCEPTION: tuple[type[Exception], ...] = (Exception,)
 _DOWNLOAD_ERRORS = (RuntimeError, ValueError, OSError, EOFError, ImportError, TypeError, KeyError)
 
 WHISPER_ID = "Systran/faster-whisper-large-v3"
-OV_MODEL_ID = "OpenVINO/whisper-large-v3-fp16-ov"
+OV_MODEL_ID = openvino_models.DEFAULT_REPO
 UVR_MODEL = "UVR-MDX-NET-Inst_HQ_3.onnx"
 # Re-exported, not restated. The digest lives in model_integrity, which is where every
 # verifier reads it from; keeping a second literal here meant a model update had to be
@@ -168,6 +168,13 @@ def ensure_ct2_whisper(target_dir, model_id=WHISPER_ID):
     )
 
 
+def ov_validator(model_id: str) -> Callable[[str | Path], bool]:
+    """The default export's size floor would call a complete tiny, base or int4 export truncated."""
+    if model_id == OV_MODEL_ID:
+        return model_integrity.verify_openvino_model_dir
+    return model_integrity.verify_custom_openvino_dir
+
+
 def ensure_openvino_whisper(target_dir, model_id=OV_MODEL_ID):
     """Ensure the pre-converted OpenVINO Whisper IR exists in ``target_dir``."""
 
@@ -185,7 +192,7 @@ def ensure_openvino_whisper(target_dir, model_id=OV_MODEL_ID):
 
     return model_integrity.download_with_integrity_retry(
         download_fn=_download,
-        validator_fn=model_integrity.verify_openvino_model_dir,
+        validator_fn=ov_validator(model_id),
         target_path=target_dir,
         max_retries=2,
         description=f"OpenVINO Whisper IR ({model_id})",
@@ -315,8 +322,20 @@ def _whisper_asset_for_engine(config, engine: str):
     if engine == "OPENAI-WHISPER":
         return None
     if engine == "INTEL-WHISPER":
-        return ("OpenVINO Whisper", lambda: ensure_openvino_whisper(config.OV_MODEL_PATH))
+        return ("OpenVINO Whisper", _ov_provisioner(config))
     return ("Whisper", _ct2_provisioner(config, engine))
+
+
+def _ov_provisioner(config):
+    """Return a callable that makes the export ASR_MODEL names available to INTEL-WHISPER."""
+    model = getattr(config, "ASR_ENV", None) or WHISPER_ID
+    # The default is never local: configuration resolves it to the cache, even beside a folder of its name.
+    if model != WHISPER_ID and openvino_models.is_local(model):  # the operator's own weights: checked, never downloaded or replaced
+        return lambda: ov_validator(model)(model)
+    repo = openvino_models.repo_for(model)
+    if repo == OV_MODEL_ID:
+        return lambda: ensure_openvino_whisper(config.OV_MODEL_PATH)
+    return lambda: ensure_openvino_whisper(config.MODEL_ID, repo)
 
 
 def _ct2_provisioner(config, engine: str):
