@@ -27,8 +27,9 @@ class _Model:
 
 
 def test_an_empty_alignment_gives_no_words():
+    unguarded = _Model([])
     with pytest.raises(IndexError, match="boolean index did not match"):
-        _Model([]).find_alignment(None, [[1], [2]], None, 1)
+        unguarded.find_alignment(None, [[1], [2]], None, 1)
     assert tolerate_missing_alignment(_Model([])).find_alignment(None, [[1], [2]], None, 1) == [[], []]
 
 
@@ -40,8 +41,9 @@ def test_an_alignment_passes_through_unchanged():
 def test_other_failures_still_reach_the_caller():
     model = mock.MagicMock()
     model.find_alignment.side_effect = RuntimeError("CUDA failed with error out of memory")
+    guarded = tolerate_missing_alignment(model)
     with pytest.raises(RuntimeError, match="out of memory"):
-        tolerate_missing_alignment(model).find_alignment(None, [[1]], None, 10)
+        guarded.find_alignment(None, [[1]], None, 10)
 
 
 def test_the_loaded_engine_is_guarded_and_its_model_freed():
