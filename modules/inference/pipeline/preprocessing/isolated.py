@@ -23,7 +23,7 @@ from typing import Any, Optional
 
 from modules.core import config_paths
 from modules.inference.engines import worker_channel, worker_runtime
-from modules.inference.engines.worker_errors import faulty_generation, fresh_worker_may_help, is_device_fault
+from modules.inference.engines.worker_errors import failure_facts, faulty_generation, fresh_worker_may_help, is_device_fault
 from modules.inference.pipeline import preprocessing_worker
 from modules.monitoring import handled
 
@@ -309,7 +309,7 @@ class IsolatedPreprocessor:
         device_fault = is_device_fault(exc)
         if isinstance(exc, worker_channel.WorkerReportedError) and not fresh_worker_may_help(exc):
             raise exc
-        handled.record("uvr.device_retry" if device_fault else "uvr.worker_retry", exc)
+        handled.record("uvr.device_retry" if device_fault else "uvr.worker_retry", exc, failure_facts(exc))
         logger.warning("[Isolated] UVR %s worker failed (%s); retrying once on a fresh worker.", self._device_type, exc)
         generation = faulty_generation(exc)
         if generation is not None:

@@ -34,7 +34,14 @@ def test_cpu_only_warnings_bounded_and_nonfatal():
             assert _resolve(target, ["CPU"]) == (_CPU, [{}])
             assert not openvino_resolver.is_openvino_family_disabled(target)
     assert capture.call_args_list == [
-        mock.call("engine.device_unavailable", level="warning", family=family, reason="uvr_cpu_only", cause="device_not_mapped")
+        mock.call(
+            "engine.device_unavailable",
+            level="warning",
+            family=family,
+            reason="uvr_cpu_only",
+            cause="device_not_mapped",
+            chip="not_readable",
+        )
         for family in ("GPU", "NPU")
     ]
 
@@ -63,6 +70,17 @@ def test_a_closed_render_node_is_reported_with_the_group_that_opens_it(monkeypat
     with mock.patch.object(provider.error_reporting, "capture_event"), mock.patch.object(provider.os, "stat", side_effect=[owner]):
         _resolve("GPU", ["CPU"])
     assert advice in caplog.text
+
+
+def test_the_report_names_the_chip_a_driver_refused(monkeypatch):
+    """The id tells the generation, which the operator's report otherwise never shows."""
+    ids = {"/sys/class/drm/renderD128/device/vendor": "0x8086", "/sys/class/drm/renderD128/device/device": "0x56a6"}
+    monkeypatch.setattr(provider.glob, "glob", lambda pattern: ["/dev/dri/renderD128"] if "dri" in pattern else [])
+    monkeypatch.setattr(provider.os, "access", lambda _node, _mode: True)
+    monkeypatch.setattr(provider.config_helpers, "read_vendor_id", ids.get)
+    with mock.patch.object(provider.error_reporting, "capture_event") as capture:
+        _resolve("GPU", ["CPU"])
+    assert capture.call_args.kwargs["chip"] == "0x56a6"
 
 
 def test_another_vendors_render_node_does_not_count(monkeypatch):

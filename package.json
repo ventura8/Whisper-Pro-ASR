@@ -1,6 +1,6 @@
 {
   "name": "whisper-pro-asr-frontend-quality",
-  "version": "1.6.6",
+  "version": "1.6.7",
   "private": true,
   "type": "commonjs",
   "scripts": {
@@ -24,6 +24,7 @@
     "braces": "file:vendor/npm/braces",
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
+    "glob": "file:vendor/npm/glob",
     "globals": "17.15.0",
     "html-validate": "11.29.0",
     "htmlhint": "1.9.2",
@@ -36,12 +37,12 @@
   "overrides": {
     "esbuild": "0.28.2",
     "fast-uri": "4.2.3",
-    "glob": "14.0.6",
+    "glob": "$glob",
     "markdown-it": "15.0.3",
-    "minimatch": "11.0.13",
+    "minimatch": "11.0.31",
     "undici": "8.12.4",
     "cosmiconfig": {
-      "js-yaml": "^4.3.2"
+      "js-yaml": "^4.3.3"
     },
     "smol-toml": "^1.9.1",
     "katex": "0.19.1",

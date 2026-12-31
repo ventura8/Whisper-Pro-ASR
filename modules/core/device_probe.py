@@ -14,9 +14,12 @@ is precisely why execution fails with `ZE_RESULT_ERROR_UNKNOWN` at the Level Zer
 in the main process -- unlike compiling, which is what engine isolation exists to keep out.
 """
 
+import ctypes
 import importlib
 import logging
 import os
+import sys
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -179,3 +182,35 @@ def npu_can_execute(model_dir: str) -> tuple[bool, str]:
         return False, reason
     logger.info("[Probe] NPU: %d IR file(s) inspected, all statically shaped.", inspected)
     return True, ""
+
+
+#: CTranslate2 opens cuBLAS by one of these names at the first inference, not when it loads the
+#: model. Both, so that a CTranslate2 built for the next CUDA does not lose every NVIDIA card here.
+_CUBLAS_LIBRARIES = ("libcublas.so.12", "libcublas.so.13")
+
+
+def _can_open(library: str) -> bool:
+    try:
+        ctypes.CDLL(library)
+    except OSError:
+        return False
+    return True
+
+
+def has_cuda_libraries() -> bool:
+    """Whether this image ships what CTranslate2 needs to compute on an NVIDIA card."""
+    # Windows names and finds these libraries differently, and no image of ours runs there.
+    return sys.platform == "win32" or any(_can_open(library) for library in _CUBLAS_LIBRARIES)
+
+
+def usable_cuda_count(ct2: Any) -> int:
+    """NVIDIA cards this image can compute on; 0 where only the card is there.
+
+    The driver is mounted into any container started with a GPU, so the cpu and intel images see
+    the card too. It joined the pool there and every request failed with ``libcublas.so.12 is not found``.
+    """
+    count = ct2.get_cuda_device_count()
+    if count > 0 and not has_cuda_libraries():
+        logger.warning("NVIDIA GPU present but this image ships no CUDA libraries; not using it. Use an nvidia or full image for it.")
+        return 0
+    return count

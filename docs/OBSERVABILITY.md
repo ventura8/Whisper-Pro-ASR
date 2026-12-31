@@ -51,6 +51,10 @@ Use local container logs for full native diagnostics.
 
 Filter Better Stack Errors by `fallback_stage` and warning level to find recoverable failures.
 Each event carries the exception class and a `catch_line` tag (zero if there is no traceback).
+The recovery stages `engine.worker_retry`, `engine.cpu_retry`, `uvr.worker_retry` and `uvr.device_retry` also say
+what failed: `failed_command` and `silent_sec` for a worker that hung, `failed_command` with `killed_by_signal`
+(9 is usually the kernel, for memory) or `exit_code` for one that died, and `failure` for one that reported an
+error: a known driver or memory phrase, or `other`.
 Events omit the exception message, request, breadcrumbs and local variables. They follow the Errors opt-out.
 The application limits these reports to one per stage and exception class per five minutes per process,
 with 128 recent combinations retained. A warning can accompany a successful request.
@@ -105,7 +109,7 @@ The single source is `error_reporting.EVENTS`. `capture_event()` rejects any nam
 | `task.preempted` | info | `unit_type` | `task_analytics.report_preempted`, when a running task pauses for a priority language-detection task |
 | `task.failed` | error | `status_code`, `context`, `reason` (redacted, 200 characters) | `scheduler.task_helpers.record_task_failure` |
 | `engine.init_failed` | error | `engine`, `unit`, `error` (exception class) | `runtime.init_failures.record_init_failure` |
-| `engine.device_unavailable` | warning | `family`; for CPU-only discovery also `reason=uvr_cpu_only` and `cause` (`device_not_mapped` / `device_not_permitted` / `driver_rejected`) | `openvino_resolver.mark_openvino_family_unavailable`, `preprocessing.provider` |
+| `engine.device_unavailable` | warning | `family`; for CPU-only discovery also `reason=uvr_cpu_only` and `cause` (`device_not_mapped` / `device_not_permitted` / `driver_rejected`) and `chip` (PCI model ids, or `not_readable`) | `openvino_resolver.mark_openvino_family_unavailable`, `preprocessing.provider` |
 | `dashboard.js_error` | error | `kind` (`error` / `unhandledrejection`), `page` (`dashboard` / `analytics`, mapped from the path); any other value is sent as `other`, and the message is never sent | `POST /system/client-error` |
 
 To add an event, add it to `EVENTS`, add a row to this table, and add a test.

@@ -223,6 +223,13 @@ def disable_engine_isolation():
 
 
 @pytest.fixture(autouse=True)
+def cuda_libraries_present():
+    """The test image ships no CUDA. A test that says a card is there means one the service can use."""
+    with mock.patch("modules.core.device_probe.has_cuda_libraries", return_value=True):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def reset_module_state():
     """Reset module-level state between tests to prevent test pollution."""
     # Force reset module state before test

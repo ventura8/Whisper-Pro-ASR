@@ -52,9 +52,43 @@ def _needs_fallback(key: str, name: str) -> bool:
     return not _can_create_cache(_DOCKER_HOME / name)
 
 
+def _token_path() -> Path:
+    """Where the Hub looks for a saved login, by its own rules."""
+    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join("~", ".cache")
+    home = os.environ.get("HF_HOME") or os.path.join(cache, "huggingface")
+    token = os.environ.get("HF_TOKEN_PATH") or os.path.join(home, "token")
+    return Path(os.path.expandvars(os.path.expanduser(token)))
+
+
+def _is_token_blocked() -> bool:
+    """A missing login is fine for the Hub. One it may not read fails every download, also of public models."""
+    try:
+        with _token_path().open("rb"):
+            return False
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _bypass_blocked_token(cache_dir: str) -> None:
+    """Continue without a saved login this user may not read. The file itself is left as it is."""
+    if not _is_token_blocked():
+        return
+    logger.warning(
+        "[Config] The saved Hugging Face login %s cannot be read by this user. Continuing without it; "
+        "set HF_TOKEN or fix the file's owner if you need it.",
+        _token_path(),
+    )
+    os.environ["HF_TOKEN_PATH"] = os.path.join(_private_cache(Path(cache_dir), "login"), "token")
+
+
 def configure_download_caches(cache_dir: str) -> None:
-    """Run before the Hub imports its environment constants. Preserve all explicit overrides."""
-    if os.name != "posix" or os.environ.get("HF_HOME") != str(_DOCKER_HOME):
+    """Run before the Hub imports its environment constants. Preserve all explicit overrides that work."""
+    if os.name != "posix":
+        return
+    _bypass_blocked_token(cache_dir)
+    if os.environ.get("HF_HOME") != str(_DOCKER_HOME):
         return
     for name in ("hub", "xet"):
         key = f"HF_{name.upper()}_CACHE"

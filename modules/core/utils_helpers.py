@@ -125,7 +125,7 @@ def _build_ffmpeg_standardization_cmd(
         output_args.extend(["-map", f"0:{stream_index}"])
     af_value = standard_normalization_filters
     if delay_filter:
-        # Delay/trim correction must run before loudness normalization on audio that
+        # Delay correction must run before loudness normalization on audio that
         # hasn't been time-shifted yet -- mirrors Bazarr's own encode_audio_stream()
         # filter ordering (f"adelay=...,{their_downstream_filter}").
         af_value = f"{delay_filter},{standard_normalization_filters}"
@@ -134,10 +134,10 @@ def _build_ffmpeg_standardization_cmd(
 
 
 def _probe_streams_and_packets(source_path: str) -> dict:
-    """Single ffprobe call returning both audio-stream metadata (index + language tag)
-    and the first ~30s of audio packet PTS data, mirroring real Bazarr's own combined
-    ffprobe invocation. Returns {} on any failure -- callers must treat that as "no
-    alignment data available" and fall back to today's unmodified behavior."""
+    """Single ffprobe call returning audio-stream metadata (index + language tag), the
+    first ~30s of audio packet PTS data and the container's start time, mirroring real
+    Bazarr's own combined ffprobe invocation. Returns {} on any failure -- callers must
+    treat that as "no alignment data available" and fall back to today's unmodified behavior."""
     try:
         cmd = [
             "ffprobe",
@@ -148,7 +148,7 @@ def _probe_streams_and_packets(source_path: str) -> dict:
             "-read_intervals",
             "%+30",
             "-show_entries",
-            "stream=index:stream_tags=language:packet=stream_index,pts_time",
+            "stream=index:stream_tags=language:packet=stream_index,pts_time:format=start_time",
             "-of",
             "json",
             source_path,
@@ -202,18 +202,25 @@ def _first_packet_pts_for_stream(probe_result: dict, stream_index: int | None) -
     return _parse_pts(packet.get("pts_time")) if packet else None
 
 
+def _seconds_after_start(pts: float, probe_result: dict) -> float:
+    """``pts`` counted from the container's start time, as ffmpeg and Bazarr count it: a .ts clock starts at 1.4 s, or hours in."""
+    start = _parse_pts((probe_result.get("format") or {}).get("start_time")) or 0.0
+    # ffprobe gives microseconds, so rounding to them drops only what the subtraction adds.
+    return round(pts - start, 6)
+
+
 def _delay_filter_for_ms(delay_ms: int) -> str | None:
-    """Mirrors Bazarr's encode_audio_stream(): positive delay (audio starts late) inserts
-    silence via adelay; negative delay (audio starts early) trims the leading offset via
-    atrim. Delays within the sync threshold are left uncorrected."""
+    """Audio that starts late gets silence via adelay, as in Bazarr's encode_audio_stream().
+    Delays within the sync threshold are left uncorrected.
+
+    Audio that starts before zero isn't trimmed, unlike there: ffmpeg has already left out what
+    the file marks as not played, and it moves any other early start to zero. Trimming after
+    that cut off sound that is heard, and every subtitle came early by as much."""
     if delay_ms > _STREAM_ALIGNMENT_SYNC_THRESHOLD_MS:
         # all=1 applies the delay to every channel regardless of channel count --
         # a hardcoded two-value "delay|delay" form only covers stereo and silently
         # leaves extra channels on a multi-channel source (e.g. 5.1) undelayed.
         return f"adelay={delay_ms}:all=1"
-    if delay_ms < -_STREAM_ALIGNMENT_SYNC_THRESHOLD_MS:
-        trim_start = abs(delay_ms) / 1000.0
-        return f"atrim=start={trim_start},asetpts=PTS-STARTPTS"
     return None
 
 
@@ -229,6 +236,7 @@ def build_stream_alignment_directives(source_path: str, target_language: str | N
     """Replicate real Bazarr's client-side audio-track selection + delay correction
     (subliminal_patch/providers/whisperai.py's get_audio_delay/encode_audio_stream),
     server-side, for a raw local media file we're about to FFmpeg-process ourselves.
+    Unlike there, audio that starts early isn't trimmed (see _delay_filter_for_ms).
 
     Returns (stream_index_to_map, delay_filter) -- either or both may be None, meaning
     "no adjustment", which produces a byte-for-byte identical ffmpeg command to today's.
@@ -244,7 +252,7 @@ def build_stream_alignment_directives(source_path: str, target_language: str | N
         pts = _first_packet_pts_for_stream(probe_result, stream_index)
         if pts is None:
             return stream_index, None
-        delay_ms = int(pts * 1000)
+        delay_ms = int(_seconds_after_start(pts, probe_result) * 1000)
         return stream_index, _delay_filter_for_ms(delay_ms)
     except _ANY_EXCEPTION:
         return None, None

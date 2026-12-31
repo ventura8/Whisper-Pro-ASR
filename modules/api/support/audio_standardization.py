@@ -130,7 +130,7 @@ def _log_stream_alignment_probe_start(source_path: str, language: Optional[str])
     logger.debug("[Prep] Stream-alignment probe source: %s", source_path)
     logger.info(
         "[Prep] Server-side Bazarr replication: probing the input for audio-track selection "
-        "(target language=%s) and playback-delay correction, same as Bazarr's own "
+        "(target language=%s) and playback-delay correction, like Bazarr's own "
         "client-side get_audio_delay/encode_audio_stream would do before uploading.",
         language or "none",
     )

@@ -6,6 +6,8 @@ uploaded audio_file content."""
 import json
 from unittest import mock
 
+import pytest
+
 from modules.core import utils_helpers
 
 _probe_streams_and_packets = getattr(utils_helpers, "_probe_streams_and_packets")
@@ -16,9 +18,9 @@ _delay_filter_for_ms = getattr(utils_helpers, "_delay_filter_for_ms")
 _build_ffmpeg_standardization_cmd = getattr(utils_helpers, "_build_ffmpeg_standardization_cmd")
 
 
-def _probe_json(streams=None, packets=None) -> str:
-    """Build a fake ffprobe -of json response string for the given streams/packets."""
-    return json.dumps({"streams": streams or [], "packets": packets or []})
+def _probe_json(streams=None, packets=None, container=None) -> str:
+    """Build a fake ffprobe -of json response string for the given streams/packets/container."""
+    return json.dumps({"streams": streams or [], "packets": packets or [], "format": container or {}})
 
 
 def test_probe_streams_and_packets_parses_json():
@@ -115,9 +117,9 @@ def test_delay_filter_for_ms_positive_delay_builds_adelay():
     assert _delay_filter_for_ms(45) == "adelay=45:all=1"
 
 
-def test_delay_filter_for_ms_negative_delay_builds_atrim():
-    """A delay past the negative sync threshold (audio starts early) builds an atrim filter."""
-    assert _delay_filter_for_ms(-500) == "atrim=start=0.5,asetpts=PTS-STARTPTS"
+def test_delay_filter_for_ms_negative_delay_is_left_to_ffmpeg():
+    """Audio that starts early gets no filter: ffmpeg has dealt with it before any filter runs."""
+    assert _delay_filter_for_ms(-500) is None
 
 
 def test_delay_filter_for_ms_within_threshold_returns_none():
@@ -140,7 +142,7 @@ def test_build_stream_alignment_directives_positive_delay():
 
 
 def test_build_stream_alignment_directives_negative_delay():
-    """End-to-end: no target language (no -map) but a negative delay still corrects."""
+    """End-to-end: a first packet before zero changes nothing in the ffmpeg command."""
     fake_output = _probe_json(
         streams=[{"index": 0, "tags": {"language": "eng"}}],
         packets=[{"stream_index": 0, "pts_time": "-0.5"}],
@@ -148,7 +150,7 @@ def test_build_stream_alignment_directives_negative_delay():
     with mock.patch("modules.core.process_exec.check_output_text", return_value=fake_output):
         stream_index, delay_filter = utils_helpers.build_stream_alignment_directives("movie.mkv", None)
     assert stream_index is None  # no target language -> no explicit -map
-    assert delay_filter == "atrim=start=0.5,asetpts=PTS-STARTPTS"
+    assert delay_filter is None
 
 
 def test_build_stream_alignment_directives_skips_delay_when_multi_stream_unmatched():
@@ -175,6 +177,43 @@ def test_build_stream_alignment_directives_within_threshold_no_filter():
         stream_index, delay_filter = utils_helpers.build_stream_alignment_directives("movie.mkv", "en")
     assert stream_index == 1
     assert delay_filter is None
+
+
+@pytest.mark.parametrize(
+    ("start_time", "expected"),
+    [
+        ("0.000000", "adelay=7203500:all=1"),
+        ("7200.5", "adelay=3000:all=1"),
+        ("7203.5", None),
+        ("7203.521", None),
+        ("N/A", "adelay=7203500:all=1"),
+        (None, "adelay=7203500:all=1"),
+    ],
+)
+def test_build_stream_alignment_directives_counts_the_delay_from_the_container_start(start_time, expected):
+    """Only audio that starts later than the file itself is delayed. An unknown start counts as zero."""
+    fake_output = _probe_json(
+        streams=[{"index": 1}],
+        packets=[{"stream_index": 1, "pts_time": "7203.5"}],
+        container={"start_time": start_time},
+    )
+    with mock.patch("modules.core.process_exec.check_output_text", return_value=fake_output):
+        assert utils_helpers.build_stream_alignment_directives("movie.ts", None) == (None, expected)
+
+
+@pytest.mark.parametrize(
+    ("first_packet", "start_time"),
+    [("0.000000", "0.025057"), ("-0.025057", "0.025057"), ("-0.500000", "-0.500000")],
+)
+def test_build_stream_alignment_directives_start_time_never_trims(first_packet, start_time):
+    """A start time after the first packet, as in an .mp3, is the encoder's padding. ffmpeg drops that itself."""
+    fake_output = _probe_json(
+        streams=[{"index": 0}],
+        packets=[{"stream_index": 0, "pts_time": first_packet}],
+        container={"start_time": start_time},
+    )
+    with mock.patch("modules.core.process_exec.check_output_text", return_value=fake_output):
+        assert utils_helpers.build_stream_alignment_directives("song.mp3", None) == (None, None)
 
 
 def test_build_stream_alignment_directives_no_pts_data_returns_stream_index_only():

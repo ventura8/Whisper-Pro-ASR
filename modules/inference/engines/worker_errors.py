@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 
 class WorkerError(RuntimeError):
     """Raised when an isolated worker reports a failure, dies, or times out."""
@@ -96,6 +98,33 @@ def faulty_generation(error: BaseException) -> int | None:
     replaced since, and then the replacement is the broken one.
     """
     return getattr(error, "generation", None) if _spoils_the_worker(error) else None
+
+
+#: What the channel's own messages say about a worker that went silent or away.
+_CHANNEL_FACTS = {
+    "failed_command": re.compile(r"during '([a-z_]{1,40})'"),
+    "silent_sec": re.compile(r"worker timed out after (\d[\d.e+-]{0,23})s during"),
+    "killed_by_signal": re.compile(r"killed by signal (\d{1,3})"),
+    "exit_code": re.compile(r"\(exit code (\d{1,3})\)"),
+}
+
+
+def _first_marker(error: BaseException) -> str:
+    text = str(error)
+    return next((marker for marker in (*_DEVICE_FAULTS, *_OUT_OF_MEMORY, *_STALE_HANDLES) if marker in text), "other")
+
+
+def failure_facts(error: BaseException) -> dict[str, str]:
+    """What failed, for an error report that must not carry the message itself.
+
+    A message the worker reported can name files, so only the known phrase found in it is told.
+    The other messages are the channel's own, and only fixed words and numbers are taken from them.
+    """
+    if isinstance(error, WorkerReportedError):
+        return {"failure": _first_marker(error)}
+    text = str(error)
+    found = {name: pattern.search(text) for name, pattern in _CHANNEL_FACTS.items()}
+    return {name: match[1] for name, match in found.items() if match}
 
 
 def _is_stale_handle(error: BaseException) -> bool:

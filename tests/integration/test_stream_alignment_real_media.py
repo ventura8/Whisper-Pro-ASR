@@ -61,7 +61,7 @@ def _build_multi_track_media(tmp_path) -> str:
 
 
 def _build_delayed_tone(tmp_path, offset_sec: float) -> str:
-    """A real single-track file whose audio content only starts `offset_sec` in,
+    """A real file with a picture and one track whose audio only starts `offset_sec` in,
     giving ffprobe a genuine nonzero first-packet PTS to detect (mirrors a real
     audio/video sync offset baked into a source file)."""
     path = str(tmp_path / "delayed.mkv")
@@ -72,9 +72,17 @@ def _build_delayed_tone(tmp_path, offset_sec: float) -> str:
             "-f",
             "lavfi",
             "-i",
-            "sine=frequency=440:sample_rate=16000",
-            "-t",
-            "1",
+            "sine=frequency=440:sample_rate=16000:duration=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=64x64:rate=25:duration=2",
+            "-map",
+            "0:a",
+            "-map",
+            "1:v",
+            "-c:v",
+            "mpeg4",
             "-c:a",
             "pcm_s16le",
             "-fflags",
@@ -184,6 +192,50 @@ def test_real_convert_to_wav_stream_index_selects_the_correct_audio_track(tmp_pa
         os.remove(default_output)
 
 
+def _build_beep(path: str) -> str:
+    """Eight seconds of picture and AAC sound with a beep at 6.3 s, and a key frame every four seconds."""
+    beep = "aevalsrc='0.5*sin(2*PI*440*t)*between(t,6.3,6.5)':s=48000:d=8"
+    picture = ["-f", "lavfi", "-i", "testsrc=size=64x64:rate=25:duration=8"]
+    _run_ffmpeg([*picture, "-f", "lavfi", "-i", beep, "-c:v", "mpeg4", "-g", "100", "-c:a", "aac", path])
+    return path
+
+
+def _seconds_to_beep(path: str) -> float:
+    """Where the beep starts in a WAV file."""
+    with wave.open(path, "rb") as wav_file:
+        rate = wav_file.getframerate()
+        raw = wav_file.readframes(wav_file.getnframes())
+    samples = struct.unpack(f"<{len(raw) // 2}h", raw)
+    loud = 0.3 * max(map(abs, samples))
+    return next(i for i, sample in enumerate(samples) if abs(sample) > loud) / rate
+
+
+@pytest.mark.parametrize(
+    ("name", "cut", "beep_at", "tolerance"),
+    [
+        ("whole.mp4", [], 6.3, 0.015),
+        ("cut.mp4", ["-ss", "4.3"], 2.0, 0.015),
+        # An .mkv can't say "start at 4.3", so its copy begins at the key frame at 4.0, to one audio packet.
+        ("cut.mkv", ["-ss", "4.3", "-avoid_negative_ts", "disabled"], 2.3, 0.05),
+    ],
+)
+def test_real_file_with_sound_before_zero_keeps_its_beep_in_place(tmp_path, name, cut, beep_at, tolerance):
+    """The first audio packet lies before zero in all three. ffmpeg has dealt with that, so the beep stays with its picture."""
+    source = _build_beep(str(tmp_path / "source.mp4"))
+    seek, options = cut[:2], cut[2:]
+    film = str(tmp_path / name)
+    _run_ffmpeg([*seek, "-i", source, "-c", "copy", *options, film])
+    probed = getattr(utils_helpers, "_probe_streams_and_packets")(film)
+    assert float(probed["packets"][0]["pts_time"]) < -0.02
+
+    stream_index, delay_filter = utils.get_stream_alignment_directives(film, None)
+    converted = utils.convert_to_wav(film, stream_index=stream_index, delay_filter=delay_filter)
+    try:
+        assert _seconds_to_beep(converted) == pytest.approx(beep_at, abs=tolerance)
+    finally:
+        os.remove(converted)
+
+
 def test_real_convert_to_wav_delay_filter_inserts_leading_silence(tmp_path):
     """End-to-end (real ffmpeg execution): applying the detected delay_filter must
     shift the tone later in the output, inserting real silence at the front that
@@ -208,3 +260,46 @@ def test_real_convert_to_wav_delay_filter_inserts_leading_silence(tmp_path):
             os.remove(corrected)
     finally:
         os.remove(uncorrected)
+
+
+def _build_film(path: str, *, starts_at: float, audio_late: float) -> str:
+    """Six seconds of picture whose tone starts ``audio_late`` in, on a clock that starts at ``starts_at``."""
+    picture = ["-f", "lavfi", "-i", "testsrc=size=64x64:rate=25:duration=6"]
+    tone = ["-itsoffset", str(audio_late), "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2"]
+    codecs = ["-map", "0:v", "-map", "1:a", "-c:v", "mpeg4", "-c:a", "ac3"]
+    _run_ffmpeg([*picture, *tone, *codecs, "-output_ts_offset", str(starts_at), path])
+    return path
+
+
+@pytest.mark.parametrize("starts_at", [0, 2000], ids=["ordinary", "recording"])
+@pytest.mark.parametrize("suffix", ["ts", "mkv", "mp4"])
+def test_real_file_keeps_its_audio_where_the_picture_has_it(tmp_path, suffix, starts_at):
+    """Whatever time a file's clock starts at (1.4 s in an ordinary .ts), only audio later than the picture gets silence."""
+    together = _build_film(str(tmp_path / f"together.{suffix}"), starts_at=starts_at, audio_late=0)
+    late = _build_film(str(tmp_path / f"late.{suffix}"), starts_at=starts_at, audio_late=3)
+
+    assert utils.get_stream_alignment_directives(together, None) == (None, None)
+    _stream_index, delay_filter = utils.get_stream_alignment_directives(late, None)
+    # AC-3's first packet is 5 ms of padding before the tone.
+    assert re.fullmatch(r"adelay=(?:299\d|300[01]):all=1", delay_filter or "")
+
+    corrected = utils.convert_to_wav(late, delay_filter=delay_filter)
+    try:
+        assert _wav_rms(corrected, start_sec=0.0, duration_sec=2.9) < _SILENCE_RMS_THRESHOLD
+        assert _wav_rms(corrected, start_sec=3.1, duration_sec=1.5) > _SILENCE_RMS_THRESHOLD
+    finally:
+        os.remove(corrected)
+
+
+def test_real_mp3_keeps_its_whole_length(tmp_path):
+    """ffprobe says an .mp3 starts at 0.025 s, the encoder's padding. ffmpeg drops that itself, so nothing may be trimmed on top."""
+    song = str(tmp_path / "song.mp3")
+    _run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=2", "-c:a", "libmp3lame", song])
+
+    stream_index, delay_filter = utils.get_stream_alignment_directives(song, None)
+    converted = utils.convert_to_wav(song, stream_index=stream_index, delay_filter=delay_filter)
+    try:
+        with wave.open(converted, "rb") as wav_file:
+            assert wav_file.getnframes() / wav_file.getframerate() == pytest.approx(2.0, abs=0.002)
+    finally:
+        os.remove(converted)
