@@ -117,9 +117,9 @@ def test_delay_filter_for_ms_positive_delay_builds_adelay():
     assert _delay_filter_for_ms(45) == "adelay=45:all=1"
 
 
-def test_delay_filter_for_ms_negative_delay_builds_atrim():
-    """A delay past the negative sync threshold (audio starts early) builds an atrim filter."""
-    assert _delay_filter_for_ms(-500) == "atrim=start=0.5,asetpts=PTS-STARTPTS"
+def test_delay_filter_for_ms_negative_delay_is_left_to_ffmpeg():
+    """Audio that starts early gets no filter: ffmpeg has dealt with it before any filter runs."""
+    assert _delay_filter_for_ms(-500) is None
 
 
 def test_delay_filter_for_ms_within_threshold_returns_none():
@@ -142,7 +142,7 @@ def test_build_stream_alignment_directives_positive_delay():
 
 
 def test_build_stream_alignment_directives_negative_delay():
-    """End-to-end: no target language (no -map) but a negative delay still corrects."""
+    """End-to-end: a first packet before zero changes nothing in the ffmpeg command."""
     fake_output = _probe_json(
         streams=[{"index": 0, "tags": {"language": "eng"}}],
         packets=[{"stream_index": 0, "pts_time": "-0.5"}],
@@ -150,7 +150,7 @@ def test_build_stream_alignment_directives_negative_delay():
     with mock.patch("modules.core.process_exec.check_output_text", return_value=fake_output):
         stream_index, delay_filter = utils_helpers.build_stream_alignment_directives("movie.mkv", None)
     assert stream_index is None  # no target language -> no explicit -map
-    assert delay_filter == "atrim=start=0.5,asetpts=PTS-STARTPTS"
+    assert delay_filter is None
 
 
 def test_build_stream_alignment_directives_skips_delay_when_multi_stream_unmatched():
