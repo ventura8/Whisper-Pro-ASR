@@ -8,6 +8,8 @@ import os
 import sys
 from typing import Any
 
+from modules.core import device_probe
+
 logger = logging.getLogger(__name__)
 
 
@@ -242,8 +244,7 @@ def _update_amd_state(max_amd: int, state: dict[str, str]) -> None:
 
 def _detect_cuda_hardware(max_cuda: int, hardware_units: list[dict[str, str]], state: dict[str, str]) -> None:
     try:
-        ct2 = importlib.import_module("ctranslate2")
-        cuda_count = ct2.get_cuda_device_count()
+        cuda_count = device_probe.usable_cuda_count(importlib.import_module("ctranslate2"))
         if cuda_count <= 0:
             return
         logger.debug("Auto-detected %d NVIDIA GPU(s).", cuda_count)

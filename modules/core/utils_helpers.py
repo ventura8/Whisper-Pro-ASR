@@ -203,12 +203,10 @@ def _first_packet_pts_for_stream(probe_result: dict, stream_index: int | None) -
 
 
 def _seconds_after_start(pts: float, probe_result: dict) -> float:
-    """``pts`` counted from the container's start time, as ffmpeg and Bazarr count it: a .ts clock starts at 1.4 s, or hours in.
-    Never further below zero than ``pts`` itself. An .mp3 starts at 0.025 s with its first packet at 0, because ffmpeg
-    drops the encoder's padding by itself, and trimming that time again would take real sound."""
+    """``pts`` counted from the container's start time, as ffmpeg and Bazarr count it: a .ts clock starts at 1.4 s, or hours in."""
     start = _parse_pts((probe_result.get("format") or {}).get("start_time")) or 0.0
     # ffprobe gives microseconds, so rounding to them drops only what the subtraction adds.
-    return max(round(pts - start, 6), min(pts, 0.0))
+    return round(pts - start, 6)
 
 
 def _delay_filter_for_ms(delay_ms: int) -> str | None:

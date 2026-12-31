@@ -10,7 +10,8 @@ Ensure stable containerized operation across CPU, Intel, NVIDIA, and AMD hosts.
 
 For the default Docker `HF_HOME`, check Hub and Xet write access separately.
 An unwritable cache redirects only that download path to a private directory.
-Keep explicit cache overrides and token paths unchanged. Verify with a non-root
+Keep explicit cache overrides unchanged. Redirect `HF_TOKEN_PATH` only when the saved login cannot be
+read: the Hub then fails every download, public models included. Never touch the file itself. Verify with a non-root
 Docker run and see `model_lifecycle_management_skill.md` for the regression test.
 
 1. Confirm expected device mappings:
@@ -104,6 +105,9 @@ Docker run and see `model_lifecycle_management_skill.md` for the regression test
      **must not** be restated in `docker-compose.yml`. The old compose override silently
      re-broke the loader path whenever the two drifted -- it is why CUDA paths went missing and
      every GPU transcription failed with `libcublas.so.12 is not found`.
+   - The `cpu` and `intel` images see an NVIDIA card too, when the host's default runtime is `nvidia`.
+     `device_probe.usable_cuda_count()` counts cards only if cuBLAS can be opened. Keep the names in
+     `_CUBLAS_LIBRARIES` in step with the CUDA version CTranslate2 is built for.
    - Device passthrough differs per vendor and lives in `docker-compose.<target>.yml` overrides,
      merged onto the base file. A CPU-only host must never require nvidia-container-toolkit.
 

@@ -47,8 +47,15 @@ With the Docker default `HF_HOME=/app/model_cache/huggingface`, startup checks w
 Hugging Face can write its Hub and Xet download caches separately. If either is
 unwritable, that cache uses a private directory under the resolved model cache,
 or a temporary directory cleaned up on normal shutdown. A temporary cache may require
-another download on restart. The token stays in its original location. Explicit
+another download on restart. Explicit
 `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_XET_CACHE` and custom `HF_HOME` settings take precedence.
+
+A saved Hugging Face login (`token` in `HF_HOME`, or `HF_TOKEN_PATH`) that the service user may not
+read is left where it is and not used, with a warning in the log. Public models need no login. For a
+private model, set `HF_TOKEN` or give the file to the service user.
+
+The `cpu` and `intel` images have no CUDA libraries. On a host that passes an NVIDIA card into them,
+the card is not used and the log says so. Use an `nvidia` or `full` image for it.
 
 Intel iGPU/Arc hosts (GPU-only, no NPU) — only if `/dev/dri` and at least one `/dev/dri/renderD*` render node exist on the host (skip this variant, use the CPU-only command above, on NVIDIA/AMD/CPU-only systems; without a renderD* node the `--group-add` derivation below resolves to an empty string and the command fails):
 

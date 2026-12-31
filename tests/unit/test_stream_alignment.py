@@ -202,22 +202,18 @@ def test_build_stream_alignment_directives_counts_the_delay_from_the_container_s
 
 
 @pytest.mark.parametrize(
-    ("first_packet", "start_time", "expected"),
-    [
-        ("0.000000", "0.025057", None),
-        ("-0.025057", "0.025057", "atrim=start=0.025,asetpts=PTS-STARTPTS"),
-        ("-0.500000", "-0.500000", None),
-    ],
+    ("first_packet", "start_time"),
+    [("0.000000", "0.025057"), ("-0.025057", "0.025057"), ("-0.500000", "-0.500000")],
 )
-def test_build_stream_alignment_directives_start_time_never_adds_to_a_trim(first_packet, start_time, expected):
-    """A start time after the first packet, as in an .mp3, trims no more than the packet's own time does."""
+def test_build_stream_alignment_directives_start_time_never_trims(first_packet, start_time):
+    """A start time after the first packet, as in an .mp3, is the encoder's padding. ffmpeg drops that itself."""
     fake_output = _probe_json(
         streams=[{"index": 0}],
         packets=[{"stream_index": 0, "pts_time": first_packet}],
         container={"start_time": start_time},
     )
     with mock.patch("modules.core.process_exec.check_output_text", return_value=fake_output):
-        assert utils_helpers.build_stream_alignment_directives("song.mp3", None) == (None, expected)
+        assert utils_helpers.build_stream_alignment_directives("song.mp3", None) == (None, None)
 
 
 def test_build_stream_alignment_directives_no_pts_data_returns_stream_index_only():

@@ -18,7 +18,7 @@ invalid JSON for both legacy and default exports.
 
 Resolve Docker's default Hub and Xet download caches independently in `config_paths`
 before the first Hub import. Preserve `HF_HOME`, credentials, explicit overrides and
-existing model directories. Run `tests/unit/test_hf_cache.py` in the Docker test image
+existing model directories. A login the service user cannot read is bypassed, never changed. Run `tests/unit/test_hf_cache.py` in the Docker test image
 with `--user 65534:65534` as well as root. Verify startup with a root-owned
 `/app/model_cache` mounted mode 0755 and confirm the worker inherits the fallback.
 

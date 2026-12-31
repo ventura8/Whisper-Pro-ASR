@@ -93,6 +93,11 @@ in `README.md` and the architecture table in `docs/SETUP.md`, which must stay in
 
 ## 🏎 Processing Pipelines
 
+When the server opens a media file itself (`local_path`, `video_file`), it adds silence for audio that
+starts later than the file does. The delay is the first audio packet's time minus the container's start
+time, because the clock of a `.ts` file or a TV recording can start anywhere. Audio before the start is
+left to ffmpeg, which has already dealt with it.
+
 Multipart uploads retry a failed asynchronous copy once when the source can be rewound.
 Terminal storage errors reach the HTTP 500 handler with their original cause. Empty input
 remains a client error. On cancellation, the open or close completion callback removes
@@ -435,6 +440,7 @@ graph TD
 │   │       ├── openai_whisper_engine.py
 │   │       ├── intel_engine.py
 │   │       ├── intel_cpu_fallback.py  # GPU/NPU load failure -> OpenVINO on CPU
+│   │       ├── alignment_guard.py   # A window without word times keeps its text (Faster-Whisper)
 │   │       ├── intel_words.py       # OpenVINO word timings -> words per segment (INTEL_WORD_TIMESTAMPS)
 │   │       ├── intel_timing.py      # INTEL speech mask + segment times corrected after decoding
 │   │       ├── whisperx_engine.py

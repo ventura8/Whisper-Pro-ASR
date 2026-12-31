@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from modules.core import config, engine_registry, model_integrity, model_provisioning
+from modules.inference.engines import alignment_guard
 from modules.inference.engines.base import BaseASREngine
 
 logger = logging.getLogger(__name__)
@@ -83,7 +84,7 @@ def _ensure_ct2_weights(model_id: str) -> str:
 
 def _init_whisper_model(model_id: str, options: LoadOptions):
     faster_whisper = importlib.import_module("faster_whisper")
-    return faster_whisper.WhisperModel(
+    model = faster_whisper.WhisperModel(
         model_id,
         device=options.device,
         device_index=options.device_index,
@@ -91,6 +92,7 @@ def _init_whisper_model(model_id: str, options: LoadOptions):
         cpu_threads=options.cpu_threads,
         download_root=options.download_root,
     )
+    return alignment_guard.tolerate_missing_alignment(model)
 
 
 _EXPORT_ERRORS = (Exception,)
