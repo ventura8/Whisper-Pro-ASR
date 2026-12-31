@@ -103,7 +103,7 @@ def faulty_generation(error: BaseException) -> int | None:
 #: What the channel's own messages say about a worker that went silent or away.
 _CHANNEL_FACTS = {
     "failed_command": re.compile(r"during '([a-z_]{1,40})'"),
-    "silent_sec": re.compile(r"worker timed out after (\d{1,6})"),
+    "silent_sec": re.compile(r"worker timed out after (\d[\d.e+-]{0,23})s during"),
     "killed_by_signal": re.compile(r"killed by signal (\d{1,3})"),
     "exit_code": re.compile(r"\(exit code (\d{1,3})\)"),
 }

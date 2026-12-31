@@ -22,7 +22,7 @@ def _sdk(monkeypatch: pytest.MonkeyPatch) -> Mock:
     [
         (
             worker_errors.WorkerTimedOut("INTEL-WHISPER worker worker timed out after 600.0s during 'detect_language_batch'"),
-            {"failed_command": "detect_language_batch", "silent_sec": "600"},
+            {"failed_command": "detect_language_batch", "silent_sec": "600.0"},
         ),
         (
             worker_errors.WorkerDied("ASR died during 'transcribe' (killed by signal 9): pipe closed"),
@@ -36,6 +36,16 @@ def _sdk(monkeypatch: pytest.MonkeyPatch) -> Mock:
 def test_facts_are_fixed_words_and_numbers(error: Exception, facts: dict[str, str]) -> None:
     """The worker's own message can name files, so only a known phrase of it is told."""
     assert worker_errors.failure_facts(error) == facts
+
+
+@pytest.mark.parametrize(
+    ("limit", "told"),
+    [(0.5, "0.5"), (1e-05, "1e-05"), (1e22, "1e+22"), (1800, "1800"), ("1" * 24, "1" * 24), ("1" * 25, None), ("12 private", None)],
+)
+def test_the_silent_time_is_whole_or_absent(limit: float | str, told: str | None) -> None:
+    """A part of the number would misstate the limit the operator set."""
+    error = worker_errors.WorkerTimedOut(f"W worker timed out after {limit}s during 'transcribe'")
+    assert worker_errors.failure_facts(error).get("silent_sec") == told
 
 
 def test_a_worker_that_really_died_is_described() -> None:
@@ -73,5 +83,5 @@ def test_each_recovery_step_reports_the_facts(sdk: Mock, step: str, stage: str) 
     event = sdk.capture_event.call_args.args[0]
     assert event["fingerprint"] == ["handled", stage, "WorkerTimedOut"]
     assert event["tags"]["failed_command"] == "detect_language"
-    assert event["tags"]["silent_sec"] == "600"
+    assert event["tags"]["silent_sec"] == "600.0"
     assert event["tags"]["fallback_stage"] == stage
