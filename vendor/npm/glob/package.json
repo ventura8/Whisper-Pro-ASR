@@ -1,0 +1,11 @@
+{
+  "name": "glob",
+  "description": "glob 15 with globStream added back for htmlhint, by Whisper Pro ASR until htmlhint supports a patched glob.",
+  "version": "15.0.20-stream.1",
+  "private": true,
+  "license": "MIT",
+  "main": "index.js",
+  "dependencies": {
+    "glob-patched": "npm:glob@15.0.20"
+  }
+}

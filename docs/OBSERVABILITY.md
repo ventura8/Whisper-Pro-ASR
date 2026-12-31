@@ -51,6 +51,10 @@ Use local container logs for full native diagnostics.
 
 Filter Better Stack Errors by `fallback_stage` and warning level to find recoverable failures.
 Each event carries the exception class and a `catch_line` tag (zero if there is no traceback).
+The recovery stages `engine.worker_retry`, `engine.cpu_retry`, `uvr.worker_retry` and `uvr.device_retry` also say
+what failed: `failed_command` and `silent_sec` for a worker that hung, `failed_command` with `killed_by_signal`
+(9 is usually the kernel, for memory) or `exit_code` for one that died, and `failure` for one that reported an
+error: a known driver or memory phrase, or `other`.
 Events omit the exception message, request, breadcrumbs and local variables. They follow the Errors opt-out.
 The application limits these reports to one per stage and exception class per five minutes per process,
 with 128 recent combinations retained. A warning can accompany a successful request.

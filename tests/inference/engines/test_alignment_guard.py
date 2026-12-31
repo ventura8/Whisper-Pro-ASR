@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import weakref
 from unittest import mock
 
 import numpy as np
@@ -43,9 +44,13 @@ def test_other_failures_still_reach_the_caller():
         tolerate_missing_alignment(model).find_alignment(None, [[1]], None, 10)
 
 
-def test_the_loaded_engine_is_guarded():
+def test_the_loaded_engine_is_guarded_and_its_model_freed():
+    """The guard makes the model refer to itself. It must still be gone before the next one loads."""
     faster_whisper = mock.MagicMock()
-    faster_whisper.WhisperModel.return_value = _Model([])
+    faster_whisper.WhisperModel.side_effect = lambda *_args, **_kwargs: _Model([])
     with mock.patch("modules.inference.engines.faster_whisper_engine.importlib.import_module", return_value=faster_whisper):
         engine = engine_factory.FasterWhisperEngine(model_id="small", device="cpu")
     assert engine.model.find_alignment(None, [[1]], None, 1) == [[]]
+    model = weakref.ref(engine.model)
+    engine.unload()
+    assert model() is None

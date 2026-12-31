@@ -3,7 +3,7 @@
 import re
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
@@ -63,8 +63,12 @@ def take_pending() -> dict[str, tuple[str, int]]:
         return batch
 
 
-def record(stage: str, error: Exception) -> None:
-    """Never serialize exception text, traceback objects, user paths or locals."""
+def record(stage: str, error: Exception, facts: Mapping[str, str] | None = None) -> None:
+    """Never serialize exception text, traceback objects, user paths or locals.
+
+    ``facts`` become tags. The caller vouches that they are fixed words or numbers. Those recorded
+    inside a worker are dropped: its replies carry only the stage, the class and the line.
+    """
     if stage not in _STAGES:
         return
     line = error.__traceback__.tb_lineno if error.__traceback__ else 0
@@ -74,7 +78,7 @@ def record(stage: str, error: Exception) -> None:
         with _LOCK:
             _PENDING[stage] = detail
     else:
-        deliver({stage: detail})
+        deliver({stage: detail}, facts)
 
 
 def _permit(stage: str, kind: str) -> bool:
@@ -89,22 +93,22 @@ def _permit(stage: str, kind: str) -> bool:
     return True
 
 
-def deliver(batch: dict[str, tuple[str, int]]) -> None:
+def deliver(batch: dict[str, tuple[str, int]], facts: Mapping[str, str] | None = None) -> None:
     """Deliver outside the worker channel lock, respecting the parent's live opt-out."""
     if not error_reporting.is_enabled():
         return
     for stage, (kind, line) in batch.items():
         if stage in _STAGES and _permit(stage, kind):
-            _capture(stage, kind, line)
+            _capture(stage, kind, line, facts)
 
 
-def _capture(stage: str, kind: str, line: int) -> None:
+def _capture(stage: str, kind: str, line: int, facts: Mapping[str, str] | None) -> None:
     value: dict[str, Any] = {"type": kind, "value": stage, "mechanism": {"type": "fallback", "handled": True}}
     error_reporting.capture_handled(
         {
             "level": "warning",
             "exception": {"values": [value]},
             "fingerprint": ["handled", stage, kind],
-            "tags": {"fallback_stage": stage, "catch_line": str(line)},
+            "tags": {**(facts or {}), "fallback_stage": stage, "catch_line": str(line)},
         }
     )

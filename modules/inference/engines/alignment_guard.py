@@ -23,7 +23,8 @@ def tolerate_missing_alignment(model: Any) -> Any:
         try:
             return find_alignment(tokenizer, text_tokens, *args, **kwargs)
         except IndexError as error:
-            logger.warning("[FasterWhisper] No word times for one window (%s); keeping its text and segment times.", error)
+            # Its text, not the exception: a kept log record would keep the model through the traceback.
+            logger.warning("[FasterWhisper] No word times for one window (%s); keeping its text and segment times.", str(error))
             return [[] for _ in text_tokens]
 
     model.find_alignment = guarded

@@ -1,5 +1,6 @@
 """CTranslate2 faster-whisper engine wrapper."""
 
+import gc
 import importlib
 import logging
 import os
@@ -333,3 +334,6 @@ class FasterWhisperEngine(BaseASREngine):
     def unload(self) -> None:
         if hasattr(self, "model"):
             del self.model
+            # alignment_guard makes the model refer to itself, so only a collection frees it. Without
+            # one, the next model would load beside it.
+            gc.collect()

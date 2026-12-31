@@ -53,8 +53,12 @@ def test_cards_without_libraries_do_not_count(cards, libraries, usable):
 @pytest.mark.usefixtures("restore_config_after_reload")
 @pytest.mark.parametrize("asr_device", ["AUTO", "CUDA"])
 def test_the_cpu_image_on_an_nvidia_host_runs_on_the_cpu(asr_device):
-    """Every request failed there with ``Library libcublas.so.12 is not found or cannot be loaded``."""
+    """Every request failed there with ``Library libcublas.so.12 is not found or cannot be loaded``.
+
+    The engine takes its device from the unit. ``DEVICE`` only repeats an explicit setting, as it
+    does on a host without any card.
+    """
     with mock.patch.object(device_probe, "has_cuda_libraries", return_value=False):
         with reloaded_config({"ASR_DEVICE": asr_device, "ASR_ENGINE": "FASTER-WHISPER"}, cuda_count=1) as config:
             assert all(unit["type"] != "CUDA" for unit in config.HARDWARE_UNITS)
-            assert config.DEVICE != "CUDA"
+            assert config.DEVICE == ("CPU" if asr_device == "AUTO" else asr_device)
