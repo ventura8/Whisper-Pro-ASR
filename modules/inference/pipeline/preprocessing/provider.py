@@ -19,6 +19,7 @@ _WARNING_LOCK = threading.Lock()
 
 #: Device nodes each family needs inside the container; /dev/dxg is the GPU under WSL2.
 _DEVICE_NODES = {"GPU": ("/dev/dri/renderD*", "/dev/dxg"), "NPU": ("/dev/accel/accel*",)}
+_SYSFS_CLASS = {"GPU": "drm", "NPU": "accel"}
 #: Why OpenVINO lists only the CPU -> what the operator can do about it.
 _CPU_ONLY_HINTS = {
     "device_not_mapped": "No device node is visible: map the device into the container (docs/SETUP.md).",
@@ -60,6 +61,12 @@ def _group_of(node: str) -> int | None:
         return None
 
 
+def _chip_ids(family: str) -> str:
+    """The PCI model ids behind ``family``, which name the generation a driver refused."""
+    paths = [f"/sys/class/{_SYSFS_CLASS.get(family, 'drm')}/{os.path.basename(node)}/device/device" for node in _device_nodes(family)]
+    return ",".join(sorted({chip for chip in map(config_helpers.read_vendor_id, paths) if chip})) or "not_readable"
+
+
 def _warn_cpu_only(device_id: str) -> None:
     """Report each requested family once per process without opening its circuit breaker."""
     family = openvino_resolver.openvino_device_family(device_id) or "GPU"
@@ -70,7 +77,9 @@ def _warn_cpu_only(device_id: str) -> None:
     cause = _cpu_only_cause(family)
     logger.warning("[UVR] %s requested but OpenVINO sees only CPU. %s", family, _cpu_only_hint(family, cause))
     try:
-        error_reporting.capture_event("engine.device_unavailable", level="warning", family=family, reason="uvr_cpu_only", cause=cause)
+        error_reporting.capture_event(
+            "engine.device_unavailable", level="warning", family=family, reason="uvr_cpu_only", cause=cause, chip=_chip_ids(family)
+        )
     except (RuntimeError, ValueError, OSError):
         logger.debug("[UVR] Unable to report CPU fallback", exc_info=True)
 

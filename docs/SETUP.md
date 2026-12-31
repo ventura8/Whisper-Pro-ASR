@@ -619,7 +619,7 @@ wiring the smoke stage into CI requires a self-hosted runner with the stack alre
 
 **Runtime model provisioning note**: Images no longer bake model weights. `modules/core/model_provisioning.py` downloads the models the active configuration needs at startup into `/app/model_cache`, reusing them when already present and valid. The container reports healthy immediately, and tasks submitted during the download wait in the scheduler queue with stage `Downloading Model (xx%)` rather than being rejected; `GET /status` reports `engines.whisper.status: "downloading"`. A failed download releases the queue gate so tasks surface a real engine error instead of waiting forever.
 
-The UVR preload download stages temporary output inside the build cache (falling back to the configured persistent temp directory), so production builds do not depend on the retired `CACHE_DIR` configuration setting.
+The default UVR model comes from its pinned GitHub release address, checked by SHA-256, both at startup and when a request needs vocal separation while `ENABLE_VOCAL_SEPARATION` is off. audio-separator's own sources, which start with an index on `raw.githubusercontent.com`, are only the fallback, and the model's parameters are built in. The UVR preload download stages temporary output inside the build cache (falling back to the configured persistent temp directory), so production builds do not depend on the retired `CACHE_DIR` configuration setting.
 
 **Numba cache note**: Runtime now sets `NUMBA_CACHE_DIR=/tmp/numba-cache` by default so libraries like `librosa` can write JIT caches, preventing `no locator available` cache failures during preprocessing.
 

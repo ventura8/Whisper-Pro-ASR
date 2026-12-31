@@ -39,6 +39,8 @@ UVR_MODEL = "UVR-MDX-NET-Inst_HQ_3.onnx"
 # rejects.
 UVR_MODEL_SHA256 = model_integrity.UVR_MDX_HQ3_SHA256
 UVR_DIRECT_URL = f"https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/{UVR_MODEL}"
+#: Connecting, then each read. A request may be waiting for this file.
+_UVR_TIMEOUT_SEC = (10, 60)
 
 # Provisioning state, consumed by the scheduler queue gate and the telemetry status.
 #: Set only when every required model is present and validated. is_ready() reports this,
@@ -276,6 +278,11 @@ def _uvr_via_separator(target_dir, temp_root):
         shutil.rmtree(uvr_temp_out, ignore_errors=True)
 
 
+def fetch_uvr_model(target_file) -> None:
+    """Download the pinned UVR model from its own address, checked before it is put in place."""
+    _stream_to_file(UVR_DIRECT_URL, target_file, UVR_MODEL_SHA256, timeout=_UVR_TIMEOUT_SEC)
+
+
 def ensure_uvr_model(target_dir, temp_root):
     """Ensure the UVR vocal-separation model exists in ``target_dir``."""
     target_file = os.path.join(target_dir, UVR_MODEL)
@@ -283,13 +290,15 @@ def ensure_uvr_model(target_dir, temp_root):
 
     def _download():
         try:
-            _uvr_via_separator(target_dir, temp_root)
+            # First, because audio-separator reads an index from raw.githubusercontent.com before
+            # any model: where that host does not answer, it waits 300 seconds and gives up.
+            fetch_uvr_model(target_file)
         except _DOWNLOAD_ERRORS as exc:
             # The module's own tuple, not a second copy of it. Restating the list meant a
             # newly-handled failure mode had to be added twice, and the copy that was missed
-            # would let that failure escape instead of falling through to the direct download.
-            logger.warning("Separator load_model failed (%s), attempting direct download...", exc)
-            _stream_to_file(UVR_DIRECT_URL, target_file, UVR_MODEL_SHA256)
+            # would let that failure escape instead of falling through to audio-separator.
+            logger.warning("[Provisioning] Direct UVR download failed (%s), trying audio-separator's own sources...", exc)
+            _uvr_via_separator(target_dir, temp_root)
 
     return model_integrity.download_with_integrity_retry(
         download_fn=_download,

@@ -12,7 +12,7 @@ import time
 import types
 from pathlib import Path
 
-from modules.core import config, model_integrity, utils
+from modules.core import config, model_integrity, model_provisioning, utils
 from modules.inference import scheduler
 from modules.inference.pipeline import onnx_session_watch, openvino_resolver, separation_progress
 from modules.monitoring import handled
@@ -391,8 +391,9 @@ def _patch_onnx_inference_session(curr_ort):
     curr_ort.InferenceSession.is_patched = True
 
 
+#: The published parameters of the default model (MD5 55657dd70583b0fedfba5f67df11d711).
 _DEFAULT_UVR_HASH_METADATA = {
-    "compensate": 1.01,
+    "compensate": 1.022,
     "mdx_dim_f_set": 3072,
     "mdx_dim_t_set": 8,
     "mdx_n_fft_scale_set": 6144,
@@ -416,11 +417,13 @@ def _is_default_uvr_hash_model(*args, **kwargs) -> bool:
 
 
 def _safe_load_model_data_using_hash(orig_load_hash, *args, **kwargs):
+    # Asked first: the original downloads two lists, and waits 300 seconds for each when
+    # their host does not answer, to find the values already known here.
+    if orig_load_hash is None or _is_default_uvr_hash_model(*args, **kwargs):
+        return dict(_DEFAULT_UVR_HASH_METADATA)
     loaded, load_error = _invoke_original_hash_loader(orig_load_hash, *args, **kwargs)
     if loaded:
         return loaded
-    if orig_load_hash is None or _is_default_uvr_hash_model(*args, **kwargs):
-        return dict(_DEFAULT_UVR_HASH_METADATA)
     if load_error is not None:
         raise load_error
     return None
@@ -454,10 +457,23 @@ def _verified_local_uvr_model(model_filename, model_path):
     return None
 
 
+def _fetched_uvr_model(model_filename, model_path):
+    """The default model from its pinned address, else None so audio-separator tries its own sources."""
+    if model_filename != model_provisioning.UVR_MODEL:
+        return None
+    logger.info("[UVR] Downloading %s, needed for the first vocal separation...", model_filename)
+    try:
+        model_provisioning.fetch_uvr_model(model_path)
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.warning("[UVR] Direct model download failed (%s), trying audio-separator's own sources...", exc)
+        return None
+    return _verified_local_uvr_model(model_filename, model_path)
+
+
 def _make_safe_download_model_files(orig_download):
     def safe_download_model_files(self, model_filename):
         model_path = os.path.join(self.model_file_dir, f"{model_filename}")
-        local_model = _verified_local_uvr_model(model_filename, model_path)
+        local_model = _verified_local_uvr_model(model_filename, model_path) or _fetched_uvr_model(model_filename, model_path)
         if local_model is not None:
             return local_model
         if orig_download:

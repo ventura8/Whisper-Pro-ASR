@@ -9,6 +9,8 @@ Keeping these focused helps reduce per-file size.
 
 from __future__ import annotations
 
+import types
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -160,9 +162,47 @@ class TestAudioSeparatorPatches:
         orig = mock.Mock(return_value={"mdx_dim_f_set": 99})
         assert preprocessing_helpers._safe_load_model_data_using_hash(orig, "other-model")["mdx_dim_f_set"] == 99
 
+        assert preprocessing_helpers._safe_load_model_data_using_hash(orig, "UVR-MDX-NET-Inst_HQ_3")["compensate"] == 1.022
+        assert orig.call_count == 1, "the default model's values are known and must not be downloaded"
+
         orig_fail = mock.Mock(side_effect=ValueError("offline"))
         defaulted = preprocessing_helpers._safe_load_model_data_using_hash(orig_fail, "UVR-MDX-NET-Inst_HQ_3")
         assert defaulted["mdx_n_fft_scale_set"] == 6144
 
         with pytest.raises(ValueError, match="offline"):
             preprocessing_helpers._safe_load_model_data_using_hash(orig_fail, "other-model.onnx")
+
+
+class TestTheDefaultModelIsFetchedFromItsOwnAddress:
+    """audio-separator reads an index from raw.githubusercontent.com first and waits 300 seconds for it."""
+
+    MODEL = "UVR-MDX-NET-Inst_HQ_3.onnx"
+
+    def _download(self, tmp_path, fetch, model=MODEL):
+        original = mock.Mock(return_value=("from the library",))
+        separator = types.SimpleNamespace(model_file_dir=str(tmp_path))
+        with (
+            mock.patch.object(preprocessing_helpers.model_provisioning, "fetch_uvr_model", side_effect=fetch) as fetched,
+            mock.patch.object(preprocessing_helpers.model_integrity, "verify_onnx_model_file", return_value=True),
+        ):
+            result = preprocessing_helpers._make_safe_download_model_files(original)(separator, model)
+        return result, original, fetched
+
+    def test_a_missing_model_never_asks_the_library(self, tmp_path):
+        """The first request for clean audio finds no model when separation is off by default."""
+        result, original, fetched = self._download(tmp_path, lambda path: Path(path).write_bytes(b"model"))
+        assert result[3] == str(tmp_path / self.MODEL)
+        fetched.assert_called_once_with(str(tmp_path / self.MODEL))
+        original.assert_not_called()
+
+    def test_the_library_is_asked_when_the_address_fails(self, tmp_path):
+        """Its mirror may still answer."""
+        result, original, _fetched = self._download(tmp_path, OSError("unreachable"))
+        assert result == ("from the library",)
+        original.assert_called_once()
+
+    def test_another_model_is_left_to_the_library(self, tmp_path):
+        """Only the default model has a pinned address."""
+        result, _original, fetched = self._download(tmp_path, None, model="other.onnx")
+        assert result == ("from the library",)
+        fetched.assert_not_called()

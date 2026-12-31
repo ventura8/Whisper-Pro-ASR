@@ -109,7 +109,7 @@ The single source is `error_reporting.EVENTS`. `capture_event()` rejects any nam
 | `task.preempted` | info | `unit_type` | `task_analytics.report_preempted`, when a running task pauses for a priority language-detection task |
 | `task.failed` | error | `status_code`, `context`, `reason` (redacted, 200 characters) | `scheduler.task_helpers.record_task_failure` |
 | `engine.init_failed` | error | `engine`, `unit`, `error` (exception class) | `runtime.init_failures.record_init_failure` |
-| `engine.device_unavailable` | warning | `family`; for CPU-only discovery also `reason=uvr_cpu_only` and `cause` (`device_not_mapped` / `device_not_permitted` / `driver_rejected`) | `openvino_resolver.mark_openvino_family_unavailable`, `preprocessing.provider` |
+| `engine.device_unavailable` | warning | `family`; for CPU-only discovery also `reason=uvr_cpu_only` and `cause` (`device_not_mapped` / `device_not_permitted` / `driver_rejected`) and `chip` (PCI model ids, or `not_readable`) | `openvino_resolver.mark_openvino_family_unavailable`, `preprocessing.provider` |
 | `dashboard.js_error` | error | `kind` (`error` / `unhandledrejection`), `page` (`dashboard` / `analytics`, mapped from the path); any other value is sent as `other`, and the message is never sent | `POST /system/client-error` |
 
 To add an event, add it to `EVENTS`, add a row to this table, and add a test.

@@ -461,15 +461,14 @@ class TestUvrDownloadFallback:
 
 
 class TestTheUvrDownloadRecoveryPath:
-    """``ensure_uvr_model`` prefers audio-separator and falls back to a direct fetch.
+    """``ensure_uvr_model`` fetches the pinned file and falls back to audio-separator.
 
-    The fallback is the whole point of the pair: the separator resolves the model through
-    its own registry, which is the path that breaks when the registry moves or the network
-    refuses it, and a deployment with no vocal isolation is a silently degraded one rather
-    than a failed boot.
+    The separator reads an index from raw.githubusercontent.com before any model. Where that
+    host does not answer it waits 300 seconds, so it must not come first. A deployment with
+    no vocal isolation is a silently degraded one rather than a failed boot.
     """
 
-    def _run_download(self, tmp_path, separator_side_effect):
+    def _run_download(self, tmp_path, stream_side_effect):
         """Invoke the closure that download_with_integrity_retry would have called."""
         captured = {}
 
@@ -480,33 +479,33 @@ class TestTheUvrDownloadRecoveryPath:
             return True
 
         with (
-            mock.patch.object(model_provisioning, "_uvr_via_separator", side_effect=separator_side_effect) as separator,
-            mock.patch.object(model_provisioning, "_stream_to_file") as stream,
+            mock.patch.object(model_provisioning, "_uvr_via_separator") as separator,
+            mock.patch.object(model_provisioning, "_stream_to_file", side_effect=stream_side_effect) as stream,
             mock.patch.object(model_provisioning.model_integrity, "download_with_integrity_retry", fake_retry),
         ):
             result = model_provisioning.ensure_uvr_model(str(tmp_path), str(tmp_path))
         return result, separator, stream, captured
 
-    def test_the_separator_path_is_used_when_it_succeeds(self, tmp_path):
-        """audio-separator resolves the model through its own registry when it can."""
+    def test_the_pinned_file_is_used_when_it_succeeds(self, tmp_path):
+        """Nothing asks the registry when the model's own address answers."""
         result, separator, stream, captured = self._run_download(tmp_path, None)
         assert result is True
-        separator.assert_called_once()
-        stream.assert_not_called()
-        assert captured["target_path"].endswith(model_provisioning.UVR_MODEL)
-
-    def test_a_separator_failure_falls_back_to_the_direct_download(self, tmp_path):
-        """The registry is the fragile half; the direct URL is the recovery."""
-        _result, _separator, stream, _captured = self._run_download(tmp_path, RuntimeError("registry gone"))
+        separator.assert_not_called()
         stream.assert_called_once()
         assert stream.call_args.args[0] == model_provisioning.UVR_DIRECT_URL
         assert stream.call_args.args[2] == model_provisioning.UVR_MODEL_SHA256
+        assert captured["target_path"].endswith(model_provisioning.UVR_MODEL)
+
+    def test_a_direct_failure_falls_back_to_the_separator(self, tmp_path):
+        """audio-separator also knows a mirror."""
+        _result, separator, _stream, _captured = self._run_download(tmp_path, RuntimeError("address gone"))
+        separator.assert_called_once_with(str(tmp_path), str(tmp_path))
 
     def test_every_handled_download_error_reaches_the_fallback(self, tmp_path):
         """The handler uses the module's own error tuple, so the two cannot drift apart."""
         for error in model_provisioning._DOWNLOAD_ERRORS:
-            _result, _separator, stream, _captured = self._run_download(tmp_path, error("boom"))
-            stream.assert_called_once()
+            _result, separator, _stream, _captured = self._run_download(tmp_path, error("boom"))
+            separator.assert_called_once()
 
     def test_an_unhandled_error_is_not_swallowed(self, tmp_path):
         """A broad handler here would turn Ctrl-C into a silent retry."""
